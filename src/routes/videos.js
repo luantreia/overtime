@@ -96,12 +96,20 @@ router.get('/sugerencias', verificarToken, cargarRolDesdeBD, conErrores(async (r
       .lean());
   }
   const todos = [...grupos.values()].flat();
-  const conVideo = new Set((await Video.distinct('partido', { partido: { $in: todos.map((p) => p._id) } })).map(String));
+  // Los videos que ya tiene cada partido: para ver si el que "ya tiene video" es otra parte, otra
+  // cámara o un video que se coló ahí y dejó a su partido sin video.
+  const videosDe = new Map();
+  for (const v of await Video.find({ partido: { $in: todos.map((p) => p._id) } }).select('partido youtubeId titulo etiqueta orden').sort({ orden: 1 }).lean()) {
+    const k = String(v.partido);
+    if (!videosDe.has(k)) videosDe.set(k, []);
+    videosDe.get(k).push({ _id: v._id, youtubeId: v.youtubeId, titulo: v.titulo, etiqueta: v.etiqueta, orden: v.orden });
+  }
+  const conVideo = new Set(videosDe.keys());
 
   const resumen = (p) => ({
     _id: p._id, fecha: p.fecha, etapa: p.etapa, grupo: p.grupo, fase: p.fase, competencia: p.competencia,
     equipoLocal: p.equipoLocal, equipoVisitante: p.equipoVisitante,
-    marcadorLocal: p.marcadorLocal, marcadorVisitante: p.marcadorVisitante, tieneVideo: conVideo.has(String(p._id)),
+    marcadorLocal: p.marcadorLocal, marcadorVisitante: p.marcadorVisitante, tieneVideo: conVideo.has(String(p._id)), videos: videosDe.get(String(p._id)) || [],
   });
   const salida = parseados.map(({ v, parse }) => {
     const video = { _id: v._id, youtubeId: v.youtubeId, titulo: v.titulo, competencia: v.competencia };
