@@ -94,21 +94,46 @@ export async function migrarTodoAlCatalogo() {
   return { partidos, videos };
 }
 
+/**
+ * De las filas de un partido (ya ordenadas), una por cámara: de una cámara en partes queda la de
+ * menor `parte`. Puro.
+ */
+export const unaPorCamara = (filas) => {
+  const partes = filas.filter((f) => f.parte != null);
+  const primera = partes.reduce((m, f) => (!m || f.parte < m.parte ? f : m), null);
+  return filas.filter((f) => f.parte == null || f === primera);
+};
+
 /** Rearma Partido.videos / videoUrl desde el catálogo. → { videos, videoUrl } */
 export async function proyectarEnPartido(partidoId, { session } = {}) {
   if (!partidoId) return null;
-  const filas = await s(Video.find({ partido: partidoId }).sort({ orden: 1, createdAt: 1 }), session).lean();
+  const filas = unaPorCamara(await s(Video.find({ partido: partidoId }).sort({ orden: 1, createdAt: 1 }), session).lean());
   const $set = { videos: filas.map(comoCamara), videoUrl: urlDe(filas[0]) };
   // updateOne: el post('save') de Partido recalcula marcador y tabla, y esto no lo amerita.
   await Partido.updateOne({ _id: partidoId }, { $set }, { runValidators: true, ...(session ? { session } : {}) });
   return $set;
 }
 
+/**
+ * `orden` 0..n-1 por cámara respetando el orden actual; las partes de la cámara en partes
+ * comparten el de la primera que aparece. Filas ordenadas → [{ _id, orden }]. Puro.
+ */
+export const ordenesPorCamara = (filas) => {
+  let i = 0;
+  let deLasPartes = null;
+  return filas.map((f) => {
+    if (f.parte == null) return { _id: f._id, orden: i++ };
+    if (deLasPartes == null) deLasPartes = i++;
+    return { _id: f._id, orden: deLasPartes };
+  });
+};
+
 /** Deja los `orden` de las cámaras del partido en 0..n-1 respetando el orden actual. */
-async function renumerar(partidoId, session) {
-  const filas = await s(Video.find({ partido: partidoId }).sort({ orden: 1, createdAt: 1 }).select('_id orden'), session).lean();
-  const ops = filas
-    .map((f, i) => (f.orden === i ? null : { updateOne: { filter: { _id: f._id }, update: { $set: { orden: i } } } }))
+export async function renumerar(partidoId, session) {
+  const filas = await s(Video.find({ partido: partidoId }).sort({ orden: 1, createdAt: 1 }).select('_id orden parte'), session).lean();
+  const actual = new Map(filas.map((f) => [String(f._id), f.orden]));
+  const ops = ordenesPorCamara(filas)
+    .map((f) => (actual.get(String(f._id)) === f.orden ? null : { updateOne: { filter: { _id: f._id }, update: { $set: { orden: f.orden } } } }))
     .filter(Boolean);
   if (ops.length) await Video.bulkWrite(ops, session ? { session } : {});
 }
@@ -204,14 +229,17 @@ export async function moverVideo(video, nuevoPartidoId, { session } = {}) {
     if (await s(Video.exists({ partido: nuevo, youtubeId: video.youtubeId }), session)) {
       throw Object.assign(new Error('Ese partido ya tiene este video'), { status: 409 });
     }
+    // Una parte se suma a la cámara en partes del partido, si ya hay; si no, va al final.
+    const otraParte = video.parte != null ? await s(Video.findOne({ partido: nuevo, parte: { $ne: null } }).select('orden'), session).lean() : null;
     const ultimo = await s(Video.findOne({ partido: nuevo }).sort({ orden: -1 }).select('orden'), session).lean();
-    video.set({ partido: nuevo, orden: ultimo ? ultimo.orden + 1 : 0, competencia: d.competencia, organizacion: d.organizacion ?? video.organizacion });
+    const orden = otraParte ? otraParte.orden : ultimo ? ultimo.orden + 1 : 0;
+    video.set({ partido: nuevo, orden, competencia: d.competencia, organizacion: d.organizacion ?? video.organizacion });
   } else {
     video.set({ partido: null, orden: 0, tramos: [] });
   }
   await video.save(session ? { session } : {});
   if (anterior) { await renumerar(anterior, session); await proyectarEnPartido(anterior, { session }); }
-  if (nuevo) await proyectarEnPartido(nuevo, { session });
+  if (nuevo) { await renumerar(nuevo, session); await proyectarEnPartido(nuevo, { session }); }
   return video;
 }
 
@@ -228,8 +256,50 @@ export async function eliminarVideo(video, { session } = {}) {
 export async function hacerPrincipal(video, { session } = {}) {
   if (!video.partido) return;
   const principal = await s(Video.findOne({ partido: video.partido }).sort({ orden: 1 }).select('orden'), session).lean();
-  video.orden = (principal?.orden ?? 0) - 1;
-  await video.save(session ? { session } : {});
+  const orden = (principal?.orden ?? 0) - 1;
+  // Una parte arrastra a toda su cámara.
+  const filtro = video.parte != null ? { partido: video.partido, parte: { $ne: null } } : { _id: video._id };
+  await Video.updateMany(filtro, { $set: { orden } }, session ? { session } : {});
   await renumerar(video.partido, session);
   await proyectarEnPartido(video.partido, { session });
+}
+
+/**
+ * Marca un video como parte N de la cámara en partes de su partido (o la desmarca con null). Si el
+ * partido ya tiene partes, se suma a esa cámara.
+ */
+export async function fijarParte(video, parte, { session } = {}) {
+  const o = session ? { session } : {};
+  video.parte = parte;
+  if (video.partido && parte != null) {
+    const otra = await s(Video.findOne({ partido: video.partido, parte: { $ne: null }, _id: { $ne: video._id } }).select('orden'), session).lean();
+    if (otra) video.orden = otra.orden;
+  }
+  await video.save(o);
+  if (video.partido) {
+    await renumerar(video.partido, session);
+    await proyectarEnPartido(video.partido, { session });
+  }
+  return video;
+}
+
+/**
+ * Los vinculados como "Parte N" sólo con la etiqueta (antes de existir `parte`) pasan a ser
+ * partes de verdad. Idempotente: corre al arrancar el server.
+ */
+export async function migrarPartesPorEtiqueta() {
+  const filas = await Video.find({ partido: { $ne: null }, parte: null, etiqueta: /^Parte \d+$/ }).select('_id partido etiqueta').lean();
+  const partidos = new Set();
+  for (const f of filas) {
+    await Video.updateOne({ _id: f._id }, { $set: { parte: Number(f.etiqueta.match(/\d+/)[0]) } });
+    partidos.add(String(f.partido));
+  }
+  for (const id of partidos) {
+    // Juntar las partes en la cámara de la primera que aparezca, y rearmar.
+    const primera = await Video.findOne({ partido: id, parte: { $ne: null } }).sort({ orden: 1 }).select('orden').lean();
+    await Video.updateMany({ partido: id, parte: { $ne: null } }, { $set: { orden: primera.orden } });
+    await renumerar(id);
+    await proyectarEnPartido(id);
+  }
+  return filas.length;
 }

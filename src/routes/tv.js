@@ -33,7 +33,7 @@ const FILTRO_TV = { enTv: true, $or: [{ partido: null }, { orden: 0 }] };
 router.get('/videos', async (_req, res) => {
   try {
     const videos = await Video.find(FILTRO_TV)
-      .select('youtubeId inicio duracion titulo partido competencia canalYoutube')
+      .select('youtubeId inicio duracion titulo partido competencia canalYoutube parte')
       .populate({
         path: 'partido',
         select: 'fecha marcadorLocal marcadorVisitante equipoLocal equipoVisitante fase',
@@ -58,22 +58,35 @@ router.get('/videos', async (_req, res) => {
       }
     }
 
+    // Cámara principal en partes: un solo item que las encadena (`partes`, en orden).
+    const emitible = (v) => v.duracion > 0 && v.duracion - (v.inicio || 0) >= 30;
+    const partesDe = new Map(); // _id de partido → partes emitibles, ordenadas
+    for (const v of videos) {
+      if (!v.partido || v.parte == null || !emitible(v)) continue;
+      const k = String(v.partido._id);
+      if (!partesDe.has(k)) partesDe.set(k, []);
+      partesDe.get(k).push(v);
+    }
+    for (const ps of partesDe.values()) ps.sort((a, b) => a.parte - b.parte);
+
     const idDeVideo = new Map(); // _id de Video → _id del item
     const items = videos
       .map((v) => {
-        const total = v.duracion;
-        const inicio = v.inicio || 0;
-        if (!total || total - inicio < 30) return null;
+        if (!emitible(v)) return null;
         const p = v.partido;
         const _id = p ? String(p._id) : String(v._id);
+        const partes = p && v.parte != null ? partesDe.get(_id) : null;
         idDeVideo.set(String(v._id), _id);
+        if (partes && partes[0] !== v) return null; // la arrastra la primera parte
+        const tramos = (partes || [v]).map((x) => ({ videoId: x.youtubeId, inicio: x.inicio || 0, duracion: x.duracion - (x.inicio || 0) }));
         return {
           _id,
           partidoId: p ? String(p._id) : null,
           videoId: v.youtubeId,
           titulo: v.titulo || '',
-          inicio,
-          duracion: total - inicio,
+          inicio: tramos[0].inicio,
+          duracion: tramos.reduce((t, x) => t + x.duracion, 0),
+          ...(tramos.length > 1 ? { partes: tramos } : {}),
           fecha: p?.fecha,
           marcadorLocal: p?.marcadorLocal,
           marcadorVisitante: p?.marcadorVisitante,

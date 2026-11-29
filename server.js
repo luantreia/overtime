@@ -111,7 +111,7 @@ import partidosRoutes from './src/routes/partidos.js';
 import tvRoutes from './src/routes/tv.js';
 import videosRoutes from './src/routes/videos.js';
 import canalesYoutubeRoutes from './src/routes/canalesYoutube.js';
-import { migrarTodoAlCatalogo } from './src/services/videoCatalogoService.js';
+import { migrarTodoAlCatalogo, migrarPartesPorEtiqueta } from './src/services/videoCatalogoService.js';
 import eventosSetRoutes from './src/routes/eventosSet.js';
 import setPartidoRoutes from './src/routes/setPartido.js';
 import estadisticasRoutes from './src/routes/estadisticas.js';
@@ -225,6 +225,16 @@ mongoose.connection.once('open', async () => {
     await mongoose.model('PlanillaEquipo').createIndexes();
   } catch (err) {
     console.error('[DB] PlanillaEquipo index migration failed:', err?.message || err);
+  }
+});
+
+// Videos vinculados como "Parte N" sólo con la etiqueta → partes encadenadas (ver Video.parte).
+mongoose.connection.once('open', async () => {
+  try {
+    const n = await migrarPartesPorEtiqueta();
+    if (n) console.log(`[DB] Video: ${n} partes marcadas desde su etiqueta`);
+  } catch (err) {
+    console.error('[DB] Migración de partes de video falló:', err?.message || err);
   }
 });
 

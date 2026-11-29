@@ -29,6 +29,12 @@ const VideoSchema = new Schema(
     partido: { type: Schema.Types.ObjectId, ref: 'Partido', default: null },
     /** Posición entre las cámaras del partido. 0 = principal (la que ven la TV y la ficha). */
     orden: { type: Number, default: 0 },
+    /**
+     * Grabación cortada en varios videos (Parte 1, Parte 2...). Las partes de un partido forman UNA
+     * cámara: comparten `orden`, la TV las encadena y el resto ve sólo la primera. Un partido tiene
+     * a lo sumo una cámara en partes. null = video entero.
+     */
+    parte: { type: Number, default: null, min: 1 },
     competencia: { type: Schema.Types.ObjectId, ref: 'Competencia', default: null },
     organizacion: { type: Schema.Types.ObjectId, ref: 'Organizacion', default: null },
 

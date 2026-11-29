@@ -11,7 +11,7 @@ import { hasMatchPermission } from '../services/matchPermissionService.js';
 import { extraerYoutubeId, extraerInicio } from '../services/duracionYoutubeService.js';
 import { completarDuracionesDeVideos, completarDuracionesEnSegundoPlano } from '../services/duracionesPartidoService.js';
 import { parsearTitulo, elegirPartido } from '../services/deteccionVideoService.js';
-import { agregarCamaras, moverVideo, eliminarVideo, hacerPrincipal, proyectarEnPartido } from '../services/videoCatalogoService.js';
+import { agregarCamaras, fijarParte, moverVideo, eliminarVideo, hacerPrincipal, proyectarEnPartido } from '../services/videoCatalogoService.js';
 
 /**
  * Catálogo de videos (models/Video/Video.js).
@@ -228,6 +228,7 @@ router.post('/', verificarToken, cargarRolDesdeBD, conErrores(async (req, res) =
  *     description: |
  *       Body (todo opcional): `{ titulo, etiqueta, enTv, partido, principal, competencia }`.
  *       `competencia` (sólo Super Admin, sólo videos sueltos) lo asigna a una competencia sin partido.
+ *       `parte` (1, 2… o null): parte de una grabación cortada; las partes de un partido se encadenan.
  *       `partido: null` lo deja suelto; otro id lo mueve a ese partido (tiene que ser de una competencia que puedas editar).
  *       `principal: true` lo hace cámara principal de su partido.
  *     tags: [Videos]
@@ -241,6 +242,13 @@ router.patch('/:id', verificarToken, cargarRolDesdeBD, conErrores(async (req, re
     return res.status(403).json({ error: 'No podés editar este video' });
   }
   const b = req.body || {};
+  const cambiaParte = Object.prototype.hasOwnProperty.call(b, 'parte');
+  if (cambiaParte && b.parte !== null && !(Number.isInteger(b.parte) && b.parte >= 1 && b.parte <= 20)) {
+    return res.status(400).json({ error: 'parte inválida' });
+  }
+  const mueve = Object.prototype.hasOwnProperty.call(b, 'partido') && String(b.partido || null) !== String(video.partido || null);
+  // Antes de moverlo: al entrar a un partido, una parte se suma a la cámara en partes.
+  if (cambiaParte) video.parte = b.parte;
   if (typeof b.titulo === 'string') video.titulo = b.titulo;
   if (typeof b.etiqueta === 'string') video.etiqueta = b.etiqueta;
   if (typeof b.enTv === 'boolean') video.enTv = b.enTv;
@@ -266,6 +274,9 @@ router.patch('/:id', verificarToken, cargarRolDesdeBD, conErrores(async (req, re
     }
     await moverVideo(video, destino);
     if (destino) completarDuracionesEnSegundoPlano(destino);
+  }
+  if (cambiaParte && !mueve && video.partido) {
+    await fijarParte(video, video.parte);
   }
   if (b.principal === true) await hacerPrincipal(video);
   res.json(await Video.findById(video._id).populate(POBLAR).lean());

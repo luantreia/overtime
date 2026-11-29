@@ -1166,6 +1166,7 @@ export interface Video {
     }>;
   partido: Ref<Partido> | null;
   orden: number;
+  parte: number | null;
   competencia: Ref<Competencia> | null;
   organizacion: Ref<Organizacion> | null;
   canalYoutube: string | null;
