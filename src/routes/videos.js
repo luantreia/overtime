@@ -73,12 +73,15 @@ router.get('/sugerencias', verificarToken, cargarRolDesdeBD, conErrores(async (r
 
   const parseados = videos.map((v) => ({ v, parse: parsearTitulo(v.titulo) }));
   const grupos = new Map(); // "Foam|Mixto|2024" → partidos candidatos
-  for (const { parse } of parseados) {
-    if (parse.material && parse.categoria) grupos.set(`${parse.material}|${parse.categoria}|${parse.anio || ''}`, null);
-  }
+  // Si al título le falta material o categoría ("Mixed Women"), se busca el cruce en todas las
+  // que falten: los equipos suelen alcanzar para encontrarlo.
+  const clave = (parse) => `${parse.material || ''}|${parse.categoria || ''}|${parse.anio || ''}`;
+  for (const { parse } of parseados) if (parse.equipos) grupos.set(clave(parse), null);
   for (const k of grupos.keys()) {
     const [modalidad, categoria, anio] = k.split('|');
-    const q = { modalidad, categoria };
+    const q = {};
+    if (modalidad) q.modalidad = modalidad;
+    if (categoria) q.categoria = categoria;
     if (anio) q.fecha = { $gte: new Date(`${anio}-01-01`), $lt: new Date(`${Number(anio) + 1}-01-01`) };
     grupos.set(k, await Partido.find(q)
       .select('fecha etapa grupo fase competencia equipoLocal equipoVisitante marcadorLocal marcadorVisitante')
@@ -95,9 +98,11 @@ router.get('/sugerencias', verificarToken, cargarRolDesdeBD, conErrores(async (r
   });
   const salida = parseados.map(({ v, parse }) => {
     const video = { _id: v._id, youtubeId: v.youtubeId, titulo: v.titulo, competencia: v.competencia };
-    if (!parse.material || !parse.categoria || !parse.equipos) return { video, parse, estado: 'sinDatos', partidos: [], competencias: [] };
-    const cand = grupos.get(`${parse.material}|${parse.categoria}|${parse.anio || ''}`) || [];
+    if (!parse.equipos) return { video, parse, estado: 'sinDatos', partidos: [], competencias: [] };
+    const cand = grupos.get(clave(parse)) || [];
     const { estado, partidos } = elegirPartido(parse, cand, { conVideo });
+    // Sin material/categoría y sin cruce, no hay de dónde sacar la competencia: no se entiende.
+    if (!partidos.length && (!parse.material || !parse.categoria)) return { video, parse, estado: 'sinDatos', partidos: [], competencias: [] };
     const comps = new Map();
     for (const p of (partidos.length ? partidos : cand)) if (p.competencia) comps.set(String(p.competencia._id), p.competencia);
     return { video, parse, estado, partidos: partidos.slice(0, 5).map(resumen), competencias: [...comps.values()] };
