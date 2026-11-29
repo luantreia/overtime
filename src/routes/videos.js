@@ -10,6 +10,7 @@ import { hasCompetenciaPermission } from '../services/competenciaPermissionServi
 import { hasMatchPermission } from '../services/matchPermissionService.js';
 import { extraerYoutubeId, extraerInicio } from '../services/duracionYoutubeService.js';
 import { completarDuracionesDeVideos, completarDuracionesEnSegundoPlano } from '../services/duracionesPartidoService.js';
+import { parsearTitulo, elegirPartido } from '../services/deteccionVideoService.js';
 import { agregarCamaras, moverVideo, eliminarVideo, hacerPrincipal, proyectarEnPartido } from '../services/videoCatalogoService.js';
 
 /**
@@ -51,6 +52,62 @@ const POBLAR = [
   { path: 'competencia', select: 'nombre' },
   { path: 'organizacion', select: 'nombre' },
 ];
+
+/**
+ * @swagger
+ * /api/videos/sugerencias:
+ *   get:
+ *     summary: Sugerencias de partido para los videos sueltos, detectadas del título. Sólo Super Admin.
+ *     description: |
+ *       No vincula nada: cada sugerencia la confirma una persona (PATCH /api/videos/{id}).
+ *       Filtro opcional `canalYoutube` (UC…). → `[{ video, parse, estado, partidos, competencias }]`,
+ *       estado `partido` | `ambiguo` | `sinPartido` | `sinDatos`.
+ *     tags: [Videos]
+ *     security: [{ bearerAuth: [] }]
+ */
+router.get('/sugerencias', verificarToken, cargarRolDesdeBD, conErrores(async (req, res) => {
+  if (!esAdmin(req)) return res.status(403).json({ error: 'Sólo Super Admin' });
+  const filtro = { partido: null };
+  if (typeof req.query.canalYoutube === 'string' && req.query.canalYoutube) filtro.canalYoutube = req.query.canalYoutube;
+  const videos = await Video.find(filtro).select('youtubeId titulo competencia canalYoutube').sort({ titulo: 1 }).lean();
+
+  const parseados = videos.map((v) => ({ v, parse: parsearTitulo(v.titulo) }));
+  const grupos = new Map(); // "Foam|Mixto|2024" → partidos candidatos
+  for (const { parse } of parseados) {
+    if (parse.material && parse.categoria) grupos.set(`${parse.material}|${parse.categoria}|${parse.anio || ''}`, null);
+  }
+  for (const k of grupos.keys()) {
+    const [modalidad, categoria, anio] = k.split('|');
+    const q = { modalidad, categoria };
+    if (anio) q.fecha = { $gte: new Date(`${anio}-01-01`), $lt: new Date(`${Number(anio) + 1}-01-01`) };
+    grupos.set(k, await Partido.find(q)
+      .select('fecha etapa grupo fase competencia equipoLocal equipoVisitante marcadorLocal marcadorVisitante')
+      .populate([{ path: 'equipoLocal', select: 'nombre' }, { path: 'equipoVisitante', select: 'nombre' }, { path: 'fase', select: 'nombre' }, { path: 'competencia', select: 'nombre' }])
+      .lean());
+  }
+  const todos = [...grupos.values()].flat();
+  const conVideo = new Set((await Video.distinct('partido', { partido: { $in: todos.map((p) => p._id) } })).map(String));
+
+  const resumen = (p) => ({
+    _id: p._id, fecha: p.fecha, etapa: p.etapa, grupo: p.grupo, fase: p.fase, competencia: p.competencia,
+    equipoLocal: p.equipoLocal, equipoVisitante: p.equipoVisitante,
+    marcadorLocal: p.marcadorLocal, marcadorVisitante: p.marcadorVisitante, tieneVideo: conVideo.has(String(p._id)),
+  });
+  const salida = parseados.map(({ v, parse }) => {
+    const video = { _id: v._id, youtubeId: v.youtubeId, titulo: v.titulo, competencia: v.competencia };
+    if (!parse.material || !parse.categoria || !parse.equipos) return { video, parse, estado: 'sinDatos', partidos: [], competencias: [] };
+    const cand = grupos.get(`${parse.material}|${parse.categoria}|${parse.anio || ''}`) || [];
+    const { estado, partidos } = elegirPartido(parse, cand, { conVideo });
+    const comps = new Map();
+    for (const p of (partidos.length ? partidos : cand)) if (p.competencia) comps.set(String(p.competencia._id), p.competencia);
+    return { video, parse, estado, partidos: partidos.slice(0, 5).map(resumen), competencias: [...comps.values()] };
+  });
+  // Dos videos que apuntan al mismo partido: partes, re-subidas o un título mal puesto. Se avisa.
+  const usos = new Map();
+  for (const s of salida) if (s.estado === 'partido') usos.set(String(s.partidos[0]._id), (usos.get(String(s.partidos[0]._id)) || 0) + 1);
+  for (const s of salida) s.compartido = s.estado === 'partido' && usos.get(String(s.partidos[0]._id)) > 1;
+  res.json(salida);
+}));
 
 /**
  * @swagger
@@ -140,8 +197,9 @@ router.post('/', verificarToken, cargarRolDesdeBD, conErrores(async (req, res) =
  *   patch:
  *     summary: Edita un video del catálogo
  *     description: |
- *       Body (todo opcional): `{ titulo, etiqueta, enTv, partido, principal }`. `partido: null` lo
- *       deja suelto; otro id lo mueve a ese partido (tiene que ser de una competencia que puedas editar).
+ *       Body (todo opcional): `{ titulo, etiqueta, enTv, partido, principal, competencia }`.
+ *       `competencia` (sólo Super Admin, sólo videos sueltos) lo asigna a una competencia sin partido.
+ *       `partido: null` lo deja suelto; otro id lo mueve a ese partido (tiene que ser de una competencia que puedas editar).
  *       `principal: true` lo hace cámara principal de su partido.
  *     tags: [Videos]
  *     security: [{ bearerAuth: [] }]
@@ -157,6 +215,13 @@ router.patch('/:id', verificarToken, cargarRolDesdeBD, conErrores(async (req, re
   if (typeof b.titulo === 'string') video.titulo = b.titulo;
   if (typeof b.etiqueta === 'string') video.etiqueta = b.etiqueta;
   if (typeof b.enTv === 'boolean') video.enTv = b.enTv;
+  if (Object.prototype.hasOwnProperty.call(b, 'competencia') && !video.partido && !b.partido && esAdmin(req)) {
+    if (b.competencia && !esId(b.competencia)) return res.status(400).json({ error: 'competencia inválida' });
+    const c = b.competencia ? await Competencia.findById(b.competencia).select('organizacion').lean() : null;
+    if (b.competencia && !c) return res.status(404).json({ error: 'Competencia no encontrada' });
+    video.competencia = c ? c._id : null;
+    video.organizacion = c?.organizacion ?? null;
+  }
   await video.save();
   if (typeof b.etiqueta === 'string' && video.partido) await proyectarEnPartido(video.partido);
 
