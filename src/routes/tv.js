@@ -33,7 +33,7 @@ const FILTRO_TV = { enTv: true, $or: [{ partido: null }, { orden: 0 }] };
 router.get('/videos', async (_req, res) => {
   try {
     const videos = await Video.find(FILTRO_TV)
-      .select('youtubeId inicio duracion titulo partido competencia')
+      .select('youtubeId inicio duracion titulo partido competencia canalYoutube')
       .populate({
         path: 'partido',
         select: 'fecha marcadorLocal marcadorVisitante equipoLocal equipoVisitante fase',
@@ -95,11 +95,19 @@ router.get('/videos', async (_req, res) => {
       if (!porCompetencia.has(k)) porCompetencia.set(k, []);
       porCompetencia.get(k).push(it);
     }
+    const porCanalYoutube = new Map();
+    for (const v of videos) {
+      const it = idDeVideo.get(String(v._id));
+      if (!it || !v.canalYoutube) continue;
+      if (!porCanalYoutube.has(v.canalYoutube)) porCanalYoutube.set(v.canalYoutube, []);
+      porCanalYoutube.get(v.canalYoutube).push(it);
+    }
     const canales = (await CanalTv.find({ activo: true }).sort({ orden: 1, nombre: 1 }).lean())
       .map((c) => {
         const ids = new Set([
           ...(c.videos || []).map((id) => idDeVideo.get(String(id))).filter(Boolean),
           ...(c.competencias || []).flatMap((id) => porCompetencia.get(String(id)) || []),
+          ...(c.fuentesYoutube || []).flatMap((f) => porCanalYoutube.get(f.channelId) || []),
         ]);
         const conVivo = (c.fuentesYoutube || []).length > 0;
         return { _id: String(c._id), slug: c.slug, nombre: c.nombre, descripcion: c.descripcion, ids: [...ids].sort(), conVivo };

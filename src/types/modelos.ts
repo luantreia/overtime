@@ -1168,6 +1168,7 @@ export interface Video {
   orden: number;
   competencia: Ref<Competencia> | null;
   organizacion: Ref<Organizacion> | null;
+  canalYoutube: string | null;
   enTv: boolean;
   creadoPor: string | null;
   _id: string;

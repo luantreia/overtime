@@ -6,7 +6,7 @@ import { RX_CANAL_YOUTUBE } from '../../services/vivoYoutubeService.js';
  * Canal de Overtime TV. Sólo lo administra el Super Admin (Overtime-Admin).
  *
  * Qué programa un canal = `videos` (elegidos a mano) ∪ los videos de las `competencias`
- * (se suman solos a medida que se cargan). Sólo entran videos con `enTv: true`.
+ * (se suman solos a medida que se cargan) ∪ los grabados importados de sus `fuentesYoutube`. Sólo entran videos con `enTv: true`.
  *
  * `fuentesYoutube`: canales de YouTube cuyas transmisiones en vivo se muestran en este canal
  * mientras están al aire (ver services/vivoYoutubeService.js).

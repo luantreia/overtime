@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { tramoCamaraSchema } from '../Partido/tiempoVideo.js';
+import { RX_CANAL_YOUTUBE } from '../../services/vivoYoutubeService.js';
 const { Schema } = mongoose;
 
 /**
@@ -31,6 +32,9 @@ const VideoSchema = new Schema(
     competencia: { type: Schema.Types.ObjectId, ref: 'Competencia', default: null },
     organizacion: { type: Schema.Types.ObjectId, ref: 'Organizacion', default: null },
 
+    /** Canal de YouTube de donde se importó (UC…). Un CanalTv programa los grabados de sus `fuentesYoutube`. */
+    canalYoutube: { type: String, default: null, match: RX_CANAL_YOUTUBE },
+
     /** false = queda en el catálogo pero no se programa en Overtime TV. */
     enTv: { type: Boolean, default: true },
     creadoPor: { type: String, ref: 'Usuario', default: null },
@@ -40,6 +44,7 @@ const VideoSchema = new Schema(
 
 VideoSchema.index({ partido: 1, orden: 1 });
 VideoSchema.index({ competencia: 1, createdAt: -1 });
+VideoSchema.index({ canalYoutube: 1 });
 // Una misma cámara no se repite en un partido. Los videos sueltos no tienen esta restricción.
 VideoSchema.index(
   { partido: 1, youtubeId: 1 },
