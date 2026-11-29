@@ -61,7 +61,8 @@ const POBLAR = [
  *     description: |
  *       No vincula nada: cada sugerencia la confirma una persona (PATCH /api/videos/{id}).
  *       Filtro opcional `canalYoutube` (UC…). → `[{ video, parse, estado, partidos, competencias }]`,
- *       estado `partido` | `ambiguo` | `sinPartido` | `sinDatos`.
+ *       estado `partido` | `ambiguo` | `sinPartido` | `sinDatos`. `otraModalidad: true` = el cruce no
+ *       estaba en la modalidad/categoría del título y se encontró en otra del mismo año.
  *     tags: [Videos]
  *     security: [{ bearerAuth: [] }]
  */
@@ -76,7 +77,13 @@ router.get('/sugerencias', verificarToken, cargarRolDesdeBD, conErrores(async (r
   // Si al título le falta material o categoría ("Mixed Women"), se busca el cruce en todas las
   // que falten: los equipos suelen alcanzar para encontrarlo.
   const clave = (parse) => `${parse.material || ''}|${parse.categoria || ''}|${parse.anio || ''}`;
-  for (const { parse } of parseados) if (parse.equipos) grupos.set(clave(parse), null);
+  // Y por si el título tiene mal la modalidad ("Foam Men" que era Cloth Men): el año entero.
+  const delAnio = (parse) => `||${parse.anio || ''}`;
+  for (const { parse } of parseados) {
+    if (!parse.equipos) continue;
+    grupos.set(clave(parse), null);
+    grupos.set(delAnio(parse), null);
+  }
   for (const k of grupos.keys()) {
     const [modalidad, categoria, anio] = k.split('|');
     const q = {};
@@ -100,12 +107,21 @@ router.get('/sugerencias', verificarToken, cargarRolDesdeBD, conErrores(async (r
     const video = { _id: v._id, youtubeId: v.youtubeId, titulo: v.titulo, competencia: v.competencia };
     if (!parse.equipos) return { video, parse, estado: 'sinDatos', partidos: [], competencias: [] };
     const cand = grupos.get(clave(parse)) || [];
-    const { estado, partidos } = elegirPartido(parse, cand, { conVideo });
+    let { estado, partidos } = elegirPartido(parse, cand, { conVideo });
+    let otraModalidad = false;
+    if (!partidos.length && clave(parse) !== delAnio(parse)) {
+      // El cruce existe en otra modalidad/categoría: se sugiere, pero siempre para confirmar.
+      const r = elegirPartido(parse, grupos.get(delAnio(parse)) || [], { conVideo });
+      if (r.partidos.length) {
+        ({ estado, partidos } = r);
+        otraModalidad = true;
+      }
+    }
     // Sin material/categoría y sin cruce, no hay de dónde sacar la competencia: no se entiende.
     if (!partidos.length && (!parse.material || !parse.categoria)) return { video, parse, estado: 'sinDatos', partidos: [], competencias: [] };
     const comps = new Map();
     for (const p of (partidos.length ? partidos : cand)) if (p.competencia) comps.set(String(p.competencia._id), p.competencia);
-    return { video, parse, estado, partidos: partidos.slice(0, 5).map(resumen), competencias: [...comps.values()] };
+    return { video, parse, estado, otraModalidad, partidos: partidos.slice(0, 5).map(resumen), competencias: [...comps.values()] };
   });
   // Dos videos que apuntan al mismo partido: partes, re-subidas o un título mal puesto. Se avisa.
   const usos = new Map();
