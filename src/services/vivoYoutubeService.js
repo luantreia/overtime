@@ -25,10 +25,13 @@ const enCurso = new Map(); // channelId -> Promise
 /** Ids de video del feed RSS de un canal. Puro. */
 export const idsDelFeed = (xml) => [...String(xml || '').matchAll(/<yt:videoId>([\w-]{11})<\/yt:videoId>/g)].map((m) => m[1]);
 
-/** De la respuesta de `videos.list`, los que están en vivo ahora y se pueden embeber. Puro. */
+/**
+ * De la respuesta de `videos.list`, los que están en vivo ahora. Los que el canal no deja
+ * embeber vienen igual, con `embebible: false`: la TV los muestra como link a YouTube. Puro.
+ */
 export const vivosDeVideosList = (json) =>
   (json?.items || [])
-    .filter((v) => v.snippet?.liveBroadcastContent === 'live' && v.status?.embeddable !== false)
+    .filter((v) => v.snippet?.liveBroadcastContent === 'live')
     .map((v) => ({
       videoId: v.id,
       channelId: v.snippet.channelId,
@@ -36,6 +39,7 @@ export const vivosDeVideosList = (json) =>
       canalYoutube: v.snippet.channelTitle || '',
       desde: v.liveStreamingDetails?.actualStartTime || null,
       espectadores: v.liveStreamingDetails?.concurrentViewers ? Number(v.liveStreamingDetails.concurrentViewers) : null,
+      embebible: v.status?.embeddable !== false,
     }));
 
 /** De la página `/live` de un canal: el vivo en curso, si hay. Puro. */
@@ -64,7 +68,8 @@ export const vivoDePaginaLive = (html, channelId) => {
   if (i < 0) return null;
   const d = objetoJson(texto, i + '"videoDetails":'.length);
   if (!d?.videoId || !(d.isLive || d.isLiveNow)) return null;
-  return { videoId: d.videoId, channelId, titulo: d.title || '', canalYoutube: d.author || '', desde: null, espectadores: null };
+  const embebible = !/"playableInEmbed":false/.test(texto);
+  return { videoId: d.videoId, channelId, titulo: d.title || '', canalYoutube: d.author || '', desde: null, espectadores: null, embebible };
 };
 
 /**
@@ -152,7 +157,7 @@ async function consultar(channelIds) {
 /**
  * Vivos en curso de esos canales de YouTube, con cache. Un canal que falla devuelve [] (y se
  * reintenta en el próximo ciclo): un error de YouTube nunca rompe la TV.
- * → Map channelId → [{ videoId, channelId, titulo, canalYoutube, desde, espectadores }]
+ * → Map channelId → [{ videoId, channelId, titulo, canalYoutube, desde, espectadores, embebible }]
  */
 export async function vivosDeCanales(channelIds) {
   const unicos = [...new Set(channelIds)].filter((id) => RX_CANAL.test(id));

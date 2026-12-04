@@ -19,7 +19,7 @@ it('idsDelFeed saca los videoId del RSS', () => {
   expect(idsDelFeed('<entry><yt:videoId>AAAAAAAAAAA</yt:videoId></entry><entry><yt:videoId>BBBBBBBBBBB</yt:videoId></entry>')).toEqual(['AAAAAAAAAAA', 'BBBBBBBBBBB']);
 });
 
-it('vivosDeVideosList deja sólo lo que está en vivo y se puede embeber', () => {
+it('vivosDeVideosList deja lo que está en vivo y marca si se puede embeber', () => {
   const json = {
     items: [
       { id: 'AAAAAAAAAAA', snippet: { liveBroadcastContent: 'live', channelId: UC, title: 'Final', channelTitle: 'WDBF' }, liveStreamingDetails: { actualStartTime: '2026-11-27T10:00:00Z', concurrentViewers: '120' }, status: { embeddable: true } },
@@ -29,8 +29,9 @@ it('vivosDeVideosList deja sólo lo que está en vivo y se puede embeber', () =>
     ],
   };
   const r = vivosDeVideosList(json);
-  expect(r.map((v) => v.videoId)).toEqual(['AAAAAAAAAAA', 'DDDDDDDDDDD']);
-  expect(r[0]).toMatchObject({ titulo: 'Final', canalYoutube: 'WDBF', espectadores: 120 });
+  expect(r.map((v) => v.videoId)).toEqual(['AAAAAAAAAAA', 'BBBBBBBBBBB', 'DDDDDDDDDDD']);
+  expect(r[0]).toMatchObject({ titulo: 'Final', canalYoutube: 'WDBF', espectadores: 120, embebible: true });
+  expect(r.map((v) => v.embebible)).toEqual([true, false, true]);
 });
 
 it('vivoDePaginaLive ignora marcas de vivo fuera del video principal', () => {
@@ -40,6 +41,8 @@ it('vivoDePaginaLive ignora marcas de vivo fuera del video principal', () => {
 it('vivoDePaginaLive lee el vivo de la página /live, o null si no hay', () => {
   const html = '..."videoDetails":{"videoId":"AAAAAAAAAAA","title":"Final \\"A\\"","lengthSeconds":"0","author":"WDBF","isLive":true}...';
   expect(vivoDePaginaLive(html, UC)).toMatchObject({ videoId: 'AAAAAAAAAAA', titulo: 'Final "A"', canalYoutube: 'WDBF' });
+  expect(vivoDePaginaLive(html, UC).embebible).toBe(true);
+  expect(vivoDePaginaLive(`${html}"playabilityStatus":{"playableInEmbed":false}`, UC).embebible).toBe(false);
   expect(vivoDePaginaLive(html.replace('"isLive":true', '"isLive":false'), UC)).toBeNull();
 });
 
