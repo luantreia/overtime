@@ -232,6 +232,7 @@ export interface CanalTv {
     channelId: string;
     nombre: string;
     }>;
+  vivosAsignados: Array<string>;
   _id: string;
   createdAt?: string;
   updatedAt?: string;
@@ -240,6 +241,7 @@ export interface CanalTv {
 export interface CanalYoutube {
   channelId: string;
   nombre: string;
+  vivosEnTv: boolean;
   creadoPor: string | null;
   _id: string;
   createdAt?: string;

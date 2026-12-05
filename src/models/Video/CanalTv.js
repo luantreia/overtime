@@ -9,7 +9,11 @@ import { RX_CANAL_YOUTUBE } from '../../services/vivoYoutubeService.js';
  * (se suman solos a medida que se cargan) ∪ los grabados importados de sus `fuentesYoutube`. Sólo entran videos con `enTv: true`.
  *
  * `fuentesYoutube`: canales de YouTube cuyas transmisiones en vivo se muestran en este canal
- * mientras están al aire (ver services/vivoYoutubeService.js).
+ * mientras están al aire (ver services/vivoYoutubeService.js). Atan la cuenta entera al canal:
+ * sirven para cuentas de un solo tema. Para cuentas que transmiten de todo, ver
+ * `CanalYoutube.vivosEnTv` + `vivosAsignados`.
+ *
+ * El slug `en-vivo` está reservado para el canal fijo "En vivo" que arma routes/tv.js.
  */
 const fuenteYoutubeSchema = new Schema(
   {
@@ -30,6 +34,12 @@ const CanalTvSchema = new Schema(
     videos: [{ type: Schema.Types.ObjectId, ref: 'Video' }],
     competencias: [{ type: Schema.Types.ObjectId, ref: 'Competencia' }],
     fuentesYoutube: { type: [fuenteYoutubeSchema], default: [] },
+    /**
+     * Ids de video de YouTube de transmisiones puntuales (de cuentas con `CanalYoutube.vivosEnTv`)
+     * mandadas a este canal. Atan esa transmisión, no la cuenta: cuando termina deja de
+     * mostrarse, y los que ya no están al aire se limpian al asignar otra.
+     */
+    vivosAsignados: { type: [{ type: String, match: /^[\w-]{11}$/ }], default: [] },
   },
   { timestamps: true },
 );

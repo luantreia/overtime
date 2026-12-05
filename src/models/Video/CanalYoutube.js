@@ -11,6 +11,12 @@ const CanalYoutubeSchema = new Schema(
   {
     channelId: { type: String, required: true, unique: true, match: RX_CANAL_YOUTUBE },
     nombre: { type: String, trim: true, default: '' },
+    /**
+     * Sus transmisiones salen en el canal fijo "En vivo" de la TV sin atar la cuenta a ningún
+     * canal temático. Cada transmisión se puede mandar además a un canal puntual
+     * (`CanalTv.vivosAsignados`), y esa asignación muere con el vivo.
+     */
+    vivosEnTv: { type: Boolean, default: false },
     creadoPor: { type: String, ref: 'Usuario', default: null },
   },
   { timestamps: true },

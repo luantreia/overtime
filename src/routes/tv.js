@@ -4,12 +4,30 @@ import verificarToken from '../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
 import Video from '../models/Video/Video.js';
 import CanalTv from '../models/Video/CanalTv.js';
+import CanalYoutube from '../models/Video/CanalYoutube.js';
 import { obtenerDuraciones } from '../services/duracionYoutubeService.js';
 import { proyectarEnPartido } from '../services/videoCatalogoService.js';
 import { vivosDeCanales, resolverCanalYoutube, RX_CANAL_YOUTUBE } from '../services/vivoYoutubeService.js';
 
 const router = express.Router();
 const esId = (v) => mongoose.Types.ObjectId.isValid(v);
+
+/** Canal fijo que junta todos los vivos al aire. No es un CanalTv: lo arma esta ruta. */
+const SLUG_EN_VIVO = 'en-vivo';
+
+/**
+ * Lo que está al aire ahora: canales activos, cuentas vigiladas (`CanalYoutube.vivosEnTv`) y
+ * channelId → vivos[] de todas las cuentas que hay que mirar.
+ */
+async function vivosAhora() {
+  const [canales, vigiladas] = await Promise.all([
+    CanalTv.find({ activo: true }).sort({ orden: 1, nombre: 1 }).lean(),
+    CanalYoutube.find({ vivosEnTv: true }).select('channelId').lean(),
+  ]);
+  const vigilados = vigiladas.map((c) => c.channelId);
+  const porYoutube = await vivosDeCanales([...vigilados, ...canales.flatMap((c) => (c.fuentesYoutube || []).map((f) => f.channelId))]);
+  return { canales, vigilados, porYoutube };
+}
 
 /** Qué videos programa la TV: los sueltos y la cámara principal de cada partido, si están en TV. */
 const FILTRO_TV = { enTv: true, $or: [{ partido: null }, { orden: 0 }] };
@@ -122,11 +140,15 @@ router.get('/videos', async (_req, res) => {
           ...(c.competencias || []).flatMap((id) => porCompetencia.get(String(id)) || []),
           ...(c.fuentesYoutube || []).flatMap((f) => porCanalYoutube.get(f.channelId) || []),
         ]);
-        const conVivo = (c.fuentesYoutube || []).length > 0;
+        const conVivo = (c.fuentesYoutube || []).length > 0 || (c.vivosAsignados || []).length > 0;
         return { _id: String(c._id), slug: c.slug, nombre: c.nombre, descripcion: c.descripcion, ids: [...ids].sort(), conVivo };
       })
       // Un canal sin grabados igual se lista si puede tener vivos.
       .filter((c) => c.ids.length > 0 || c.conVivo);
+    // Canal fijo "En vivo", primero: sólo vivos, de las cuentas vigiladas y de las fuentes.
+    if (await CanalYoutube.exists({ vivosEnTv: true })) {
+      canales.unshift({ _id: SLUG_EN_VIVO, slug: SLUG_EN_VIVO, nombre: 'En vivo', descripcion: 'Lo que se está transmitiendo ahora', ids: [], conVivo: true, soloVivo: true });
+    }
 
     res.set('Cache-Control', 'public, max-age=300');
     res.json({ ahora: Date.now(), items, canales });
@@ -142,8 +164,10 @@ router.get('/videos', async (_req, res) => {
  *   get:
  *     summary: Transmisiones en vivo de YouTube que están al aire ahora
  *     description: |
- *       Por cada canal activo con `fuentesYoutube`, las transmisiones en curso de esos canales de
- *       YouTube (puede haber varias). `vivos` junta todas sin repetir, para "Todos los canales".
+ *       Por cada canal activo, las transmisiones en curso de sus `fuentesYoutube` más las que se le
+ *       asignaron una por una (`vivosAsignados`). `vivos` junta todas sin repetir (incluidas las de
+ *       cuentas con `vivosEnTv`), para "Todos los canales"; si hay cuentas vigiladas, el primer canal
+ *       es el fijo `en-vivo` con esa misma lista.
  *       YouTube se consulta como mucho cada 3 minutos por canal, no por visita.
  *     tags: [TV]
  *     responses:
@@ -152,15 +176,21 @@ router.get('/videos', async (_req, res) => {
  */
 router.get('/vivo', async (_req, res) => {
   try {
-    const canales = await CanalTv.find({ activo: true, 'fuentesYoutube.0': { $exists: true } }).sort({ orden: 1, nombre: 1 }).lean();
-    const porYoutube = await vivosDeCanales(canales.flatMap((c) => c.fuentesYoutube.map((f) => f.channelId)));
-    const salida = canales.map((c) => ({
-      slug: c.slug,
-      nombre: c.nombre,
-      vivos: c.fuentesYoutube.flatMap((f) => porYoutube.get(f.channelId) || []),
-    }));
+    const { canales, vigilados, porYoutube } = await vivosAhora();
+    const vivosDe = (ids) => ids.flatMap((id) => porYoutube.get(id) || []);
+    // Todo lo que está al aire, sin repetir: las cuentas vigiladas y las fuentes de cada canal.
     const vistos = new Set();
-    const vivos = salida.flatMap((c) => c.vivos).filter((v) => !vistos.has(v.videoId) && vistos.add(v.videoId));
+    const vivos = vivosDe([...vigilados, ...canales.flatMap((c) => (c.fuentesYoutube || []).map((f) => f.channelId))])
+      .filter((v) => !vistos.has(v.videoId) && vistos.add(v.videoId));
+    const salida = canales
+      .map((c) => {
+        const asignados = new Set(c.vivosAsignados || []);
+        const propios = vivosDe((c.fuentesYoutube || []).map((f) => f.channelId));
+        const ya = new Set(propios.map((v) => v.videoId));
+        return { slug: c.slug, nombre: c.nombre, vivos: [...propios, ...vivos.filter((v) => asignados.has(v.videoId) && !ya.has(v.videoId))] };
+      });
+    // El canal fijo "En vivo" junta todo lo que está al aire, asignado o no.
+    if (vigilados.length) salida.unshift({ slug: SLUG_EN_VIVO, nombre: 'En vivo', vivos });
     res.set('Cache-Control', 'public, max-age=60');
     res.json({ ahora: Date.now(), canales: salida, vivos });
   } catch (err) {
@@ -188,6 +218,7 @@ function leerCanal(body = {}, parcial = false) {
   if (body.slug !== undefined || !parcial) {
     const slug = slugDe(body.slug || body.nombre);
     if (!slug) return { error: 'Slug inválido' };
+    if (slug === SLUG_EN_VIVO) return { error: 'El slug "en-vivo" está reservado para el canal fijo En vivo' };
     datos.slug = slug;
   }
   if (body.descripcion !== undefined) datos.descripcion = String(body.descripcion || '');
@@ -304,7 +335,37 @@ router.put('/canales/:id', verificarToken, cargarRolDesdeBD, soloAdmin, conError
   res.json(canal);
 }));
 
-router.delete('/canales/:id', verificarToken, cargarRolDesdeBD, soloAdmin, conErrores(async (req, res) => {
+/**
+ * @swagger
+ * /api/tv/vivos/{videoId}:
+ *   put:
+ *     summary: "Manda una transmisión en vivo a un canal: { canal: canalId | null }. Sólo Super Admin."
+ *     description: |
+ *       Ata esa transmisión (no la cuenta) a un canal; `null` la saca de donde estuviera. Siempre
+ *       sigue saliendo en el canal fijo "En vivo". De paso limpia de todos los canales las
+ *       asignaciones de vivos que ya terminaron. → la lista de canales actualizada.
+ *     tags: [TV]
+ *     security: [{ bearerAuth: [] }]
+ */
+router.put('/vivos/:videoId', verificarToken, cargarRolDesdeBD, soloAdmin, conErrores(async (req, res) => {
+  const { videoId } = req.params;
+  const destino = req.body?.canal ?? null;
+  if (!/^[\w-]{11}$/.test(videoId)) return res.status(400).json({ error: 'videoId inválido' });
+  if (destino !== null && !esId(destino)) return res.status(400).json({ error: 'canal inválido' });
+  if (destino && !(await CanalTv.exists({ _id: destino }))) return res.status(404).json({ error: 'Canal no encontrado' });
+  const { porYoutube } = await vivosAhora();
+  const alAire = new Set([...porYoutube.values()].flat().map((v) => v.videoId));
+  const conAsignados = await CanalTv.find({ $or: [{ 'vivosAsignados.0': { $exists: true } }, ...(destino ? [{ _id: destino }] : [])] })
+    .select('vivosAsignados').lean();
+  await CanalTv.bulkWrite(conAsignados.map((c) => {
+    const quedan = (c.vivosAsignados || []).filter((id) => id !== videoId && alAire.has(id));
+    if (String(c._id) === String(destino)) quedan.push(videoId);
+    return { updateOne: { filter: { _id: c._id }, update: { $set: { vivosAsignados: quedan } } } };
+  }));
+  res.json(await CanalTv.find().sort({ orden: 1, nombre: 1 }).populate(POBLAR_CANAL).lean());
+}));
+
+router.delete('/canales/:id',verificarToken, cargarRolDesdeBD, soloAdmin, conErrores(async (req, res) => {
   if (!esId(req.params.id)) return res.status(400).json({ error: 'id inválido' });
   const r = await CanalTv.deleteOne({ _id: req.params.id });
   if (!r.deletedCount) return res.status(404).json({ error: 'Canal no encontrado' });

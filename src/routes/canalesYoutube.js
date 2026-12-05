@@ -59,6 +59,22 @@ router.post('/', conErrores(async (req, res) => {
 /**
  * @swagger
  * /api/youtube-canales/{id}:
+ *   patch:
+ *     summary: "{ vivosEnTv: boolean }: sus vivos salen en el canal fijo En vivo de la TV."
+ *     tags: [TV]
+ *     security: [{ bearerAuth: [] }]
+ */
+router.patch('/:id', conErrores(async (req, res) => {
+  if (!esId(req.params.id)) return res.status(400).json({ error: 'id inválido' });
+  if (typeof req.body?.vivosEnTv !== 'boolean') return res.status(400).json({ error: 'vivosEnTv debe ser true o false' });
+  const canal = await CanalYoutube.findByIdAndUpdate(req.params.id, { $set: { vivosEnTv: req.body.vivosEnTv } }, { new: true }).lean();
+  if (!canal) return res.status(404).json({ error: 'Canal no encontrado' });
+  res.json(canal);
+}));
+
+/**
+ * @swagger
+ * /api/youtube-canales/{id}:
  *   delete:
  *     summary: Saca el canal de la lista (los videos importados quedan en el catálogo).
  *     tags: [TV]
