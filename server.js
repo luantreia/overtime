@@ -343,6 +343,26 @@ app.get('/api/ping', (req, res) => {
 // so Overtime-Partido overlay/broadcast windows auto-switch without URL changes.
 const roomRegistry = new Map();
 
+// Quién puede controlar un partido en vivo (reloj, marcador, overlays, sala de broadcast).
+// Misma regla que las rutas REST de partido: admin global, creador/admins del partido,
+// gestores de la competencia o asignación vigente.
+async function puedeControlarPartido(user, matchId) {
+  if (!user?.uid || !matchId) return false;
+  try {
+    return await hasMatchPermission({
+      partidoId: String(matchId),
+      usuarioId: user.uid,
+      rolGlobal: user.rol,
+      permission: 'match.resultado',
+    });
+  } catch (err) {
+    logger.error(`Error validando permiso de partido ${matchId}: ${err.message}`);
+    return false;
+  }
+}
+
+const verificarTokenRooms = (req, res, next) => verificarTokenRest(req, res, () => cargarRolDesdeBDRest(req, res, next));
+
 app.get('/api/rooms', (req, res) => {
   const rooms = [];
   for (const [roomId, data] of roomRegistry.entries()) {
@@ -356,7 +376,11 @@ app.get('/api/rooms/:roomId', (req, res) => {
   res.json({ roomId: req.params.roomId, matchId: data?.matchId || null, label: data?.label || req.params.roomId });
 });
 
-app.post('/api/rooms/:roomId/assign', express.json(), (req, res) => {
+app.post('/api/rooms/:roomId/assign', express.json(), verificarTokenRooms, async (req, res) => {
+  const { matchId: matchIdPedido } = req.body || {};
+  if (matchIdPedido && !(await puedeControlarPartido(req.user, matchIdPedido))) {
+    return res.status(403).json({ ok: false, error: 'No tenés permisos sobre este partido' });
+  }
   const { roomId } = req.params;
   const { matchId, label } = req.body || {};
   const existing = roomRegistry.get(roomId) || {};
@@ -381,6 +405,11 @@ if (!fs.existsSync('logs')) {
 
 import TimerManager from './src/services/TimerManager.js';
 import { registerPlanillaSockets } from './src/sockets/planillaSockets.js';
+import { verifyAccessToken } from './src/utils/jwt.js';
+import Usuario from './src/models/Usuario.js';
+import { hasMatchPermission } from './src/services/matchPermissionService.js';
+import verificarTokenRest from './src/middleware/authMiddleware.js';
+import { cargarRolDesdeBD as cargarRolDesdeBDRest } from './src/middleware/cargarRolDesdeBD.js';
 
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
@@ -389,6 +418,46 @@ const io = new Server(httpServer, {
     methods: ["GET", "POST"]
   }
 });
+
+// Auth opcional en el handshake: los overlays, cámaras y viewers se conectan sin login,
+// pero los comandos que modifican un partido exigen un usuario con permiso sobre él.
+// El cliente manda el access token en `auth.token`; si falta o es inválido, el socket
+// queda como anónimo (no se rechaza la conexión).
+io.use(async (socket, next) => {
+  const token = socket.handshake.auth?.token;
+  if (!token) return next();
+  try {
+    const decoded = verifyAccessToken(token);
+    const usuario = await Usuario.findById(decoded.sub).select('rol').lean();
+    if (usuario) socket.data.user = { uid: String(decoded.sub), rol: (usuario.rol || '').toLowerCase() || 'lector' };
+  } catch (err) {
+    socket.data.authError = 'token_invalido';
+  }
+  return next();
+});
+
+// Envuelve un handler de socket que modifica un partido: sólo corre si el socket
+// tiene usuario con permiso sobre data.matchId. Cachea el resultado por partido.
+function conPermisoDePartido(socket, handler) {
+  return async (data = {}) => {
+    const matchId = data?.matchId;
+    if (!matchId) return;
+    socket.data.permisos ??= new Map();
+    let ok = socket.data.permisos.get(String(matchId));
+    if (ok === undefined) {
+      ok = await puedeControlarPartido(socket.data.user, matchId);
+      socket.data.permisos.set(String(matchId), ok);
+    }
+    if (!ok) {
+      socket.emit('socket:unauthorized', {
+        matchId,
+        motivo: socket.data.user ? 'sin_permiso' : (socket.data.authError || 'sin_login'),
+      });
+      return;
+    }
+    return handler(data);
+  };
+}
 
 // Initialize TimerManager
 TimerManager.initialize(io);
@@ -435,10 +504,10 @@ io.on('connection', (socket) => {
   // --- EVENTOS DE PARTIDO ---
   
   // Actualización del marcador (Scoreboard)
-  socket.on('score:update', (data) => {
+  socket.on('score:update', conPermisoDePartido(socket, (data) => {
     // data: { matchId, localScore, visitorScore, setScores, ... }
     io.to(data.matchId).emit('score:updated', data);
-  });
+  }));
 
   // Control de Overlays (Mostrar/Ocultar)
   socket.on('overlay:trigger', (data) => {
@@ -447,14 +516,14 @@ io.on('connection', (socket) => {
   });
 
   // Configuración de Overlay
-  socket.on('overlay:config', (data) => {
+  socket.on('overlay:config', conPermisoDePartido(socket, (data) => {
     // data: { matchId, showSetTimer: boolean }
     io.to(data.matchId).emit('overlay:config', data);
-  });
+  }));
 
   // --- TIMER COMMANDS (Server Authoritative) ---
 
-  socket.on('timer:command', async (data) => {
+  socket.on('timer:command', conPermisoDePartido(socket, async (data) => {
       // data: { matchId, action, payload }
       const { matchId, action, payload } = data;
       try {
@@ -504,7 +573,7 @@ io.on('connection', (socket) => {
       } catch (err) {
           console.error(`Error processing timer command ${action}:`, err);
       }
-  });
+  }));
 
   // Client asks server for authoritative sync
   socket.on('timer:request_sync', async (matchId) => {
@@ -517,17 +586,17 @@ io.on('connection', (socket) => {
   });
 
   // Legacy sync (optional, kept for compatibility if needed)
-  socket.on('timer:sync', (data) => {
+  socket.on('timer:sync', conPermisoDePartido(socket, (data) => {
     io.to(data.matchId).emit('timer:synced', data);
-  });
+  }));
 
   // Eventos de OBS (Puente)
-  socket.on('obs:command', (data) => {
+  socket.on('obs:command', conPermisoDePartido(socket, (data) => {
     // data: { matchId, command: 'SCENE_SWITCH', payload: 'Intro' }
     // Aquí podrías reenviar a un controlador OBS si estuviera conectado, 
     // o simplemente notificar a la interfaz de control.
     io.to(data.matchId).emit('obs:command_received', data);
-  });
+  }));
 
   // ==================== CAMERA EVENTS (WebRTC Multi-Camera System) ====================
 

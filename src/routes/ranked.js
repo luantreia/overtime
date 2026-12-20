@@ -14,8 +14,70 @@ import TimerManager from '../services/TimerManager.js';
 import { recalculateGlobalRanking } from '../services/maintenanceService.js';
 import verificarToken from '../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
+import { hasCompetenciaPermission } from '../services/competenciaPermissionService.js';
 
 const router = express.Router();
+
+// ---------------------------------------------------------------------------
+// Permisos
+//
+// Los GET quedan públicos (leaderboard, perfiles, etc. los consume Public sin login).
+// Toda mutación exige token + rol cargado desde la BD, y además:
+//  - las que tocan una competencia (por body/query o por el partido) exigen permiso
+//    sobre esa competencia (admin global, creador, administradores[] u org con permiso);
+//  - las que no resuelven competencia, y las /dev/*, sólo las puede hacer un admin global.
+// ---------------------------------------------------------------------------
+router.use((req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  return verificarToken(req, res, () => cargarRolDesdeBD(req, res, next));
+});
+
+const esAdminGlobal = (req) => req.user?.rol === 'admin';
+
+const soloAdminGlobal = (req, res, next) => {
+  if (esAdminGlobal(req)) return next();
+  return res.status(403).json({ ok: false, error: 'Sólo un administrador global puede hacer esto' });
+};
+
+const competenciaDesdeBody = (req) =>
+  req.body?.competenciaId || req.body?.competition || req.query?.competenciaId || req.query?.competition || null;
+
+const competenciaDesdePartido = async (req) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) return null;
+  const partido = await Partido.findById(req.params.id).select('competencia').lean();
+  return partido?.competencia ? String(partido.competencia) : null;
+};
+
+const competenciaDesdeMatchPlayer = async (req) => {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) return null;
+  const mp = await MatchPlayer.findById(req.params.id).select('competenciaId partidoId').lean();
+  if (!mp) return null;
+  if (mp.competenciaId) return String(mp.competenciaId);
+  const partido = await Partido.findById(mp.partidoId).select('competencia').lean();
+  return partido?.competencia ? String(partido.competencia) : null;
+};
+
+// Sin competencia resoluble => sólo admin global.
+const permisoCompetencia = (resolver, permission) => async (req, res, next) => {
+  try {
+    const competenciaId = await resolver(req);
+    if (!competenciaId) return soloAdminGlobal(req, res, next);
+    const ok = await hasCompetenciaPermission({
+      competenciaId,
+      usuarioId: req.user?.uid,
+      rolGlobal: req.user?.rol,
+      permission,
+    });
+    if (!ok) return res.status(403).json({ ok: false, error: 'No tenés permisos sobre esta competencia' });
+    return next();
+  } catch (error) {
+    console.error('Error validando permisos de ranked:', error);
+    return res.status(500).json({ ok: false, error: 'Error interno validando permisos' });
+  }
+};
+
+const permisoPartido = permisoCompetencia(competenciaDesdePartido, 'match.resultado');
+const permisoRatingsBody = permisoCompetencia(competenciaDesdeBody, 'stats.edit');
 
 // Si se manda cancha junto con sede, valida que pertenezca a esa sede (misma regla que el pre-save hook de Partido,
 // que no corre en updates vía findByIdAndUpdate).
@@ -37,7 +99,7 @@ async function validarCanchaDeSede(sedeId, cancha) {
  *     security:
  *       - bearerAuth: []
  */
-router.post('/recalculate-global', verificarToken, cargarRolDesdeBD, async (req, res) => {
+router.post('/recalculate-global', soloAdminGlobal, async (req, res) => {
   try {
     if (req.user?.rol !== 'admin') {
       return res.status(403).json({ error: 'No tienes permisos de Administrador Global' });
@@ -170,7 +232,7 @@ async function syncMatchPlayersFromTeams(partido) {
 }
 
 // Create ranked match with team assignments (cap 9 per side)
-router.post('/match', async (req, res) => {
+router.post('/match', permisoCompetencia(competenciaDesdeBody, 'match.resultado'), async (req, res) => {
   try {
     const { competenciaId, temporadaId, modalidad: rawMod, categoria: rawCat, fecha, equipoLocal, equipoVisitante, creadoPor = 'ranked-mvp', rojoPlayers = [], azulPlayers = [], meta = {}, sede, cancha } = req.body;
     const rojo = ensureArray(rojoPlayers);
@@ -240,7 +302,7 @@ router.post('/match', async (req, res) => {
 });
 
 // Reassign teams (cap 9 per side)
-router.post('/match/:id/assign', async (req, res) => {
+router.post('/match/:id/assign', permisoPartido, async (req, res) => {
   try {
     const { rojoPlayers = [], azulPlayers = [] } = req.body;
     const partidoId = req.params.id;
@@ -268,7 +330,7 @@ router.post('/match/:id/assign', async (req, res) => {
 });
 
 // Update match timer state (to sync with Mesa de Control)
-router.post('/match/:id/start-timer', async (req, res) => {
+router.post('/match/:id/start-timer', permisoPartido, async (req, res) => {
   try {
     const partidoId = req.params.id;
     const { startTime, timerMatchValue = 1200 } = req.body;
@@ -298,7 +360,7 @@ router.post('/match/:id/start-timer', async (req, res) => {
 });
 
 // Update match config (timers, sudden death, etc)
-router.put('/match/:id/config', async (req, res) => {
+router.put('/match/:id/config', permisoPartido, async (req, res) => {
   try {
     const partidoId = req.params.id;
     const { 
@@ -356,7 +418,7 @@ router.put('/match/:id/config', async (req, res) => {
 });
 
 // Set/actualizar sede y cancha de un partido ranked (dónde se está jugando)
-router.put('/match/:id/location', async (req, res) => {
+router.put('/match/:id/location', permisoPartido, async (req, res) => {
   try {
     const partidoId = req.params.id;
     const { sede, cancha } = req.body;
@@ -402,7 +464,7 @@ router.get('/match/:id', async (req, res) => {
 });
 
 // Finalize and apply rating (with playoff tie restriction)
-router.post('/match/:id/finalize', async (req, res) => {
+router.post('/match/:id/finalize', permisoPartido, async (req, res) => {
   try {
     const partidoId = req.params.id;
     const partido = await Partido.findById(partidoId);
@@ -863,7 +925,7 @@ router.get('/players/:playerId/rank-context', async (req, res) => {
 });
 
 // Force recalculate a single player's rating based on their MatchPlayer history
-router.post('/players/:playerId/recalculate', async (req, res) => {
+router.post('/players/:playerId/recalculate', permisoRatingsBody, async (req, res) => {
   try {
     const { playerId } = req.params;
     const { competition: competenciaId, season: temporadaId, modalidad, categoria } = req.body;
@@ -934,7 +996,7 @@ router.post('/players/:playerId/recalculate', async (req, res) => {
 });
 
 // Delete a player's rating record (removes them from leaderboard)
-router.delete('/players/:playerId/rating', async (req, res) => {
+router.delete('/players/:playerId/rating', permisoRatingsBody, async (req, res) => {
   try {
     const { playerId } = req.params;
     const { competition: competenciaId, season: temporadaId, modalidad, categoria, deleteHistory = 'true' } = req.query;
@@ -975,7 +1037,7 @@ router.delete('/players/:playerId/rating', async (req, res) => {
 });
 
 // Dev-only: Sync all player W/L/D from their MatchPlayer history
-router.post('/dev/sync-all-wins', async (req, res) => {
+router.post('/dev/sync-all-wins', soloAdminGlobal, async (req, res) => {
   try {
     const ratings = await PlayerRating.find({});
     let updatedCount = 0;
@@ -1018,7 +1080,7 @@ router.post('/dev/sync-all-wins', async (req, res) => {
 });
 
 // Delete a specific match snapshot (MatchPlayer) and optionally recalculate
-router.delete('/match-player/:id', async (req, res) => {
+router.delete('/match-player/:id', permisoCompetencia(competenciaDesdeMatchPlayer, 'stats.edit'), async (req, res) => {
   try {
     const { id } = req.params;
     const mp = await MatchPlayer.findById(id);
@@ -1207,7 +1269,7 @@ router.get('/synergy', async (req, res) => {
 });
 
 // Dev-only: Seed players quickly for local MVP testing
-router.post('/dev/players/seed', async (req, res) => {
+router.post('/dev/players/seed', soloAdminGlobal, async (req, res) => {
   try {
     if (process.env.NODE_ENV === 'production') {
       return res.status(403).json({ ok: false, error: 'No disponible en producción' });
@@ -1252,7 +1314,7 @@ router.get('/dev/players', async (req, res) => {
 });
 
 // Auto-assign players into balanced teams (by rating), capped 9 per side
-router.post('/match/:id/auto-assign', async (req, res) => {
+router.post('/match/:id/auto-assign', permisoPartido, async (req, res) => {
   try {
     const partidoId = req.params.id;
     const { players = [], balanced = true, seed } = req.body || {};
@@ -1342,7 +1404,7 @@ router.post('/match/:id/auto-assign', async (req, res) => {
 });
 
 // Mark an existing partido as ranked and auto-populate teams from JugadorPartido
-router.post('/match/:id/mark-ranked', async (req, res) => {
+router.post('/match/:id/mark-ranked', permisoPartido, async (req, res) => {
   try {
     const partidoId = req.params.id;
     const partido = await Partido.findById(partidoId);
@@ -1376,7 +1438,7 @@ router.post('/match/:id/mark-ranked', async (req, res) => {
 });
 
 // Revert ranked match stats
-router.post('/match/:id/revert', verificarToken, async (req, res) => {
+router.post('/match/:id/revert', permisoPartido, async (req, res) => {
   try {
     const partidoId = req.params.id;
     const { revertRankedResult } = await import('../services/ratingService.js');
@@ -1405,7 +1467,7 @@ router.post('/match/:id/revert', verificarToken, async (req, res) => {
 });
 
 // Reset rankings for a specific competition/season/modality/category
-router.post('/reset-scope', verificarToken, async (req, res) => {
+router.post('/reset-scope', permisoRatingsBody, async (req, res) => {
   try {
     const { competenciaId, temporadaId, modalidad, categoria } = req.body;
     
@@ -1467,7 +1529,7 @@ router.post('/reset-scope', verificarToken, async (req, res) => {
 });
 
 // Recalculate rankings for a specific competition/season/modality/category from MatchPlayer snapshots
-router.post('/recalculate-scope', verificarToken, async (req, res) => {
+router.post('/recalculate-scope', permisoRatingsBody, async (req, res) => {
   try {
     const { competenciaId, temporadaId, modalidad, categoria } = req.body;
 
@@ -1538,11 +1600,10 @@ router.post('/recalculate-scope', verificarToken, async (req, res) => {
 });
 
 // Dev-only: Reset all rankings (Hard Reset)
-router.post('/dev/reset-all', async (req, res) => {
+router.post('/dev/reset-all', soloAdminGlobal, async (req, res) => {
   try {
     if (process.env.NODE_ENV === 'production') {
-      // Optional: protect this in production
-      // return res.status(403).json({ ok: false, error: 'No disponible en producción' });
+      return res.status(403).json({ ok: false, error: 'No disponible en producción' });
     }
 
     // 1. Delete all PlayerRating
@@ -1571,7 +1632,7 @@ router.post('/dev/reset-all', async (req, res) => {
 });
 
 // Delete multiple player ratings at once for a specific scope
-router.post('/players/bulk-delete-rating', async (req, res) => {
+router.post('/players/bulk-delete-rating', permisoRatingsBody, async (req, res) => {
   try {
     const { playerIds, modalidad, categoria } = req.body;
     const rawComp = req.body.competenciaId || req.body.competition;
@@ -1613,7 +1674,7 @@ router.post('/players/bulk-delete-rating', async (req, res) => {
 });
 
 // Clean up all player ratings with 0 matches played (ghosts)
-router.post('/cleanup-ghosts', async (req, res) => {
+router.post('/cleanup-ghosts', permisoRatingsBody, async (req, res) => {
   try {
     const { modalidad, categoria } = req.body;
     const rawComp = req.body.competenciaId || req.body.competition;
