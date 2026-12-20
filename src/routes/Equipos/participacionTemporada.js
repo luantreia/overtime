@@ -1,4 +1,5 @@
 import express from 'express';
+import { requierePermisoInscripcion, contextoEquipoTemporada, contextoDeParticipacionTemporada } from '../../middleware/permisosInscripcion.js';
 import { regexBusqueda } from '../../utils/escapeRegex.js';
 import mongoose from 'mongoose';
 import ParticipacionTemporada from '../../models/Equipo/ParticipacionTemporada.js';
@@ -322,7 +323,9 @@ router.get('/:id', verificarToken, validarObjectId, async (req, res) => {
  *       500:
  *         description: Error del servidor
  */
-router.post('/', verificarToken, validarCamposManual, async (req, res) => {
+router.post('/', verificarToken, cargarRolDesdeBD, validarCamposManual,
+  requierePermisoInscripcion((req) => contextoEquipoTemporada(req.body?.equipo, req.body?.temporada)),
+  async (req, res) => {
   try {
     console.log('POST /participacion-temporada body:', req.body);
 
@@ -434,7 +437,9 @@ router.post('/', verificarToken, validarCamposManual, async (req, res) => {
  *       500:
  *         description: Error del servidor
  */
-router.put('/:id', verificarToken, validarObjectId, validarCamposManual, async (req, res) => {
+router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, validarCamposManual,
+  requierePermisoInscripcion((req) => contextoDeParticipacionTemporada(req.params.id)),
+  async (req, res) => {
   try {
     const item = await ParticipacionTemporada.findById(req.params.id);
     if (!item) return res.status(404).json({ message: 'Participación no encontrada' });
@@ -485,7 +490,10 @@ router.put('/:id', verificarToken, validarObjectId, validarCamposManual, async (
  *       500:
  *         description: Error del servidor
  */
-router.delete('/:id', verificarToken, validarObjectId, async (req, res) => {
+router.delete('/:id', verificarToken, cargarRolDesdeBD, validarObjectId,
+  // Dar de baja una inscripción es decisión del organizador, no del equipo.
+  requierePermisoInscripcion((req) => contextoDeParticipacionTemporada(req.params.id), { soloCompetencia: true }),
+  async (req, res) => {
   try {
     const eliminada = await ParticipacionTemporada.findByIdAndDelete(req.params.id);
     if (!eliminada) {

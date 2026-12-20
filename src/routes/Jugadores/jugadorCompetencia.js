@@ -1,4 +1,5 @@
 import express from 'express';
+import { requierePermisoInscripcion } from '../../middleware/permisosInscripcion.js';
 import mongoose from 'mongoose';
 import JugadorCompetencia from '../../models/Jugador/JugadorCompetencia.js';
 import verificarToken from '../../middleware/authMiddleware.js';
@@ -404,7 +405,9 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
+router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD,
+  requierePermisoInscripcion(async (req) => { const jc = await JugadorCompetencia.findById(req.params.id).select('competencia').lean(); return jc ? { competenciaId: jc.competencia } : null; }, { soloCompetencia: true }),
+  async (req, res) => {
   try {
     const item = await JugadorCompetencia.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'No encontrado' });

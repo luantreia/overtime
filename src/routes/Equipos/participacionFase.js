@@ -1,5 +1,7 @@
 // routes/participacionFase.js
 import express from 'express';
+import { requierePermisoInscripcion, contextoDeParticipacionTemporada } from '../../middleware/permisosInscripcion.js';
+import { soloAdmin } from '../../middleware/soloAdmin.js';
 import { regexBusqueda } from '../../utils/escapeRegex.js';
 import ParticipacionFase from '../../models/Equipo/ParticipacionFase.js';
 import verificarToken from '../../middleware/authMiddleware.js';
@@ -358,6 +360,8 @@ router.post(
   '/',
   verificarToken,
   cargarRolDesdeBD,
+  // Asignar un equipo a una fase/grupo lo decide el organizador.
+  requierePermisoInscripcion((req) => contextoDeParticipacionTemporada(req.body?.participacionTemporada), { soloCompetencia: true }),
   async (req, res) => {
     try {
       const { participacionTemporada, fase, grupo, division } = req.body;
@@ -427,7 +431,7 @@ router.post(
  *       500:
  *         description: Error del servidor
  */
-router.post('/sincronizar-fases-faltantes', verificarToken, async (req, res) => {
+router.post('/sincronizar-fases-faltantes', verificarToken, cargarRolDesdeBD, soloAdmin, async (req, res) => {
   try {
     const resultado = await sincronizarParticipacionesFaseFaltantes();
     res.json({ message: 'Sincronización completada', resultado });

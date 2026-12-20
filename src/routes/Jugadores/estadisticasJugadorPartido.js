@@ -1,4 +1,5 @@
 import express from 'express';
+import { requierePermisoInscripcion } from '../../middleware/permisosInscripcion.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
@@ -765,7 +766,9 @@ router.get('/debug', verificarToken, async (req, res) => {
  *       500:
  *         description: Error interno del servidor
  */
-router.put('/convertir-a-automaticas/:partidoId', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
+router.put('/convertir-a-automaticas/:partidoId', validarObjectId, verificarToken, cargarRolDesdeBD,
+  requierePermisoInscripcion((req) => ({ partidoId: req.params.partidoId })),
+  async (req, res) => {
   try {
     const { partidoId } = req.params;
     const { convertirEstadisticasManualesAAutomaticas } = await import('../../utils/estadisticasAggregator.js');

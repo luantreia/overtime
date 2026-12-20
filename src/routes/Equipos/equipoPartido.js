@@ -1,4 +1,6 @@
 import express from 'express';
+import { requierePermisoInscripcion } from '../../middleware/permisosInscripcion.js';
+import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { regexBusqueda } from '../../utils/escapeRegex.js';
 import EquipoPartido from '../../models/Equipo/EquipoPartido.js';
 import ParticipacionFase from '../../models/Equipo/ParticipacionFase.js';
@@ -204,11 +206,13 @@ router.get('/:id', validarObjectId, async (req, res) => {
  *       500:
  *         description: Error del servidor
  */
-router.post('/', verificarToken, async (req, res) => {
+router.post('/', verificarToken, cargarRolDesdeBD,
+  requierePermisoInscripcion((req) => ({ partidoId: req.body?.partido })),
+  async (req, res) => {
   try {
     const nuevo = new EquipoPartido({
       ...req.body,
-      creadoPor: req.usuarioId,
+      creadoPor: req.user.uid,
     });
 
     const guardado = await nuevo.save();
@@ -226,7 +230,7 @@ router.post('/', verificarToken, async (req, res) => {
         catches: 0,
         efectividad: 0,
         jugadores: 0,
-        creadoPor: req.usuarioId,
+        creadoPor: req.user.uid,
       });
 
       await estadisticasIniciales.save();
@@ -278,7 +282,9 @@ router.post('/', verificarToken, async (req, res) => {
  *       500:
  *         description: Error del servidor
  */
-router.put('/:id', verificarToken, validarObjectId, async (req, res) => {
+router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId,
+  requierePermisoInscripcion(async (req) => { const ep = await EquipoPartido.findById(req.params.id).select('partido').lean(); return ep ? { partidoId: ep.partido } : null; }),
+  async (req, res) => {
   try {
     const actualizado = await EquipoPartido.findByIdAndUpdate(
       req.params.id,
@@ -319,7 +325,9 @@ router.put('/:id', verificarToken, validarObjectId, async (req, res) => {
  *       500:
  *         description: Error del servidor
  */
-router.delete('/:id', verificarToken, validarObjectId, async (req, res) => {
+router.delete('/:id', verificarToken, cargarRolDesdeBD, validarObjectId,
+  requierePermisoInscripcion(async (req) => { const ep = await EquipoPartido.findById(req.params.id).select('partido').lean(); return ep ? { partidoId: ep.partido } : null; }),
+  async (req, res) => {
   try {
     const equipoPartido = await EquipoPartido.findById(req.params.id);
     if (!equipoPartido) return res.status(404).json({ message: 'No encontrado' });

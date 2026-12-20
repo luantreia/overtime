@@ -1,4 +1,5 @@
 import express from 'express';
+import { requierePermisoInscripcion, contextoDeParticipacionTemporada, contextoDeJugadorTemporada } from '../../middleware/permisosInscripcion.js';
 import { regexBusqueda } from '../../utils/escapeRegex.js';
 import JugadorTemporada from '../../models/Jugador/JugadorTemporada.js';
 import JugadorCompetencia from '../../models/Jugador/JugadorCompetencia.js';
@@ -418,7 +419,9 @@ router.get('/:id', validarObjectId, async (req, res) => {
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
+router.post('/', verificarToken, cargarRolDesdeBD,
+  requierePermisoInscripcion((req) => contextoDeParticipacionTemporada(req.body?.participacionTemporada)),
+  async (req, res) => {
   try {
     console.log('req.body.estado antes sanitizar:', req.body.estado);
     console.log('req.body.rol antes sanitizar:', req.body.rol);
@@ -543,7 +546,9 @@ router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
+router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD,
+  requierePermisoInscripcion((req) => contextoDeJugadorTemporada(req.params.id)),
+  async (req, res) => {
   try {
     const item = await JugadorTemporada.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'No encontrado' });
@@ -612,7 +617,9 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
+router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD,
+  requierePermisoInscripcion((req) => contextoDeJugadorTemporada(req.params.id)),
+  async (req, res) => {
   try {
     const item = await JugadorTemporada.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'No encontrado' });

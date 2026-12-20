@@ -1,4 +1,5 @@
 import express from 'express';
+import { requierePermisoInscripcion, contextoDeParticipacionFase } from '../../middleware/permisosInscripcion.js';
 import { regexBusqueda } from '../../utils/escapeRegex.js';
 import  JugadorFase  from '../../models/Jugador/JugadorFase.js';
 import JugadorTemporada from '../../models/Jugador/JugadorTemporada.js';
@@ -644,7 +645,9 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
+router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD,
+  requierePermisoInscripcion(async (req) => { const jf = await JugadorFase.findById(req.params.id).select('participacionFase').lean(); return jf ? (await contextoDeParticipacionFase(jf.participacionFase)) || {} : null; }),
+  async (req, res) => {
   try {
     const item = await JugadorFase.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'No encontrado' });
