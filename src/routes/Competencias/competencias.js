@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import Competencia from '../../models/Competencia/Competencia.js';
 import Temporada from '../../models/Competencia/Temporada.js';
 import Fase from '../../models/Competencia/Fase.js';
@@ -43,7 +44,24 @@ const router = express.Router();
 router.get('/', 
   async (req, res) => {
   try {
-    const competencias = await Competencia.find().populate('organizacion', 'nombre logo').lean();
+    // Filtros opcionales. Se validan contra el schema: un valor que no existe en el enum
+    // responde 400 en vez de devolver 0 resultados (o, como antes, ignorarse y traer todas).
+    const filtro = {};
+    const estadosValidos = Competencia.schema.path('estado').enumValues;
+    if (req.query.estado !== undefined) {
+      const estados = String(req.query.estado).split(',').map((e) => e.trim()).filter(Boolean);
+      const invalidos = estados.filter((e) => !estadosValidos.includes(e));
+      if (invalidos.length) {
+        return res.status(400).json({ error: `estado inválido: ${invalidos.join(', ')}`, validos: estadosValidos });
+      }
+      if (estados.length) filtro.estado = estados.length === 1 ? estados[0] : { $in: estados };
+    }
+    if (req.query.organizacion !== undefined) {
+      const org = String(req.query.organizacion);
+      if (!mongoose.Types.ObjectId.isValid(org)) return res.status(400).json({ error: 'organizacion inválida' });
+      filtro.organizacion = org;
+    }
+    const competencias = await Competencia.find(filtro).populate('organizacion', 'nombre logo').lean();
     res.json(competencias);
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener competencias' });
