@@ -15,6 +15,7 @@
 //   2. Los sets y la convocatoria se CREAN, nunca se sobreescriben. Si ya existen, la
 //      planilla los referencia y deja su contenido intacto: el resultado de un set
 //      sigue siendo del organizador aunque la planilla del equipo diga otra cosa.
+import mongoose from 'mongoose';
 import PlanillaEquipo from '../models/Equipo/PlanillaEquipo.js';
 import PlanillaPresente from '../models/Equipo/PlanillaPresente.js';
 import PlanillaSet from '../models/Equipo/PlanillaSet.js';
@@ -359,6 +360,19 @@ async function trasladarCaptura({ planilla, sets, setPartidoPorPlanillaSet, incl
  * sets. Si falla, no deshace nada: los sets ya están y el marcador se puede recalcular desde
  * el partido.
  */
+// Un partido finalizado con TODOS sus sets cerrados: los sets son la verdad. El kiosco de
+// Overtime-Partido cierra con marcadorModificadoManualmente=true para que el recálculo por sets
+// no le pise el marcador en vivo, pero eso apagaba para siempre el recálculo y las correcciones
+// posteriores de sets (incluidas las aprobadas por solicitud) no llegaban al marcador ni a la
+// tabla (auditoría #11). Si hay algún set abierto o ninguno, se respeta el manual: recalcular
+// ahí podría dejar el partido en 0-0.
+export async function setsCompletosDeFinalizado(partido) {
+  if (!partido || partido.estado !== 'finalizado') return false;
+  const SetPartido = mongoose.model('SetPartido');
+  const sets = await SetPartido.find({ partido: partido._id }).select('estadoSet').lean();
+  return sets.length > 0 && sets.every((s) => s.estadoSet === 'finalizado');
+}
+
 export async function recalcularMarcadorDelPartido(partidoId) {
   try {
     const partido = await Partido.findById(partidoId);
@@ -367,7 +381,7 @@ export async function recalcularMarcadorDelPartido(partidoId) {
     // lo tienen aunque nadie haya cargado nada. Un partido sin resultado (0 a 0) toma el de los
     // sets; uno con resultado cargado se respeta.
     const sinResultado = !(partido.marcadorLocal > 0) && !(partido.marcadorVisitante > 0);
-    if (sinResultado) partido.marcadorModificadoManualmente = false;
+    if (sinResultado || (await setsCompletosDeFinalizado(partido))) partido.marcadorModificadoManualmente = false;
     await partido.recalcularMarcador();
   } catch (e) {
     console.error('No se pudo recalcular el marcador tras oficializar', partidoId, e.message);

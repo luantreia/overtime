@@ -1,6 +1,7 @@
 //  /routes/setPartido.js
 
 import express from 'express';
+import { recalcularMarcadorDelPartido } from '../services/planillaOficializacionService.js';
 import SetPartido from '../models/Partido/SetPartido.js';
 import Partido from '../models/Partido/Partido.js';
 import Competencia from '../models/Competencia/Competencia.js';
@@ -253,6 +254,8 @@ router.put(
       }
       
       await TimerManager.reloadMatch(set.partido);
+      // Corrección de un set en un partido ya finalizado: que llegue al marcador y a la tabla.
+      await recalcularMarcadorDelPartido(set.partido);
       res.json(actualizado);
       // Un set de la consola que se cerró: su tiempo en el eje del partido (hora real → video).
       if (actualizado.iniciadoEn && actualizado.finalizadoEn) {
