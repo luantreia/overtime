@@ -93,6 +93,9 @@ router.get('/', async (req, res) => {
  *       500:
  *         description: Error al generar fixture
  */
+// Fases con un fixture generándose ahora mismo (ver lock en el handler).
+const fixturesEnCurso = new Set();
+
 router.post(
   '/:id/generar-fixture',
   validarObjectId,
@@ -100,6 +103,7 @@ router.post(
   cargarRolDesdeBD,
   esAdminDeEntidad(Fase, 'fase'),
   async (req, res) => {
+    let liberarLock = () => {};
     try {
       const faseId = req.params.id;
 
@@ -141,6 +145,17 @@ router.post(
         })
         .lean();
 
+      // Lock por fase: el chequeo "ya existen partidos" + insertMany no es atómico, y un doble
+      // clic (o dos pestañas) generaba el fixture dos veces. Una transacción no alcanza (con
+      // snapshot isolation las dos ven 0 partidos). El backend corre en una sola instancia, así
+      // que alcanza con un lock en memoria; si algún día escala horizontalmente, pasar a un
+      // flag atómico en Fase.
+      if (fixturesEnCurso.has(String(faseId))) {
+        return res.status(409).json({ error: 'Ya se está generando el fixture de esta fase. Esperá unos segundos.' });
+      }
+      fixturesEnCurso.add(String(faseId));
+      liberarLock = () => fixturesEnCurso.delete(String(faseId));
+
       // Verificar si ya existen partidos para evitar duplicados accidentales
       const partidosExistentes = await Partido.countDocuments({ fase: faseId });
       if (partidosExistentes > 0) {
@@ -180,7 +195,9 @@ router.post(
 
       const partidosGuardados = await Partido.insertMany(partidosValidos);
 
-      // Crear equipoPartido para cada partido generado
+      // Si falla la creación de EquipoPartido a mitad de camino, se borra lo insertado: antes
+      // quedaban partidos sin EquipoPartido y el chequeo de arriba impedía regenerar.
+      try {
       for (const partido of partidosGuardados) {
         const batch = [];
         if (partido.equipoLocal) {
@@ -206,6 +223,12 @@ router.post(
            await EquipoPartido.create(batch);
         }
       }
+      } catch (errorEquipos) {
+        const ids = partidosGuardados.map((p) => p._id);
+        await EquipoPartido.deleteMany({ partido: { $in: ids } }).catch(() => {});
+        await Partido.deleteMany({ _id: { $in: ids } }).catch(() => {});
+        throw errorEquipos;
+      }
 
       res.status(201).json({
         mensaje: 'Fixture generado con éxito',
@@ -214,6 +237,8 @@ router.post(
     } catch (error) {
       console.error('Error generando fixture:', error);
       res.status(500).json({ error: 'Error al generar fixture' });
+    } finally {
+      liberarLock();
     }
   }
 );
