@@ -354,6 +354,11 @@ router.put('/:id', verificarToken, validarObjectId, cargarRolDesdeBD, esAdminDeE
   // La verificación no se edita por acá: solo Super Admin vía PUT /:id/verificacion.
   delete datosActualizar.verificado;
   delete datosActualizar.verificadoPor;
+  // Tampoco la propiedad del equipo: un admin no puede reasignar el creador ni reescribir la
+  // lista de administradores con un PUT genérico (eso tiene su propio flujo).
+  delete datosActualizar.creadoPor;
+  delete datosActualizar.administradores;
+  delete datosActualizar._id;
   delete datosActualizar.verificadoEn;
 
   // Limpieza de campos vacíos y tipos

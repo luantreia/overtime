@@ -736,6 +736,16 @@ router.post(
       ...req.body,
       creadoPor: req.user.uid,
     };
+    // Un amistoso (sin competencia) no pasó por ningún chequeo de permisos más que estar
+    // logueado: no puede nacer ya finalizado ni con resultado o rating cargado. El resultado se
+    // carga después por PUT, que exige match.resultado. Los de competencia ya exigieron permiso
+    // sobre la competencia (ver requireCompetenciaPermission arriba), y el admin global pasa.
+    if (!req.competenciaIdPermisos && req.user?.rol !== 'admin') {
+      for (const campo of ['estado', 'marcadorLocal', 'marcadorVisitante', 'marcadorModificadoManualmente',
+        'resultado', 'rankedMeta', 'ratingDeltas', 'administradores']) {
+        delete data[campo];
+      }
+    }
     const ParticipacionFase = (await import('../models/Equipo/ParticipacionFase.js')).default;
     const Fase = (await import('../models/Competencia/Fase.js')).default;
     const Competencia = (await import('../models/Competencia/Competencia.js')).default;
