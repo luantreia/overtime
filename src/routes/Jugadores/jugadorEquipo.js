@@ -93,9 +93,15 @@ async function puedeCrearRelacionJugadorEquipo(req, res, next) {
       String(entidad.creadoPor || '') === String(usuarioId) ||
       (entidad.administradores || []).some((adminId) => String(adminId) === String(usuarioId));
 
-    if (!esAdminDe(equipo) && !esAdminDe(jugador)) {
+    // Un contrato directo (ya 'aceptado') necesita el consentimiento de las DOS partes, igual que
+    // la solicitud 'jugador-equipo-crear' (aprobadores: adminEquipo y adminJugador). Antes
+    // alcanzaba con una sola y eso salteaba el consentimiento de la otra (auditoría #15).
+    // Excepción: una ficha de jugador sin administradores (nadie la reclamó) no tiene a quién
+    // pedirle consentimiento, así que el admin del equipo puede ficharla.
+    const jugadorSinDuenio = !(jugador.administradores || []).length;
+    if (!esAdminDe(equipo) || (!esAdminDe(jugador) && !jugadorSinDuenio)) {
       return res.status(403).json({
-        message: 'Necesitás administrar el equipo o el jugador para crear el contrato',
+        message: 'Para crear el contrato directo tenés que administrar el equipo y el jugador. Si no, mandá una solicitud de fichaje para que la otra parte la apruebe.',
       });
     }
 
@@ -705,8 +711,8 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, esAdminEquipoOJugadorSolici
     }
 
     const fueEquipo = fueHechaPorEquipo(relacion, req.equipo);
-    const esAdminEquipo = req.equipo?.creadoPor?.toString() === usuarioId || req.equipo?.administradores?.includes(usuarioId) || rol === 'admin';
-    const esAdminJugador = req.jugador?.creadoPor?.toString() === usuarioId || req.jugador?.administradores?.includes(usuarioId) || rol === 'admin';
+    const esAdminEquipo = req.equipo?.creadoPor?.toString() === usuarioId || (req.equipo?.administradores || []).some((a) => String(a) === String(usuarioId)) || rol === 'admin';
+    const esAdminJugador = req.jugador?.creadoPor?.toString() === usuarioId || (req.jugador?.administradores || []).some((a) => String(a) === String(usuarioId)) || rol === 'admin';
 
     // --- Cambios de estado si está pendiente
     if (estadoPrevio === 'pendiente') {
@@ -742,6 +748,16 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, esAdminEquipoOJugadorSolici
     if (['aceptado', 'baja'].includes(estadoPrevio)) {
       if (!esAdminEquipo && !esAdminJugador) {
         return res.status(403).json({ message: 'No autorizado para editar contrato' });
+      }
+      // Campos críticos (meta 'jugador-equipo-editar'): rol y fecha de inicio necesitan a las dos
+      // partes; si no, van por solicitud. Terminar el contrato (hasta), foto y alias siguen siendo
+      // unilaterales: cualquiera de las dos partes puede cortar la relación.
+      const cambiaCritico = (nuevoRol !== undefined && nuevoRol !== relacion.rol)
+        || (desde !== undefined && String(new Date(desde)) !== String(relacion.desde ? new Date(relacion.desde) : ''));
+      if (cambiaCritico && !(esAdminEquipo && esAdminJugador)) {
+        return res.status(403).json({
+          message: 'Cambiar el rol o la fecha de inicio necesita el acuerdo de las dos partes: mandá una solicitud de edición del contrato.',
+        });
       }
 
       if (nuevoRol !== undefined) relacion.rol = nuevoRol;
