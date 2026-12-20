@@ -102,3 +102,20 @@ export async function enviarMailVerificacion({ to, nombre, token, origen }) {
       `El link vence en 24 horas.`,
   });
 }
+
+/** Panel de organizaciones: es otra app, y el creador no tiene forma de adivinar la URL. */
+export function urlPanelOrganizaciones() {
+  return (process.env.ORGANIZACIONES_URL || 'https://overtime-organizaciones.vercel.app').replace(/\/+$/, '');
+}
+
+export async function enviarMailOrganizacionAprobada({ to, nombre, organizacion }) {
+  const link = urlPanelOrganizaciones();
+  return enviarMail({
+    to,
+    subject: `Tu organización ${organizacion} ya está lista en Overtime`,
+    text:
+      `Hola ${nombre || ''},\n\n` +
+      `Aprobamos tu organización "${organizacion}". Ya podés armar tus torneos desde el panel de organizaciones:\n${link}\n\n` +
+      `Entrá con el mismo usuario y contraseña que usás en Overtime.`,
+  });
+}

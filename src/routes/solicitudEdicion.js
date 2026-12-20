@@ -37,6 +37,20 @@ import { aplicarPlanillaOficializada, recalcularMarcadorDelPartido } from '../se
 import { completarDuracionesEnSegundoPlano } from '../services/duracionesPartidoService.js';
 import { fijarVideoPrincipal } from '../services/videoCatalogoService.js';
 import { contratoSolapado, mensajeSolapamiento } from '../services/contratoEquipoService.js';
+import Usuario from '../models/Usuario.js';
+import { enviarMailOrganizacionAprobada } from '../services/mailService.js';
+
+/** Mail al creador de una organización recién aprobada. No espera ni lanza: sólo loguea. */
+function avisarOrganizacionAprobada(solicitud) {
+  (async () => {
+    const [usuario, org] = await Promise.all([
+      Usuario.findById(solicitud.creadoPor).select('email nombre').lean(),
+      Organizacion.findById(solicitud.entidad).select('nombre').lean(),
+    ]);
+    if (!usuario?.email || !org) return;
+    await enviarMailOrganizacionAprobada({ to: usuario.email, nombre: usuario.nombre, organizacion: org.nombre });
+  })().catch((e) => console.error('No se pudo avisar la organización aprobada', solicitud._id, e));
+}
 
 /**
  * @swagger
@@ -1708,6 +1722,12 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
 
       // Duración del video aprobado, para que entre en Overtime TV.
       for (const partidoId of partidosConVideoNuevo) completarDuracionesEnSegundoPlano(partidoId);
+
+      // Organización aprobada: avisarle al creador y decirle dónde se trabaja (es otra app).
+      // En segundo plano: un mail que no sale no tiene que tirar abajo una aprobación ya hecha.
+      if (solicitud.tipo === 'usuario-crear-organizacion' && solicitud.estado === 'aceptado') {
+        avisarOrganizacionAprobada(solicitud);
+      }
 
       for (const partidoId of partidosARecargarEnTimer) {
         try {
