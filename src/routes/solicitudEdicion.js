@@ -660,6 +660,9 @@ router.post('/', verificarToken, async (req, res) => {
     if (!tiposPermitidos.includes(tipo)) {
       return res.status(400).json({ message: `Tipo de solicitud no válido: ${tipo}` });
     }
+    if (tiposSolicitudMeta[tipo]?.sinAplicacion) {
+      return res.status(501).json({ message: `El tipo ${tipo} todavía no se puede aplicar: no se aceptan solicitudes nuevas de este tipo` });
+    }
 
     // Validar estructura de datosPropuestos según el tipo
     const faltantesAlta = camposAltaFaltantes(tipo, datosPropuestos);
@@ -1136,6 +1139,9 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
         await PlanillaEquipo.findByIdAndUpdate(solicitud.entidad, { estado: 'rechazada' });
       }
       // Podríamos guardar quién rechazó si agregamos el campo al esquema, por ahora solo fecha y motivo.
+    } else if (estado === 'aceptado' && tiposSolicitudMeta[solicitud.tipo]?.sinAplicacion) {
+      // Pendientes viejas de un tipo sin rama de aplicación: aprobarlas no haría nada.
+      return res.status(501).json({ message: `El tipo ${solicitud.tipo} todavía no se puede aplicar. Rechazala o resolvela a mano.` });
     } else if (estado === 'aceptado') {
       const requiereDobleConfirmacion = tiposSolicitudMeta[solicitud.tipo]?.requiereDobleConfirmacion ?? false;
 

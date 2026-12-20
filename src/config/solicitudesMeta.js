@@ -24,6 +24,9 @@ export const tiposSolicitudMeta = {
 
   // Contrato directo Equipo-Competencia (inscripción fuera del ciclo de temporada)
   'contratoEquipoCompetencia': {
+    // Sin rama de aplicación en solicitudEdicion.js: no se puede crear ni aprobar (antes se
+    // aprobaba sin efecto). Ver auditoría 2026-12-20 #14.
+    sinAplicacion: true,
     requiereDobleConfirmacion: false,
     camposCriticos: ['equipoId', 'competenciaId', 'fechaInicio', 'fechaFin', 'estado', 'rol'],
     rolesAprobadores: ['adminEquipo', 'adminCompetencia'],
@@ -38,6 +41,9 @@ export const tiposSolicitudMeta = {
     camposPermitidosSinConsenso: [],
   },
   'participacion-temporada-actualizar': {
+    // Sin rama de aplicación en solicitudEdicion.js: no se puede crear ni aprobar (antes se
+    // aprobaba sin efecto). Ver auditoría 2026-12-20 #14.
+    sinAplicacion: true,
     requiereDobleConfirmacion: false,
     camposCriticos: ['estado', 'observaciones'],
     rolesAprobadores: ['adminEquipo', 'adminCompetencia'],
@@ -58,6 +64,9 @@ export const tiposSolicitudMeta = {
     camposPermitidosSinConsenso: [],
   },
   'jugador-temporada-actualizar': {
+    // Sin rama de aplicación en solicitudEdicion.js: no se puede crear ni aprobar (antes se
+    // aprobaba sin efecto). Ver auditoría 2026-12-20 #14.
+    sinAplicacion: true,
     requiereDobleConfirmacion: false,
     camposCriticos: ['rol', 'estado'],
     rolesAprobadores: ['adminEquipo', 'adminCompetencia'],
@@ -72,11 +81,17 @@ export const tiposSolicitudMeta = {
 
   // datos partidos
   resultadoPartido: {
+    // Sin rama de aplicación en solicitudEdicion.js: no se puede crear ni aprobar (antes se
+    // aprobaba sin efecto). Ver auditoría 2026-12-20 #14.
+    sinAplicacion: true,
     requiereDobleConfirmacion: false,
     camposCriticos: [],
     rolesAprobadores: ['adminCompetencia', 'adminEquipo'],
   },
   editarPartidoCompetencia: {
+    // Es un aviso al organizador (mensaje + campos a revisar), no un cambio de datos: aprobarla
+    // significa "recibido" y no aplica nada a propósito. La edición la hace el organizador.
+    informativa: true,
     requiereDobleConfirmacion: false,
     camposCriticos: [],
     rolesAprobadores: ['adminCompetencia', 'adminEquipo'],
@@ -107,6 +122,9 @@ export const tiposSolicitudMeta = {
     rolesAprobadores: ['adminCompetencia', 'adminEquipo'],
   },
   estadisticasEquipoSet: {
+    // Sin rama de aplicación en solicitudEdicion.js: no se puede crear ni aprobar (antes se
+    // aprobaba sin efecto). Ver auditoría 2026-12-20 #14.
+    sinAplicacion: true,
     requiereDobleConfirmacion: false,
     camposCriticos: [],
     rolesAprobadores: ['adminCompetencia', 'adminEquipo'],
