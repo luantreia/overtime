@@ -17,7 +17,6 @@ const equipoSchema = new Schema({
   },
   esSeleccionNacional: { type: Boolean, default: false },
   pais: { type: String, default: '' }, // ISO: "ARG", "BRA", etc.
-  federacion: { type: Schema.Types.ObjectId, ref: 'Federacion' },
 
   descripcion: { type: String, default: '' },
   sitioWeb: { type: String, default: '' },

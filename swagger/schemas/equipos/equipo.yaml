@@ -33,9 +33,6 @@ components:
           default: false
         pais:
           type: string
-        federacion:
-          type: string
-          format: ObjectId
         descripcion:
           type: string
         sitioWeb:

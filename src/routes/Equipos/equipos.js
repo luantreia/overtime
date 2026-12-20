@@ -359,9 +359,6 @@ router.put('/:id', verificarToken, validarObjectId, cargarRolDesdeBD, esAdminDeE
   if ('colores' in datosActualizar && Array.isArray(datosActualizar.colores)) {
     datosActualizar.colores = datosActualizar.colores.filter(c => c);
   }
-  if ('federacion' in datosActualizar && (!datosActualizar.federacion || datosActualizar.federacion === '')) {
-    datosActualizar.federacion = null;
-  }
   if ('pais' in datosActualizar && datosActualizar.pais === undefined) {
     datosActualizar.pais = '';
   }

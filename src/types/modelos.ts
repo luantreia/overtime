@@ -294,7 +294,6 @@ export interface Equipo {
   tipo: EquipoTipo;
   esSeleccionNacional: boolean;
   pais: string;
-  federacion?: string;
   descripcion: string;
   sitioWeb: string;
   redesSociales?: {
