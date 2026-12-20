@@ -157,10 +157,10 @@ const PartidoSchema = new Schema({
 
 // Virtuales para equipos reales
 PartidoSchema.virtual('equipoLocalReal').get(function () {
-  return this.participacionFaseLocal?.participacionTemporada?.equipoCompetencia?.equipo || this.equipoLocal;
+  return this.participacionFaseLocal?.participacionTemporada?.equipo || this.equipoLocal;
 });
 PartidoSchema.virtual('equipoVisitanteReal').get(function () {
-  return this.participacionFaseVisitante?.participacionTemporada?.equipoCompetencia?.equipo || this.equipoVisitante;
+  return this.participacionFaseVisitante?.participacionTemporada?.equipo || this.equipoVisitante;
 });
 
 PartidoSchema.virtual('nombreResumido').get(function () {
@@ -271,24 +271,20 @@ PartidoSchema.pre('save', async function (next) {
 
     if (this.participacionFaseLocal && !this.equipoLocal) {
       pfLocal = await ParticipacionFase.findById(this.participacionFaseLocal).populate({
+        // ParticipacionTemporada guarda el equipo directo (no hay equipoCompetencia en el schema).
         path: 'participacionTemporada',
-        populate: {
-          path: 'equipoCompetencia',
-          populate: 'equipo'
-        }
+        populate: { path: 'equipo', select: 'nombre' }
       });
-      this.equipoLocal = pfLocal?.participacionTemporada?.equipoCompetencia?.equipo?._id;
+      this.equipoLocal = pfLocal?.participacionTemporada?.equipo?._id;
     }
 
     if (this.participacionFaseVisitante && !this.equipoVisitante) {
       pfVisitante = await ParticipacionFase.findById(this.participacionFaseVisitante).populate({
+        // ParticipacionTemporada guarda el equipo directo (no hay equipoCompetencia en el schema).
         path: 'participacionTemporada',
-        populate: {
-          path: 'equipoCompetencia',
-          populate: 'equipo'
-        }
+        populate: { path: 'equipo', select: 'nombre' }
       });
-      this.equipoVisitante = pfVisitante?.participacionTemporada?.equipoCompetencia?.equipo?._id;
+      this.equipoVisitante = pfVisitante?.participacionTemporada?.equipo?._id;
     }
 
     // --- 4. Completar grupo/división si coinciden ---
@@ -302,8 +298,8 @@ PartidoSchema.pre('save', async function (next) {
     }
 
     // --- 5. Generar nombre si no está ---
-    const nombreLocal = pfLocal?.participacionTemporada?.equipoCompetencia?.equipo?.nombre || this.equipoLocal?.nombre || 'Local';
-    const nombreVisitante = pfVisitante?.participacionTemporada?.equipoCompetencia?.equipo?.nombre || this.equipoVisitante?.nombre || 'Visitante';
+    const nombreLocal = pfLocal?.participacionTemporada?.equipo?.nombre || this.equipoLocal?.nombre || 'Local';
+    const nombreVisitante = pfVisitante?.participacionTemporada?.equipo?.nombre || this.equipoVisitante?.nombre || 'Visitante';
 
     if (!this.nombrePartido) {
       if (this.competencia && this.competencia.nombre) {
