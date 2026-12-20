@@ -1,6 +1,7 @@
 import express from 'express';
 import mongoose from 'mongoose';
 import SolicitudEdicion from '../models/SolicitudEdicion.js';
+import { AuditoriaService } from '../services/auditoriaService.js';
 import verificarToken from '../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../middleware/validacionObjectId.js';
@@ -1050,6 +1051,12 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
       return res.status(403).json({ message: 'No autorizado para gestionar esta solicitud' });
     }
 
+    // Nadie aprueba su propia solicitud (salvo el admin global). Si el creador era el único
+    // aprobador, la solicitud pasa a los admins globales en vez de quedar trabada.
+    if (estado === 'aceptado' && String(solicitud.creadoPor || '') === uid && req.user.rol !== 'admin') {
+      return res.status(403).json({ message: 'No podés aprobar una solicitud que creaste vos. La tiene que aprobar la otra parte o un administrador.' });
+    }
+
     console.log('Usuario autorizado, procesando solicitud con estado:', estado);
 
     const esSolicitudPublicacionStats = [
@@ -1138,23 +1145,42 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
       const aprobadoresDisponibles = Array.isArray(admins) ? admins.length : 0;
       const aprobacionesNecesarias = requiereDobleConfirmacion ? Math.min(2, Math.max(1, aprobadoresDisponibles)) : 1;
 
-      // Si requiere doble confirmación agregamos el uid a la lista si no está
+      // Aprobación atómica. Antes era leer "estado === pendiente" y después escribir: dos
+      // aprobaciones simultáneas aplicaban los cambios dos veces, y dos push concurrentes a
+      // aceptadoPor podían perder una aprobación.
+      //  - La aprobación parcial (doble confirmación) se suma con $addToSet atómico.
+      //  - La que FINALIZA reclama la solicitud seteando fechaAceptacion sólo si seguía vacía:
+      //    si otra request ya la reclamó, ésta recibe 409 y no aplica nada.
+      let finaliza = true;
       if (requiereDobleConfirmacion) {
-        if (!solicitud.aceptadoPor.map(id => id?.toString?.()).includes(uid)) {
-          solicitud.aceptadoPor.push(uid);
-        }
+        const tras = await SolicitudEdicion.findOneAndUpdate(
+          { _id: solicitud._id, estado: 'pendiente' },
+          { $addToSet: { aceptadoPor: uid } },
+          { new: true },
+        ).select('aceptadoPor').lean();
+        if (!tras) return res.status(409).json({ message: 'La solicitud ya fue procesada' });
+        solicitud.aceptadoPor = tras.aceptadoPor;
+        finaliza = tras.aceptadoPor.length >= aprobacionesNecesarias;
+      }
 
-        if (solicitud.aceptadoPor.length >= aprobacionesNecesarias) {
-          solicitud.estado = 'aceptado';
-          solicitud.fechaAceptacion = new Date();
-          solicitud.aprobadoPor = uid; // último que aprobó
-        } else {
-          solicitud.estado = 'pendiente';
+      if (finaliza) {
+        const ahora = new Date();
+        const reclamo = await SolicitudEdicion.updateOne(
+          { _id: solicitud._id, estado: 'pendiente', fechaAceptacion: null },
+          { $set: { fechaAceptacion: ahora } },
+        );
+        if (reclamo.modifiedCount === 0) {
+          return res.status(409).json({ message: 'La solicitud ya está siendo procesada o fue procesada' });
         }
-      } else {
         solicitud.estado = 'aceptado';
-        solicitud.fechaAceptacion = new Date();
-        solicitud.aprobadoPor = uid;
+        solicitud.fechaAceptacion = ahora;
+        solicitud.aprobadoPor = uid; // último que aprobó
+      } else {
+        // Aprobación parcial (falta la segunda confirmación): queda registrada y NO se aplica
+        // nada todavía. Antes seguía de largo y aplicaba los cambios con la primera aprobación
+        // (y otra vez con la segunda).
+        solicitud.estado = 'pendiente';
+        return res.status(200).json(solicitud);
       }
 
       // Actualizar datosPropuestos si vienen
@@ -1704,8 +1730,14 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
         });
       } catch (e) {
         console.error('Error durante transacción al aplicar cambios de solicitud:', e);
-        // Intentamos marcar la solicitud como error si no se guardó correctamente
-        try { await solicitud.save(); } catch (ee) { console.error('Error guardando solicitud tras fallo transacción:', ee); }
+        // La transacción se revirtió: liberar el reclamo para que se pueda reintentar. Antes se
+        // hacía solicitud.save() acá, que persistía estado 'aceptado' sin los cambios aplicados.
+        try {
+          await SolicitudEdicion.updateOne(
+            { _id: solicitud._id },
+            { $set: { estado: 'pendiente', fechaAceptacion: null }, $unset: { aprobadoPor: '' } },
+          );
+        } catch (ee) { console.error('Error liberando la solicitud tras fallo de transacción:', ee); }
         return res.status(500).json({ message: 'Error al aplicar los cambios de la solicitud', error: e.message });
       } finally {
         session.endSession();
@@ -1740,6 +1772,18 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
 
     console.log('Guardando solicitud con estado final:', solicitud.estado);
     await solicitud.save();
+
+    // Auditoría de la decisión (antes ninguna aprobación ni rechazo quedaba registrada).
+    if (solicitud.estado === 'aceptado' || solicitud.estado === 'rechazado') {
+      AuditoriaService.registrar(
+        uid,
+        'SolicitudEdicion',
+        solicitud._id,
+        solicitud.estado === 'aceptado' ? 'APPROVE' : 'UPDATE',
+        { tipo: solicitud.tipo, entidad: solicitud.entidad, estado: solicitud.estado, motivoRechazo: solicitud.motivoRechazo },
+        req,
+      ).catch((e) => console.error('No se pudo auditar la solicitud', solicitud._id, e.message));
+    }
 
     console.log('Solicitud guardada exitosamente, enviando respuesta');
     res.status(200).json(solicitud);
