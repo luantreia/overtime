@@ -52,6 +52,26 @@ export async function applyRankedResult({
   const competenciaId = rawCompId || null;
   const temporadaId = rawTempId || null;
 
+  // Idempotencia: si este partido ya aplicó rating en este scope (hay filas de MatchPlayer con
+  // delta), no se vuelve a aplicar. Antes, un segundo finalize/post-save sumaba otro partido
+  // jugado y otro delta a cada jugador. Las filas que crea /ranked/match al armar equipos no
+  // tienen delta, así que no cuentan. Para re-aplicar a propósito, revertRankedResult (o
+  // recalculate-scope) borra estas filas primero.
+  // Límite conocido: dos llamadas simultáneas pueden pasar las dos este chequeo.
+  const yaAplicado = await MatchPlayer.exists({
+    partidoId, competenciaId, temporadaId, delta: { $ne: null },
+  });
+  if (yaAplicado) {
+    const previos = await MatchPlayer.find({ partidoId, competenciaId, temporadaId }).lean();
+    return {
+      yaAplicado: true,
+      teamAverages: null,
+      players: previos.map((m) => ({
+        playerId: m.playerId, pre: m.preRating, post: m.postRating, delta: m.delta, teamColor: m.teamColor, isAFK: m.isAFK,
+      })),
+    };
+  }
+
   const teams = await MatchTeam.find({ partidoId }).lean();
   const rojo = teams.find(t => t.color === 'rojo') || { players: [] };
   const azul = teams.find(t => t.color === 'azul') || { players: [] };
