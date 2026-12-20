@@ -1,4 +1,10 @@
 import EstadisticasJugadorSet from '../models/Jugador/EstadisticasJugadorSet.js';
+
+// Filas que no entran en los totales: las rechazadas y las propuestas que todavía no se
+// aprobaron (antes las pendientes se sumaban y un total ya publicado mostraba números sin
+// aprobar). 'privada' SÍ entra a propósito: es la visibilidad por defecto de una captura, y
+// quién ve el total lo decide el estadoPublicacion del propio total, no el de sus filas.
+const ESTADOS_EXCLUIDOS_DEL_TOTAL = ['rechazada', 'pendiente_aprobacion'];
 import EstadisticasJugadorPartido from '../models/Jugador/EstadisticasJugadorPartido.js';
 import EstadisticasEquipoPartido from '../models/Equipo/EstadisticasEquipoPartido.js';
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
@@ -32,7 +38,7 @@ export async function actualizarEstadisticasJugadorPartido(jugadorPartidoId, cre
     // totales para siempre.
     const estadisticasPorSet = await EstadisticasJugadorSet.find({
       jugadorPartido: jugadorPartidoId,
-      estadoPublicacion: { $ne: 'rechazada' },
+      estadoPublicacion: { $nin: ESTADOS_EXCLUIDOS_DEL_TOTAL },
     });
 
     if (estadisticasPorSet.length === 0) {
@@ -111,7 +117,7 @@ export async function actualizarEstadisticasEquipoPartido(partidoId, equipoId, c
     // Se excluyen las rechazadas, igual que en los totales del jugador.
     const estadisticasJugadores = await EstadisticasJugadorPartido.find({
       jugadorPartido: { $in: jugadorPartidoIds },
-      estadoPublicacion: { $ne: 'rechazada' },
+      estadoPublicacion: { $nin: ESTADOS_EXCLUIDOS_DEL_TOTAL },
     });
     
     if (estadisticasJugadores.length === 0) {

@@ -1407,6 +1407,9 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
               },
               { session },
             );
+            // La fila sale de pendiente_aprobacion: ahora sí cuenta en los totales.
+            const fila = await EstadisticasJugadorSet.findById(solicitud.entidad).select('jugadorPartido').session(session).lean();
+            if (fila?.jugadorPartido) jugadorPartidosARecalcular.add(String(fila.jugadorPartido));
           } else if (solicitud.tipo === 'estadisticasJugadorSet-lote') {
             // Mismo efecto que el tipo por fila, pero sobre todas las filas del set
             // de una sola vez. El filtro por `set` no es decorativo: sin él, un
@@ -1440,6 +1443,10 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
                 },
                 { session },
               );
+              // Salen de pendiente_aprobacion: ahora sí cuentan en los totales.
+              const publicadas = await EstadisticasJugadorSet.find({ _id: { $in: loteSel.publicar }, set: solicitud.entidad })
+                .select('jugadorPartido').session(session).lean();
+              publicadas.forEach((p) => p.jugadorPartido && jugadorPartidosARecalcular.add(String(p.jugadorPartido)));
             }
           } else if (solicitud.tipo === 'planilla-equipo-oficializacion') {
             // Único punto donde la captura de un equipo entra al registro oficial.
