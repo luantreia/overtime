@@ -1,4 +1,5 @@
 import express from 'express';
+import { regexBusqueda } from '../../utils/escapeRegex.js';
 import EquipoPartido from '../../models/Equipo/EquipoPartido.js';
 import ParticipacionFase from '../../models/Equipo/ParticipacionFase.js';
 import mongoose from 'mongoose';
@@ -125,7 +126,7 @@ router.get('/opciones', verificarToken, async (req, res) => {
     }));
 
     if (q) {
-      const regex = new RegExp(q, 'i');
+      const regex = regexBusqueda(q);
       opciones = opciones.filter(o => o.equipo?.nombre && regex.test(o.equipo.nombre));
     }
 

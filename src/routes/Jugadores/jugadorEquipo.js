@@ -1,4 +1,5 @@
 import express from 'express';
+import { regexBusqueda } from '../../utils/escapeRegex.js';
 import mongoose from 'mongoose';
 import JugadorEquipo from '../../models/Jugador/JugadorEquipo.js';
 import  Jugador from '../../models/Jugador/Jugador.js';
@@ -429,7 +430,7 @@ router.get('/opciones', verificarToken, cargarRolDesdeBD, async (req, res) => {
       };
 
       if (q) {
-        const regex = new RegExp(q, 'i');
+        const regex = regexBusqueda(q);
         filtrosJugador.$or = [{ nombre: regex }];
         filtrosJugador.$or.push({ alias: regex });
       }
@@ -479,7 +480,7 @@ router.get('/opciones', verificarToken, cargarRolDesdeBD, async (req, res) => {
     };
 
     if (q) {
-      const regex = new RegExp(q, 'i');
+      const regex = regexBusqueda(q);
       filtrosEquipo.$or = [{ nombre: regex }, { tipo: regex }, { pais: regex }];
     }
 

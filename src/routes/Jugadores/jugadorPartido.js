@@ -1,4 +1,5 @@
 import express from 'express';
+import { regexBusqueda } from '../../utils/escapeRegex.js';
 import JugadorPartido from '../../models/Jugador/JugadorPartido.js';
 import JugadorFase from '../../models/Jugador/JugadorFase.js';
 import EquipoPartido from '../../models/Equipo/EquipoPartido.js';
@@ -311,7 +312,7 @@ router.get('/opciones', verificarToken, cargarRolDesdeBD, async (req, res) => {
       }));
 
     if (q) {
-      const regex = new RegExp(q, 'i');
+      const regex = regexBusqueda(q);
       opciones = opciones.filter(o => (o.jugador?.nombre && regex.test(o.jugador.nombre)) || (o.jugador?.alias && regex.test(o.jugador.alias)));
     }
 

@@ -1,4 +1,5 @@
 import express from 'express';
+import { regexBusqueda } from '../../utils/escapeRegex.js';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import Jugador from '../../models/Jugador/Jugador.js';
@@ -561,7 +562,7 @@ router.get('/', async (req, res) => {
     const query = {};
 
     if (search) {
-      const regex = new RegExp(search, 'i');
+      const regex = regexBusqueda(search);
       query.$or = [
         { nombre: regex },
         { alias: regex },

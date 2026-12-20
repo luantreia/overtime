@@ -1,5 +1,6 @@
 // routes/equipo.js
 import express from 'express';
+import { regexBusqueda } from '../../utils/escapeRegex.js';
 import mongoose from 'mongoose';
 import Equipo from '../../models/Equipo/Equipo.js';
 import verificarToken from '../../middleware/authMiddleware.js';
@@ -242,7 +243,7 @@ router.get('/', async (req, res) => {
     const query = {};
 
     if (search) {
-      query.nombre = new RegExp(search, 'i');
+      query.nombre = regexBusqueda(search);
     }
 
     const [total, equipos] = await Promise.all([

@@ -1,5 +1,6 @@
 // routes/participacionFase.js
 import express from 'express';
+import { regexBusqueda } from '../../utils/escapeRegex.js';
 import ParticipacionFase from '../../models/Equipo/ParticipacionFase.js';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
@@ -225,7 +226,7 @@ router.get('/opciones', verificarToken, async (req, res) => {
       }));
 
       if (q) {
-        const regex = new RegExp(q, 'i');
+        const regex = regexBusqueda(q);
         opciones = opciones.filter(o => o.equipo?.nombre && regex.test(o.equipo.nombre));
       }
 
@@ -255,7 +256,7 @@ router.get('/opciones', verificarToken, async (req, res) => {
       }));
 
     if (q) {
-      const regex = new RegExp(q, 'i');
+      const regex = regexBusqueda(q);
       opciones = opciones.filter(o => o.equipo?.nombre && regex.test(o.equipo.nombre));
     }
 

@@ -1,4 +1,5 @@
 import express from 'express';
+import { regexBusqueda } from '../../utils/escapeRegex.js';
 import EquipoCompetencia from '../../models/Equipo/EquipoCompetencia.js';
 import Equipo from '../../models/Equipo/Equipo.js';
 import Competencia from '../../models/Competencia/Competencia.js';
@@ -179,7 +180,7 @@ router.get('/opciones', verificarToken, async (req, res) => {
     }
 
     if (q) {
-      const regex = new RegExp(q, 'i');
+      const regex = regexBusqueda(q);
       opciones = opciones.filter(o => regex.test(o.nombre) || regex.test(o.tipo || '') || regex.test(o.pais || ''));
     }
 

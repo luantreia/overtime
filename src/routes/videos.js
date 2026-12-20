@@ -1,4 +1,5 @@
 import express from 'express';
+import { regexBusqueda } from '../utils/escapeRegex.js';
 import mongoose from 'mongoose';
 import verificarToken from '../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
@@ -163,7 +164,7 @@ router.get('/', verificarToken, cargarRolDesdeBD, conErrores(async (req, res) =>
   if (sinPartido === 'true') filtro.partido = null;
   if (enTv === 'true' || enTv === 'false') filtro.enTv = enTv === 'true';
   if (q && String(q).trim()) {
-    const rx = new RegExp(String(q).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const rx = regexBusqueda(q);
     filtro.$or = [{ titulo: rx }, { youtubeId: rx }, { etiqueta: rx }];
   }
   const limite = Math.min(Number(req.query.limite) || 200, 500);
