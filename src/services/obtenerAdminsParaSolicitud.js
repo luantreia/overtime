@@ -106,7 +106,10 @@ export async function obtenerAdminsParaSolicitud(tipo, entidadId, datosPropuesto
     let equipo = null, competencia = null;
 
     if (tipo === 'participacion-temporada-crear') {
-      const { equipoId, temporadaId } = datosPropuestos;
+      // dodgeballmanager mandaba { equipo, temporada } hasta 1a37fe3: las pendientes viejas
+      // siguen con esas claves.
+      const equipoId = datosPropuestos?.equipoId ?? datosPropuestos?.equipo;
+      const temporadaId = datosPropuestos?.temporadaId ?? datosPropuestos?.temporada;
       const [eq, temp] = await Promise.all([
         equipoId ? Equipo.findById(equipoId).select('administradores creadoPor') : null,
         temporadaId ? Temporada.findById(temporadaId).populate('competencia', 'administradores creadoPor') : null,

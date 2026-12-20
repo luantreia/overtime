@@ -1590,7 +1590,12 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
               console.log('Relación no encontrada para aplicar cambios (editar)');
             }
           } else if (solicitud.tipo === 'participacion-temporada-crear') {
-            const { equipoId, temporadaId, estado, observaciones } = solicitud.datosPropuestos || {};
+            // Claves viejas de dodgeballmanager ({ equipo, temporada, mensaje }) para las pendientes previas a 1a37fe3.
+            const dp = solicitud.datosPropuestos || {};
+            const equipoId = dp.equipoId ?? dp.equipo;
+            const temporadaId = dp.temporadaId ?? dp.temporada;
+            const { estado } = dp;
+            const observaciones = dp.observaciones ?? dp.mensaje;
             if (!equipoId || !temporadaId) throw new Error('equipoId y temporadaId requeridos');
             const existe = await ParticipacionTemporada.findOne({ equipo: equipoId, temporada: temporadaId }).session(session);
             if (existe) throw new Error('Ya existe una participación para este equipo y temporada');
