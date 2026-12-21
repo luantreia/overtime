@@ -47,6 +47,12 @@ export async function obtenerResumenEstadisticasJugador(req, res) {
   try {
     const { jugadorId } = req.params;
 
+    // El resumen agrega estadísticas privadas: sólo el dueño de la ficha,
+    // quien la administra o un Super Admin.
+    if (!(await puedeVerPrivadasDeJugador(req, jugadorId))) {
+      return res.status(403).json({ message: 'No tenés permiso para ver estas estadísticas' });
+    }
+
     // Obtener todos los registros de JugadorPartido para este jugador
     const jugadorPartidos = await JugadorPartido.find({ jugador: jugadorId })
       .select('_id partido')

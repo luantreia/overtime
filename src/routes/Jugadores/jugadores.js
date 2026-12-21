@@ -22,7 +22,7 @@ import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { verificarEntidad } from '../../middleware/verificarEntidad.js';
 import Usuario from '../../models/Usuario.js';
 import { getPaginationParams } from '../../utils/pagination.js';
-import { signAccessToken, signRefreshToken } from '../../utils/jwt.js';
+import { signAccessToken, signRefreshToken, verifyAccessToken } from '../../utils/jwt.js';
 import { AuditoriaService } from '../../services/auditoriaService.js';
 
 /**
@@ -555,6 +555,22 @@ router.get('/admin', verificarToken, cargarRolDesdeBD, async (req, res) => {
  */
 const JUGADORES_SORT_FIELDS = ['nombre', 'createdAt', 'fechaNacimiento'];
 
+// Las rutas públicas de jugadores no exigen login (las usa el portal de hinchas),
+// pero los emails sólo salen para un Super Admin o para quien administra la ficha.
+// Devuelve el uid y el rol (leído de la BD) si hay un token válido; si no, null.
+async function usuarioOpcional(req) {
+  const token = req.headers.authorization?.split('Bearer ')[1];
+  if (!token) return null;
+  try {
+    const decoded = verifyAccessToken(token);
+    const usuario = await Usuario.findById(decoded.sub).select('rol').lean();
+    if (!usuario) return null;
+    return { uid: String(decoded.sub), rol: (usuario.rol || '').toLowerCase() };
+  } catch {
+    return null;
+  }
+}
+
 router.get('/', async (req, res) => {
   try {
     const { search, sortBy, sortOrder } = req.query;
@@ -573,10 +589,13 @@ router.get('/', async (req, res) => {
     const sortField = JUGADORES_SORT_FIELDS.includes(sortBy) ? sortBy : 'nombre';
     const sortDirection = sortOrder === 'desc' ? -1 : 1;
 
+    const solicitante = await usuarioOpcional(req);
+    const esAdminGlobal = solicitante?.rol === 'admin';
+
     const [total, jugadores] = await Promise.all([
       Jugador.countDocuments(query),
       Jugador.find(query)
-        .populate('userId', 'nombre email')
+        .populate('userId', esAdminGlobal ? 'nombre email' : 'nombre')
         .limit(limit)
         .skip(skip)
         .sort({ [sortField]: sortDirection })
@@ -677,11 +696,25 @@ router.get('/', async (req, res) => {
 router.get('/:id', validarObjectId, async (req, res) => {
   try {
     const jugador = await Jugador.findById(req.params.id)
-      .populate('administradores', 'email nombre') // opcional: trae info de admins
+      .populate('administradores', 'email nombre')
       .lean();
 
     if (!jugador) {
       return res.status(404).json({ message: 'Jugador no encontrado' });
+    }
+
+    const solicitante = await usuarioOpcional(req);
+    const uid = solicitante?.uid;
+    const puedeVerEmails = Boolean(uid) && (
+      solicitante.rol === 'admin' ||
+      String(jugador.userId || '') === uid ||
+      String(jugador.creadoPor || '') === uid ||
+      (jugador.administradores || []).some((a) => String(a?._id || a) === uid)
+    );
+    if (!puedeVerEmails) {
+      jugador.administradores = (jugador.administradores || []).map((a) =>
+        a && typeof a === 'object' ? { _id: a._id, nombre: a.nombre } : a
+      );
     }
 
     // También podés poblar otras relaciones si lo necesitás
