@@ -15,6 +15,7 @@ import { recalculateGlobalRanking } from '../services/maintenanceService.js';
 import verificarToken from '../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
 import { hasCompetenciaPermission } from '../services/competenciaPermissionService.js';
+import { acumularHistorial } from '../utils/historialRating.js';
 
 const router = express.Router();
 
@@ -1699,6 +1700,30 @@ router.post('/cleanup-ghosts', permisoRatingsBody, async (req, res) => {
 
     const result = await PlayerRating.deleteMany(query);
     res.json({ ok: true, deletedCount: result.deletedCount });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Serie temporal de rating del jugador: deltas de partidos finalizados (ver informe 30).
+// Limitación: no contempla reversiones de partidos; ver utils/historialRating.js.
+router.get('/jugadores/:id/historial', async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ ok: false, error: 'id de jugador inválido' });
+    }
+    const partidos = await Partido.find(
+      { 'ratingDeltas.player': id },
+      { fecha: 1, ratingDeltas: 1 }
+    ).lean();
+    const entradas = [];
+    for (const p of partidos) {
+      for (const d of p.ratingDeltas || []) {
+        if (String(d.player) === String(id)) entradas.push({ fecha: p.fecha, delta: d.delta });
+      }
+    }
+    res.json({ ok: true, historial: acumularHistorial(entradas) });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
