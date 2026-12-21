@@ -248,7 +248,7 @@ router.get('/admin', verificarToken, cargarRolDesdeBD, async (req, res) => {
     let equipos;
 
     if (rol === 'admin') {
-      equipos = await Equipo.find({}, 'nombre _id tipo esSeleccionNacional pais verificado createdAt updatedAt').lean();
+      equipos = await Equipo.find({}, 'nombre _id tipo esSeleccionNacional pais verificado verificacionSolicitadaEn createdAt updatedAt').lean();
     } else {
       const membresias = await MiembroEquipo.find({
         usuarioId: uid,
@@ -263,7 +263,7 @@ router.get('/admin', verificarToken, cargarRolDesdeBD, async (req, res) => {
           { administradores: uid },
           ...(equiposPorMembresia.length ? [{ _id: { $in: equiposPorMembresia } }] : []),
         ]
-      }, 'nombre _id tipo esSeleccionNacional pais verificado createdAt updatedAt').lean();
+      }, 'nombre _id tipo esSeleccionNacional pais verificado verificacionSolicitadaEn createdAt updatedAt').lean();
     }
 
     res.status(200).json(equipos);
