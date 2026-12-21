@@ -13,6 +13,7 @@ import helmet from 'helmet';
 import logger from './src/utils/logger.js';
 import { errorHandler } from './src/middleware/errorHandler.js';
 import { requestLogger } from './src/middleware/requestLogger.js';
+import { healthHandler } from './src/utils/healthHandler.js';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
 import CameraManager from './src/services/CameraManager.js';
@@ -273,6 +274,9 @@ app.get('/api-docs.json', (req, res) => {
 });
 
 // Rutas
+// Health check fuera de /api (no pasa por el rate limit global).
+app.get('/health', healthHandler);
+
 app.use('/api/auth', loginLimiter, authRoutes);
 app.use('/api/usuarios', usuariosRoutes);
 
