@@ -291,9 +291,9 @@ router.post('/match', permisoCompetencia(competenciaDesdeBody, 'match.resultado'
     await MatchTeam.create({ partidoId: partido._id, color: 'azul', players: azulValid });
 
     // Mirror initial assignment to JugadorPartido
-    try { await syncJugadorPartidoFromTeams(partido, creadoPor); } catch (e) {}
+    try { await syncJugadorPartidoFromTeams(partido, creadoPor); } catch (e) { console.error('[ranked] espejo MatchTeam -> JugadorPartido/MatchPlayer falló:', e.message); }
     // Upsert placeholder MatchPlayer entries (teamColor and context)
-    try { await syncMatchPlayersFromTeams(partido); } catch (e) {}
+    try { await syncMatchPlayersFromTeams(partido); } catch (e) { console.error('[ranked] espejo MatchTeam -> JugadorPartido/MatchPlayer falló:', e.message); }
 
     res.status(201).json({ ok: true, partidoId: partido._id });
   } catch (err) {
@@ -322,7 +322,7 @@ router.post('/match/:id/assign', permisoPartido, async (req, res) => {
       const partido = await Partido.findById(partidoId);
       await syncJugadorPartidoFromTeams(partido, partido.creadoPor);
       await syncMatchPlayersFromTeams(partido);
-    } catch (e) {}
+    } catch (e) { console.error('[ranked] espejo MatchTeam -> JugadorPartido/MatchPlayer falló:', e.message); }
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
@@ -505,7 +505,7 @@ router.post('/match/:id/finalize', permisoPartido, async (req, res) => {
       try {
         await syncJugadorPartidoFromTeams(partido, partido.creadoPor);
         await syncMatchPlayersFromTeams(partido);
-      } catch (e) {}
+      } catch (e) { console.error('[ranked] espejo MatchTeam -> JugadorPartido/MatchPlayer falló:', e.message); }
     }
 
     // Save AFK players if provided
@@ -569,7 +569,7 @@ router.post('/match/:id/finalize', permisoPartido, async (req, res) => {
         try {
           await syncJugadorPartidoFromTeams(partido, partido.creadoPor);
           await syncMatchPlayersFromTeams(partido);
-        } catch (e) {}
+        } catch (e) { console.error('[ranked] espejo MatchTeam -> JugadorPartido/MatchPlayer falló:', e.message); }
         teams = await MatchTeam.find({ partidoId }).lean();
         totalPlayers = (teams || []).reduce((sum, t) => sum + (Array.isArray(t.players) ? t.players.length : 0), 0);
       }
@@ -1393,7 +1393,7 @@ router.post('/match/:id/auto-assign', permisoPartido, async (req, res) => {
       const partidoAfter = await Partido.findById(partidoId);
       await syncJugadorPartidoFromTeams(partidoAfter);
       await syncMatchPlayersFromTeams(partidoAfter);
-    } catch (e) {}
+    } catch (e) { console.error('[ranked] espejo MatchTeam -> JugadorPartido/MatchPlayer falló:', e.message); }
 
     // Return summary
     const avg = (arr) => arr.length ? (arr.length && arr.reduce((s, x) => s + (typeof x === 'number' ? x : 0), 0)) : 0;
@@ -1430,7 +1430,7 @@ router.post('/match/:id/mark-ranked', permisoPartido, async (req, res) => {
     try {
       await syncJugadorPartidoFromTeams(partido);
       await syncMatchPlayersFromTeams(partido);
-    } catch (e) {}
+    } catch (e) { console.error('[ranked] espejo MatchTeam -> JugadorPartido/MatchPlayer falló:', e.message); }
     res.json({ ok: true, rojoPlayers, azulPlayers });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
