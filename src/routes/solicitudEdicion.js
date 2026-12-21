@@ -669,6 +669,22 @@ router.post('/', verificarToken, async (req, res) => {
     if (faltantesAlta.length > 0) {
       return res.status(400).json({ message: `Faltan datos para la solicitud: ${faltantesAlta.join(', ')}` });
     }
+    // Crear organización: el pedido trae cómo contactar a quien la pide (al menos un medio), para
+    // que el Super Admin le escriba antes de aprobar. Vive sólo en la solicitud, no en la org.
+    if (tipo === 'usuario-crear-organizacion') {
+      const crudo = datosPropuestos.contacto ?? {};
+      const contacto = {};
+      for (const campo of ['email', 'whatsapp', 'instagram', 'otro']) {
+        contacto[campo] = typeof crudo[campo] === 'string' ? crudo[campo].trim().slice(0, 200) : '';
+      }
+      if (!Object.values(contacto).some(Boolean)) {
+        return res.status(400).json({ message: 'Dejá al menos una forma de contacto (email, WhatsApp, Instagram u otro)' });
+      }
+      if (contacto.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contacto.email)) {
+        return res.status(400).json({ message: 'El email de contacto no es válido' });
+      }
+      datosPropuestos.contacto = contacto;
+    }
     if (tipo === 'jugador-equipo-crear' && !datosPropuestos.jugadorId) {
       return res.status(400).json({ message: 'jugadorId requerido para solicitudes de creación' });
     }
@@ -1649,8 +1665,10 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
             await nuevoJugador.save({ session });
             solicitud.entidad = nuevoJugador._id;
           } else if (solicitud.tipo === 'usuario-crear-organizacion') {
+            // `contacto` es del pedido (privado), no un campo de la organización.
+            const { contacto: _contacto, ...datosOrg } = solicitud.datosPropuestos ?? {};
             const nuevaOrg = new Organizacion({
-              ...solicitud.datosPropuestos,
+              ...datosOrg,
               creadoPor: solicitud.creadoPor,
               administradores: [solicitud.creadoPor],
               activo: true
