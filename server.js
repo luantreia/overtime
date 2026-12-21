@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import cors from 'cors';
 import { esOrigenPermitido } from './src/config/origenesPermitidos.js';
 import dotenv from 'dotenv';
+import { sanitizarQuery } from './src/middleware/sanitizarQuery.js';
 import bodyParser from 'body-parser';
 import swaggerUi from 'swagger-ui-express';
 import swaggerJSDoc from 'swagger-jsdoc';
@@ -16,6 +17,7 @@ import { requestLogger } from './src/middleware/requestLogger.js';
 import { createServer } from 'http';
 import { Server } from 'socket.io';
 import CameraManager from './src/services/CameraManager.js';
+import { roomRegistry, ultimoMarcador, limpiarRegistros } from './src/services/roomRegistry.js';
 import Partido from './src/models/Partido/Partido.js';
 import SetPartido from './src/models/Partido/SetPartido.js';
 import { computeRemainingFromDoc, computeSuddenDeathFromDoc } from './src/utils/timerUtils.js';
@@ -254,6 +256,7 @@ app.use(cors({
 }));
 
 app.use(express.json());
+app.use(sanitizarQuery);
 
 // Request logging middleware
 app.use(requestLogger);
@@ -344,22 +347,15 @@ app.get('/api/ping', (req, res) => {
 // In-memory map: roomId → { matchId: string|null, label: string }
 // Allows the Organizaciones app to push a matchId to a named broadcast room
 // so Overtime-Partido overlay/broadcast windows auto-switch without URL changes.
-const roomRegistry = new Map();
-
-// Último marcador emitido por partido: score:update no se persiste, así que un overlay que
-// entraba tarde quedaba en 0-0 hasta el próximo punto (auditoría 2026-12-20, P2).
-const ultimoMarcador = new Map(); // matchId → { data, ts }
-const MARCADOR_TTL_MS = 12 * 60 * 60 * 1000;
+// Estado en src/services/roomRegistry.js. Último marcador por partido: score:update no se
+// persiste, así que un overlay que entraba tarde quedaba en 0-0 (auditoría 2026-12-20, P2).
 
 // Limpieza horaria: marcadores viejos, salas de broadcast vacías sin partido asignado y
 // relojes parados que nadie mira. Antes los tres crecían sin límite.
 setInterval(async () => {
-  const ahora = Date.now();
-  for (const [id, m] of ultimoMarcador) if (ahora - m.ts > MARCADOR_TTL_MS) ultimoMarcador.delete(id);
-  for (const [roomId, entry] of roomRegistry) {
-    const vacia = !(io.sockets.adapter.rooms.get(`room:${roomId}`)?.size);
-    if (vacia && !entry.matchId) roomRegistry.delete(roomId);
-  }
+  limpiarRegistros({
+    salaTieneSockets: (roomId) => !!(io.sockets.adapter.rooms.get(`room:${roomId}`)?.size),
+  });
   try { await TimerManager.descargarInactivos(io); } catch (e) { logger.error(`descargarInactivos: ${e.message}`); }
 }, 60 * 60 * 1000).unref();
 
