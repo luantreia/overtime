@@ -161,6 +161,62 @@ router.put('/:id/verificacion', verificarToken, validarObjectId, cargarRolDesdeB
   }
 });
 
+// POST /equipos/:id/solicitar-verificacion - el DT pide que lo verifiquen y deja cómo contactarlo.
+// GET  /equipos/verificaciones-pendientes  - (Super Admin) pedidos sin resolver, con el contacto.
+const CAMPOS_CONTACTO = ['email', 'whatsapp', 'instagram', 'otro'];
+
+router.post('/:id/solicitar-verificacion', verificarToken, validarObjectId, cargarRolDesdeBD, async (req, res) => {
+  try {
+    const equipo = await Equipo.findById(req.params.id).select('creadoPor administradores verificado');
+    if (!equipo) return res.status(404).json({ message: 'Equipo no encontrado' });
+
+    const uid = req.user.uid;
+    const esAdminEquipo =
+      req.user.rol === 'admin' || equipo.creadoPor === uid || (equipo.administradores || []).includes(uid);
+    if (!esAdminEquipo) {
+      return res.status(403).json({ message: 'Sólo quien administra el equipo puede pedir la verificación' });
+    }
+    if (equipo.verificado) return res.status(400).json({ message: 'El equipo ya está verificado' });
+
+    const contacto = {};
+    for (const campo of CAMPOS_CONTACTO) {
+      const valor = typeof req.body?.[campo] === 'string' ? req.body[campo].trim().slice(0, 200) : '';
+      contacto[campo] = valor;
+    }
+    if (!CAMPOS_CONTACTO.some((c) => contacto[c])) {
+      return res.status(400).json({ message: 'Dejá al menos una forma de contacto' });
+    }
+    if (contacto.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contacto.email)) {
+      return res.status(400).json({ message: 'El email no es válido' });
+    }
+
+    await Equipo.updateOne(
+      { _id: equipo._id },
+      { contactoVerificacion: contacto, verificacionSolicitadaEn: new Date() }
+    );
+    res.status(200).json({ ok: true, verificacionSolicitadaEn: new Date() });
+  } catch (error) {
+    console.error('Error al solicitar verificación:', error);
+    res.status(500).json({ message: 'Error al solicitar verificación' });
+  }
+});
+
+router.get('/verificaciones-pendientes', verificarToken, cargarRolDesdeBD, async (req, res) => {
+  if (req.user.rol !== 'admin') {
+    return res.status(403).json({ message: 'Solo un Super Admin puede ver los pedidos de verificación' });
+  }
+  try {
+    const equipos = await Equipo.find({ verificado: false, verificacionSolicitadaEn: { $ne: null } })
+      .select('nombre escudo tipo pais creadoPor verificacionSolicitadaEn +contactoVerificacion')
+      .sort({ verificacionSolicitadaEn: 1 })
+      .lean();
+    res.status(200).json(equipos);
+  } catch (error) {
+    console.error('Error al listar verificaciones pendientes:', error);
+    res.status(500).json({ message: 'Error al listar verificaciones pendientes' });
+  }
+});
+
 // GET /equipos/admin - equipos que el usuario puede administrar
 /**
  * @swagger

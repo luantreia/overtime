@@ -35,6 +35,20 @@ const equipoSchema = new Schema({
   verificado: { type: Boolean, default: false, index: true },
   verificadoPor: { type: String, ref: 'Usuario', default: null },
   verificadoEn: { type: Date, default: null },
+  // Pedido de verificación: el DT deja cómo contactarlo y un Super Admin lo revisa desde Admin.
+  // El contacto es PRIVADO: `select: false` lo saca de todas las consultas salvo que se pida
+  // explícitamente con '+contactoVerificacion' (sólo GET /equipos/verificaciones-pendientes).
+  contactoVerificacion: {
+    type: new Schema({
+      email: { type: String, default: '' },
+      whatsapp: { type: String, default: '' },
+      instagram: { type: String, default: '' },
+      otro: { type: String, default: '' },
+    }, { _id: false }),
+    select: false,
+    default: undefined,
+  },
+  verificacionSolicitadaEn: { type: Date, default: null },
 
   creadoPor: { type: String, ref: 'Usuario', required: true },
   administradores: [{ type: String, ref: 'Usuario' }],

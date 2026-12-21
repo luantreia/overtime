@@ -306,6 +306,13 @@ export interface Equipo {
   verificado: boolean;
   verificadoPor: string | null;
   verificadoEn: string | null;
+  contactoVerificacion?: {
+    email: string;
+    whatsapp: string;
+    instagram: string;
+    otro: string;
+    };
+  verificacionSolicitadaEn: string | null;
   creadoPor: string;
   administradores?: Array<string>;
   _id: string;
