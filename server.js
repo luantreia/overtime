@@ -530,10 +530,11 @@ io.on('connection', (socket) => {
   }));
 
   // Control de Overlays (Mostrar/Ocultar)
-  socket.on('overlay:trigger', (data) => {
+  socket.on('overlay:trigger', conPermisoDePartido(socket, (data) => {
     // data: { matchId, type: 'GOAL'|'LOWER'|'AD', action: 'SHOW'|'HIDE', payload: {...} }
     io.to(data.matchId).emit('overlay:triggered', data);
-  });
+  }));
+
 
   // Configuración de Overlay
   socket.on('overlay:config', conPermisoDePartido(socket, (data) => {
@@ -649,7 +650,7 @@ io.on('connection', (socket) => {
   });
 
   // Compositor joins a match
-  socket.on('camera:compositor_join', (data) => {
+  socket.on('camera:compositor_join', conPermisoDePartido(socket, (data) => {
     // data: { matchId }
     const { matchId } = data;
     socket.join(matchId);
@@ -657,7 +658,8 @@ io.on('connection', (socket) => {
     
     const result = CameraManager.registerCompositor(socket.id, matchId);
     socket.emit('camera:compositor_join_result', result);
-  });
+  }));
+
 
   // Program viewer join (overlay or other viewers request the composed program stream)
   socket.on('program:viewer_join', (data) => {
@@ -687,7 +689,7 @@ io.on('connection', (socket) => {
   });
 
   // Switch active camera
-  socket.on('camera:switch', (data) => {
+  socket.on('camera:switch', conPermisoDePartido(socket, (data) => {
     // data: { matchId, slot }
     const { matchId, slot } = data;
     logger.info(`Switching to camera ${slot} for match ${matchId}`);
@@ -696,7 +698,8 @@ io.on('connection', (socket) => {
     if (!result.success) {
       socket.emit('camera:error', { message: result.error });
     }
-  });
+  }));
+
 
   // Request current camera state
   socket.on('camera:request_state', (data) => {
