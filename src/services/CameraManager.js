@@ -252,6 +252,11 @@ class CameraManager {
     if (!state || state.compositors.size === 0) {
       return { success: false, error: 'No compositor connected' };
     }
+    // Sólo la cámara registrada en ese slot puede ofrecer su video: si no, cualquiera con el
+    // matchId reemplazaba el stream de una cámara al aire (auditoría 2026-12-20, #3b).
+    if (state.cameras.get(slot)?.socketId !== fromSocketId) {
+      return { success: false, error: 'Not the registered camera for this slot' };
+    }
 
     // Log and send offer to a single compositor (primary) to avoid duplicate answers
     try {
@@ -285,6 +290,8 @@ class CameraManager {
     const state = this.matches.get(matchId);
     if (!state) return { success: false, error: 'Match not found' };
 
+    if (!state.compositors.has(fromSocketId)) return { success: false, error: 'Not a compositor' };
+
     const camera = state.cameras.get(slot);
     if (!camera) return { success: false, error: 'Camera not found' };
 
@@ -312,7 +319,10 @@ class CameraManager {
     const state = this.matches.get(matchId);
     if (!state) return;
 
+    if (registration.matchId !== matchId) return;
+
     if (registration.role === 'camera') {
+      if (registration.slot !== slot) return;
       // Camera -> All Compositors
       try {
         logger.info(`ICE candidate from camera ${fromSocketId} for match ${matchId} slot ${slot}`);
