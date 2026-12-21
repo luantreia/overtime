@@ -49,7 +49,15 @@ export async function obtenerResumenEstadisticasJugador(req, res) {
 
     // Obtener todos los registros de JugadorPartido para este jugador
     const jugadorPartidos = await JugadorPartido.find({ jugador: jugadorId })
-      .select('_id')
+      .select('_id partido')
+      .populate({
+        path: 'partido',
+        select: 'fecha nombrePartido equipoLocal equipoVisitante',
+        populate: [
+          { path: 'equipoLocal', select: 'nombre' },
+          { path: 'equipoVisitante', select: 'nombre' },
+        ],
+      })
       .lean();
 
     if (jugadorPartidos.length === 0) {
@@ -105,8 +113,36 @@ export async function obtenerResumenEstadisticasJugador(req, res) {
 
     const totales = resumen[0];
 
+    // Detalle por partido (lo muestra la tabla "Estadísticas por partido" del Manager),
+    // con el mismo filtro de visibilidad que los totales.
+    const filas = await EstadisticasJugadorPartido.find({
+      jugadorPartido: { $in: jugadorPartidoIds },
+      estadoPublicacion: { $in: estadosVisibles },
+    })
+      .select('jugadorPartido throws hits outs catches')
+      .lean();
+    const partidoPorJp = new Map(jugadorPartidos.map((jp) => [String(jp._id), jp.partido]));
+    const estadisticasPorPartido = filas
+      .map((f) => {
+        const p = partidoPorJp.get(String(f.jugadorPartido));
+        const local = p?.equipoLocal?.nombre;
+        const visitante = p?.equipoVisitante?.nombre;
+        return {
+          _id: f._id,
+          partido: p?._id ?? null,
+          fecha: p?.fecha ?? null,
+          nombrePartido: p?.nombrePartido || (local && visitante ? `${local} vs ${visitante}` : null),
+          throws: f.throws || 0,
+          hits: f.hits || 0,
+          outs: f.outs || 0,
+          catches: f.catches || 0,
+        };
+      })
+      .sort((a, b) => new Date(b.fecha || 0) - new Date(a.fecha || 0));
+
     res.json({
       jugador: jugadorId,
+      estadisticasPorPartido,
       partidosJugados: totales.partidosJugados,
       totales: {
         throws: totales.throws || 0,
