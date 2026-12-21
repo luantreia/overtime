@@ -2,13 +2,13 @@ import PlayerRating from '../models/Jugador/PlayerRating.js';
 import MatchPlayer from '../models/Partido/MatchPlayer.js';
 import MatchTeam from '../models/Partido/MatchTeam.js';
 
-function kFactor(matchesPlayed, rating) {
+export function kFactor(matchesPlayed, rating) {
   if ((matchesPlayed || 0) < 30) return 32;
   if (rating > 2400) return 16;
   return 24;
 }
 
-function expectedScore(rA, rB) {
+export function expectedScore(rA, rB) {
   return 1 / (1 + Math.pow(10, (rB - rA) / 400));
 }
 
