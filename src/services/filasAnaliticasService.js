@@ -8,6 +8,7 @@ import PlanillaPresente from '../models/Equipo/PlanillaPresente.js';
 import PlanillaSet from '../models/Equipo/PlanillaSet.js';
 import PlanillaEstadistica from '../models/Equipo/PlanillaEstadistica.js';
 import { resolverAlcanceEquipo } from './alcanceEquipoAnaliticoService.js';
+import { resolverFuentePartido } from './fuenteEstadisticasService.js';
 
 /**
  * Filas analíticas de un equipo: una por jugador y por set (o por partido, en captura directa),
@@ -210,11 +211,11 @@ export async function obtenerFilasAnaliticas(equipoId, { desde, hasta, perspecti
     const hayOficial = statsSetDelPartido.length > 0 || statsManualDelPartido.length > 0;
     const hayPlanilla = Boolean(planilla) && (statsPlanillaPorPlanilla.get(String(planilla._id)) ?? []).length > 0;
 
-    let fuente = null;
-    if (hayOficial && hayPlanilla) {
-      fuente = planilla.fuentePreferida === 'planilla' ? 'planilla' : 'oficial';
-    } else if (hayOficial) fuente = 'oficial';
-    else if (hayPlanilla) fuente = 'planilla';
+    const fuente = resolverFuentePartido({
+      hayOficial,
+      hayPlanilla,
+      fuentePreferida: planilla?.fuentePreferida,
+    });
 
     if (!fuente) {
       // Sin estadísticas de ninguna fuente igual se emite una fila sin jugador, para que el

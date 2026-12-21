@@ -1,11 +1,10 @@
 // controllers/estadisticasController.js
-import EstadisticasJugadorPartido from '../models/Jugador/EstadisticasJugadorPartido.js';
 import EstadisticasEquipoPartido from '../models/Equipo/EstadisticasEquipoPartido.js';
-import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import EquipoPartido from '../models/Equipo/EquipoPartido.js';
 import Jugador from '../models/Jugador/Jugador.js';
 import logger from '../utils/logger.js';
 import { hasTeamPermission } from '../services/teamPermissionService.js';
+import { obtenerFilasJugadorPorPartido } from '../services/filasJugadorService.js';
 
 // Todo lo que no fue rechazado, para quien tiene derecho a ver el detalle interno.
 const ESTADOS_INTERNOS = ['privada', 'pendiente_aprobacion', 'organizacion', 'publica'];
@@ -53,109 +52,28 @@ export async function obtenerResumenEstadisticasJugador(req, res) {
       return res.status(403).json({ message: 'No tenés permiso para ver estas estadísticas' });
     }
 
-    // Obtener todos los registros de JugadorPartido para este jugador
-    const jugadorPartidos = await JugadorPartido.find({ jugador: jugadorId })
-      .select('_id partido')
-      .populate({
-        path: 'partido',
-        select: 'fecha nombrePartido equipoLocal equipoVisitante',
-        populate: [
-          { path: 'equipoLocal', select: 'nombre' },
-          { path: 'equipoVisitante', select: 'nombre' },
-        ],
-      })
-      .lean();
-
-    if (jugadorPartidos.length === 0) {
-      return res.json({
-        jugador: jugadorId,
-        partidosJugados: 0,
-        totales: {
-          throws: 0,
-          hits: 0,
-          outs: 0,
-          catches: 0,
-        },
-      });
-    }
-
-    const jugadorPartidoIds = jugadorPartidos.map((jp) => jp._id);
-
     const verPrivadas = await puedeVerPrivadasDeJugador(req, jugadorId);
     const estadosVisibles = verPrivadas ? ESTADOS_INTERNOS : ESTADOS_PUBLICOS;
 
-    // Agregar estadísticas de todos los partidos
-    const resumen = await EstadisticasJugadorPartido.aggregate([
-      {
-        $match: {
-          jugadorPartido: { $in: jugadorPartidoIds },
-          estadoPublicacion: { $in: estadosVisibles },
-        },
-      },
-      {
-        $group: {
-          _id: null,
-          throws: { $sum: '$throws' },
-          hits: { $sum: '$hits' },
-          outs: { $sum: '$outs' },
-          catches: { $sum: '$catches' },
-          partidosJugados: { $sum: 1 },
-        },
-      },
-    ]);
+    // Una fila por partido, con la fuente ya resuelta (oficial o planilla propia del equipo).
+    // Misma regla que el DT: ver services/fuenteEstadisticasService.js.
+    const filas = await obtenerFilasJugadorPorPartido(jugadorId, { estadosVisibles });
 
-    if (resumen.length === 0) {
-      return res.json({
-        jugador: jugadorId,
-        partidosJugados: 0,
-        totales: {
-          throws: 0,
-          hits: 0,
-          outs: 0,
-          catches: 0,
-        },
-      });
-    }
-
-    const totales = resumen[0];
-
-    // Detalle por partido (lo muestra la tabla "Estadísticas por partido" del Manager),
-    // con el mismo filtro de visibilidad que los totales.
-    const filas = await EstadisticasJugadorPartido.find({
-      jugadorPartido: { $in: jugadorPartidoIds },
-      estadoPublicacion: { $in: estadosVisibles },
-    })
-      .select('jugadorPartido throws hits outs catches')
-      .lean();
-    const partidoPorJp = new Map(jugadorPartidos.map((jp) => [String(jp._id), jp.partido]));
-    const estadisticasPorPartido = filas
-      .map((f) => {
-        const p = partidoPorJp.get(String(f.jugadorPartido));
-        const local = p?.equipoLocal?.nombre;
-        const visitante = p?.equipoVisitante?.nombre;
-        return {
-          _id: f._id,
-          partido: p?._id ?? null,
-          fecha: p?.fecha ?? null,
-          nombrePartido: p?.nombrePartido || (local && visitante ? `${local} vs ${visitante}` : null),
-          throws: f.throws || 0,
-          hits: f.hits || 0,
-          outs: f.outs || 0,
-          catches: f.catches || 0,
-        };
-      })
-      .sort((a, b) => new Date(b.fecha || 0) - new Date(a.fecha || 0));
+    const totales = filas.reduce(
+      (acum, f) => ({
+        throws: acum.throws + f.throws,
+        hits: acum.hits + f.hits,
+        outs: acum.outs + f.outs,
+        catches: acum.catches + f.catches,
+      }),
+      { throws: 0, hits: 0, outs: 0, catches: 0 },
+    );
 
     res.json({
       jugador: jugadorId,
-      estadisticasPorPartido,
-      partidosJugados: totales.partidosJugados,
-      totales: {
-        throws: totales.throws || 0,
-        hits: totales.hits || 0,
-        outs: totales.outs || 0,
-        catches: totales.catches || 0,
-      },
+      estadisticasPorPartido: filas.map((f) => ({ _id: f.partidoId, ...f })),
+      partidosJugados: filas.length,
+      totales,
     });
   } catch (error) {
     logger.error('Error al obtener resumen de estadísticas del jugador:', error);
