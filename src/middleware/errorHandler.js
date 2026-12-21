@@ -1,13 +1,20 @@
 import logger from '../utils/logger.js';
 
+// Formato de error único del backend (DECISIONES.md, "API y estados"):
+//   { error: string, codigo: string, detalle: any | null }
 export class AppError extends Error {
-  constructor(message, statusCode) {
+  constructor(message, statusCode, codigo = null, detalle = null) {
     super(message);
     this.statusCode = statusCode;
+    this.codigo = codigo;
+    this.detalle = detalle;
     this.isOperational = true;
     Error.captureStackTrace(this, this.constructor);
   }
 }
+
+const respuestaError = (res, status, error, codigo, detalle = null) =>
+  res.status(status).json({ error, codigo, detalle });
 
 export const errorHandler = (err, req, res, next) => {
   err.statusCode = err.statusCode || 500;
@@ -29,41 +36,40 @@ export const errorHandler = (err, req, res, next) => {
     const message = Object.values(err.errors)
       .map(e => e.message)
       .join(', ');
-    return res.status(400).json({ success: false, error: message });
+    return respuestaError(res, 400, message, 'VALIDACION');
   }
 
   // Mongoose duplicate key error
   if (err.code === 11000) {
     const field = Object.keys(err.keyValue)[0];
-    const message = `${field} ya existe`;
-    return res.status(409).json({ success: false, error: message });
+    return respuestaError(res, 409, `${field} ya existe`, 'DUPLICADO', { campo: field });
   }
 
   // Mongoose CastError (invalid ObjectId)
   if (err.name === 'CastError') {
-    const message = `Valor inválido para ${err.path}`;
-    return res.status(400).json({ success: false, error: message });
+    return respuestaError(res, 400, `Valor inválido para ${err.path}`, 'CAST_INVALIDO', { campo: err.path });
   }
 
   // JWT errors
   if (err.name === 'JsonWebTokenError') {
-    return res.status(401).json({ success: false, error: 'Token inválido' });
+    return respuestaError(res, 401, 'Token inválido', 'TOKEN_INVALIDO');
   }
 
   if (err.name === 'TokenExpiredError') {
-    return res.status(401).json({ success: false, error: 'Token expirado' });
+    return respuestaError(res, 401, 'Token expirado', 'TOKEN_EXPIRADO');
   }
 
   // Default error response
-  const response = {
-    success: false,
+  const body = {
     error: err.message,
+    codigo: err.codigo || 'ERROR_INTERNO',
+    detalle: err.detalle ?? null,
   };
 
   // Include stack trace in development mode
   if (process.env.NODE_ENV === 'development') {
-    response.stack = err.stack;
+    body.stack = err.stack;
   }
 
-  res.status(err.statusCode).json(response);
+  res.status(err.statusCode).json(body);
 };

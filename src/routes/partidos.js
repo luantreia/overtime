@@ -23,6 +23,7 @@ import { resolverAlcanceEquipo } from '../services/alcanceEquipoAnaliticoService
 import { completarDuracionesEnSegundoPlano } from '../services/duracionesPartidoService.js';
 import { fijarVideoPrincipal } from '../services/videoCatalogoService.js';
 import { cerrarVentanaEnVivo } from '../services/relojEnVivoService.js';
+import { enumInvalido, valoresEnum } from '../validators/queryEnums.js';
 
 
 const router = express.Router();
@@ -377,6 +378,14 @@ router.get('/', async (req, res) => {
     const filtro = {};
     const andConditions = [];
 
+    const invalidoEstado = enumInvalido(estado, valoresEnum(Partido, 'estado'));
+    if (invalidoEstado) {
+      return res.status(400).json({
+        error: 'Valor inválido para estado',
+        codigo: 'QUERY_INVALIDA',
+        detalle: { campo: 'estado', ...invalidoEstado },
+      });
+    }
     if (estado) {
       filtro.estado = Array.isArray(estado) ? { $in: estado } : estado;
     }
