@@ -133,6 +133,7 @@ import rankedRouter from './src/routes/ranked.js';
 import dashboardRoutes from './src/routes/dashboard.js';
 import plazaRoutes from './src/routes/Plaza/plaza.js';
 import feedbackRoutes from './src/routes/feedback.js';
+import { estadoSalud } from './src/services/saludService.js';
 import sedeRoutes from './src/routes/Sede/sede.js';
 import actividadRoutes from './src/routes/Actividad/actividad.js';
 import actividadRecurrenteRoutes from './src/routes/Actividad/actividadRecurrente.js';
@@ -338,6 +339,12 @@ app.get('/api/config', (req, res) => {
 
 app.get('/api/ping', (req, res) => {
   res.status(200).json({ status: 'ok', timestamp: Date.now() });
+});
+
+// Health check para monitor externo (informe 88): 200 si Mongo está conectado, 503 si no.
+app.get('/api/health', (req, res) => {
+  const { httpStatus, cuerpo } = estadoSalud(mongoose.connection.readyState, process.uptime());
+  res.status(httpStatus).json(cuerpo);
 });
 
 // ── BROADCAST ROOM REGISTRY ──────────────────────────────────────────────
