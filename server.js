@@ -343,6 +343,23 @@ app.get('/api/ping', (req, res) => {
 // so Overtime-Partido overlay/broadcast windows auto-switch without URL changes.
 const roomRegistry = new Map();
 
+// Último marcador emitido por partido: score:update no se persiste, así que un overlay que
+// entraba tarde quedaba en 0-0 hasta el próximo punto (auditoría 2026-12-20, P2).
+const ultimoMarcador = new Map(); // matchId → { data, ts }
+const MARCADOR_TTL_MS = 12 * 60 * 60 * 1000;
+
+// Limpieza horaria: marcadores viejos, salas de broadcast vacías sin partido asignado y
+// relojes parados que nadie mira. Antes los tres crecían sin límite.
+setInterval(async () => {
+  const ahora = Date.now();
+  for (const [id, m] of ultimoMarcador) if (ahora - m.ts > MARCADOR_TTL_MS) ultimoMarcador.delete(id);
+  for (const [roomId, entry] of roomRegistry) {
+    const vacia = !(io.sockets.adapter.rooms.get(`room:${roomId}`)?.size);
+    if (vacia && !entry.matchId) roomRegistry.delete(roomId);
+  }
+  try { await TimerManager.descargarInactivos(io); } catch (e) { logger.error(`descargarInactivos: ${e.message}`); }
+}, 60 * 60 * 1000).unref();
+
 // Quién puede controlar un partido en vivo (reloj, marcador, overlays, sala de broadcast).
 // Misma regla que las rutas REST de partido: admin global, creador/admins del partido,
 // gestores de la competencia o asignación vigente.
@@ -499,6 +516,8 @@ io.on('connection', (socket) => {
     TimerManager.ensureMatchLoaded(matchId).then(() => {
         TimerManager.emitState(matchId);
     }).catch(err => console.error('Error loading match on join:', err));
+    const marcador = ultimoMarcador.get(matchId);
+    if (marcador) socket.emit('score:updated', marcador.data);
   });
 
   // --- EVENTOS DE PARTIDO ---
@@ -506,6 +525,7 @@ io.on('connection', (socket) => {
   // Actualización del marcador (Scoreboard)
   socket.on('score:update', conPermisoDePartido(socket, (data) => {
     // data: { matchId, localScore, visitorScore, setScores, ... }
+    ultimoMarcador.set(data.matchId, { data, ts: Date.now() });
     io.to(data.matchId).emit('score:updated', data);
   }));
 

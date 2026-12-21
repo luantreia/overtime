@@ -400,6 +400,26 @@ class TimerManager {
     this.io.to(matchId).emit('timer:update', payload);
   }
 
+  /**
+   * Saca de memoria los partidos que nadie mira y cuyo reloj está parado (auditoría
+   * 2026-12-20, P2: el Map crecía sin límite). Antes de soltarlo persiste el estado, así que
+   * el próximo ensureMatchLoaded lo reconstruye desde la base igual que tras un reinicio.
+   */
+  async descargarInactivos(io) {
+    let descargados = 0;
+    for (const [matchId, data] of this.matches) {
+      const hayAlguien = (io?.sockets?.adapter?.rooms?.get(matchId)?.size || 0) > 0;
+      const corriendo = [data.matchTimer, data.setTimer, data.suddenDeathTimer].some((t) => t?.started?.());
+      if (hayAlguien || corriendo) continue;
+      await this.persistMatch(matchId);
+      await this.persistSet(matchId);
+      [data.matchTimer, data.setTimer, data.suddenDeathTimer].forEach((t) => t?.destroy?.());
+      this.matches.delete(matchId);
+      descargados++;
+    }
+    return descargados;
+  }
+
   async persistMatch(matchId) {
       const data = this.matches.get(matchId);
       if (!data) return;
