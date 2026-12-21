@@ -1,3 +1,4 @@
+import { sinCamposProtegidos } from '../../utils/camposProtegidos.js';
 import express from 'express';
 import { requierePermisoInscripcion, contextoDeParticipacionTemporada, contextoDeJugadorTemporada } from '../../middleware/permisosInscripcion.js';
 import { regexBusqueda } from '../../utils/escapeRegex.js';
@@ -554,7 +555,7 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD,
     if (!item) return res.status(404).json({ error: 'No encontrado' });
 
     sanitizarCamposString(req.body, ['estado', 'rol']);
-    Object.assign(item, req.body);
+    Object.assign(item, sinCamposProtegidos(req.body, ['jugador', 'jugadorEquipo', 'participacionTemporada']));
 
     const actualizado = await item.save();
     res.json(actualizado);

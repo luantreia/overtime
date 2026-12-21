@@ -1,3 +1,4 @@
+import { sinCamposProtegidos } from '../../utils/camposProtegidos.js';
 import express from 'express';
 import { requierePermisoInscripcion } from '../../middleware/permisosInscripcion.js';
 import mongoose from 'mongoose';
@@ -345,12 +346,14 @@ router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
+router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD,
+  requierePermisoInscripcion(async (req) => { const jc = await JugadorCompetencia.findById(req.params.id).select('competencia').lean(); return jc ? { competenciaId: jc.competencia } : null; }, { soloCompetencia: true }),
+  async (req, res) => {
   try {
     const item = await JugadorCompetencia.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'No encontrado' });
 
-    Object.assign(item, req.body);
+    Object.assign(item, sinCamposProtegidos(req.body, ['jugador', 'competencia']));
     const actualizado = await item.save();
     res.json(actualizado);
   } catch (err) {

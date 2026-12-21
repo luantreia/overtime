@@ -1,3 +1,4 @@
+import { sinCamposProtegidos } from '../../utils/camposProtegidos.js';
 import express from 'express';
 import Fase from '../../models/Competencia/Fase.js';
 import verificarToken from '../../middleware/authMiddleware.js';
@@ -504,7 +505,7 @@ router.put(
   esAdminDeEntidad(Fase, 'fase'),
   async (req, res) => {
     try {
-      Object.assign(req.fase, req.body);
+      Object.assign(req.fase, sinCamposProtegidos(req.body, ['temporada']));
       const actualizada = await req.fase.save();
       res.json(actualizada);
     } catch (error) {

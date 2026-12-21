@@ -1,5 +1,6 @@
 //  /routes/setPartido.js
 
+import { sinCamposProtegidos } from '../utils/camposProtegidos.js';
 import express from 'express';
 import { recalcularMarcadorDelPartido } from '../services/planillaOficializacionService.js';
 import SetPartido from '../models/Partido/SetPartido.js';
@@ -245,7 +246,7 @@ router.put(
         return res.status(403).json({ error: 'No tenés permisos para modificar sets de este partido' });
       }
 
-      Object.assign(set, req.body);
+      Object.assign(set, sinCamposProtegidos(req.body, ['partido']));
       const actualizado = await set.save();
       
       // If the set status changed to 'finalizado', pause only the set timer and save duration stats

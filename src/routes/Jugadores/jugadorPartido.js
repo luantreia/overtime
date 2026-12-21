@@ -1,3 +1,4 @@
+import { sinCamposProtegidos } from '../../utils/camposProtegidos.js';
 import express from 'express';
 import { regexBusqueda } from '../../utils/escapeRegex.js';
 import JugadorPartido from '../../models/Jugador/JugadorPartido.js';
@@ -551,7 +552,7 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, requireMat
     const item = await JugadorPartido.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'No encontrado' });
 
-    Object.assign(item, req.body);
+    Object.assign(item, sinCamposProtegidos(req.body, ['partido']));
     const actualizado = await item.save();
     res.json(actualizado);
   } catch (err) {

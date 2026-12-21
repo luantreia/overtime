@@ -1,3 +1,4 @@
+import { sinCamposProtegidos } from '../../utils/camposProtegidos.js';
 import express from 'express';
 import { requierePermisoInscripcion, contextoDeParticipacionFase } from '../../middleware/permisosInscripcion.js';
 import { regexBusqueda } from '../../utils/escapeRegex.js';
@@ -570,12 +571,14 @@ router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
+router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD,
+  requierePermisoInscripcion(async (req) => { const jf = await JugadorFase.findById(req.params.id).select('participacionFase').lean(); return jf ? (await contextoDeParticipacionFase(jf.participacionFase)) || {} : null; }),
+  async (req, res) => {
   try {
     const item = await JugadorFase.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'No encontrado' });
 
-    Object.assign(item, req.body);
+    Object.assign(item, sinCamposProtegidos(req.body, ['jugadorTemporada', 'participacionFase', 'jugador']));
     const actualizado = await item.save();
     res.json(actualizado);
   } catch (err) {
