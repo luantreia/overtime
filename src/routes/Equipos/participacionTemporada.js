@@ -327,7 +327,6 @@ router.post('/', verificarToken, cargarRolDesdeBD, validarCamposManual,
   requierePermisoInscripcion((req) => contextoEquipoTemporada(req.body?.equipo, req.body?.temporada)),
   async (req, res) => {
   try {
-    console.log('POST /participacion-temporada body:', req.body);
 
     const { equipo, temporada } = req.body;
 

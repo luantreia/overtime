@@ -424,16 +424,11 @@ router.post('/', verificarToken, cargarRolDesdeBD,
   requierePermisoInscripcion((req) => contextoDeParticipacionTemporada(req.body?.participacionTemporada)),
   async (req, res) => {
   try {
-    console.log('req.body.estado antes sanitizar:', req.body.estado);
-    console.log('req.body.rol antes sanitizar:', req.body.rol);
 
     sanitizarCamposString(req.body, ['estado', 'rol']);
 
-    console.log('req.body.estado después sanitizar:', req.body.estado);
-    console.log('req.body.rol después sanitizar:', req.body.rol);
 
     const { jugadorEquipo, participacionTemporada, estado, rol, numeroCamiseta } = req.body;
-    console.log('req.body:', req.body);
 
     if (!jugadorEquipo || !participacionTemporada) {
       return res.status(400).json({ error: 'jugador y participacionTemporada son requeridos' });
