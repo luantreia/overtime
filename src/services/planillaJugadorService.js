@@ -19,6 +19,7 @@ import PlanillaEquipo from '../models/Equipo/PlanillaEquipo.js';
 import PlanillaPresente from '../models/Equipo/PlanillaPresente.js';
 import PlanillaEstadistica from '../models/Equipo/PlanillaEstadistica.js';
 import { hasTeamPermission } from './teamPermissionService.js';
+import { CAMPOS_NOMBRES_PARTIDO, POPULATE_NOMBRES_PARTIDO, nombrePartidoDesde } from '../utils/nombresPartido.js';
 import {
   usuarioEsJugador,
   puedeAccederPlanilla,
@@ -36,6 +37,21 @@ const sumarEn = (acc, fila) => {
 
 /** Estados de partido sobre los que tiene sentido cargar números. */
 const ESTADOS_PARTIDO_CARGABLES = new Set(['en_juego', 'finalizado']);
+
+/**
+ * Populate de partidos para las respuestas de "mis números": escudo de los equipos directos y la
+ * cadena de fase para los partidos que no traen equipoLocal/equipoVisitante.
+ */
+const POPULATE_PARTIDO_MIS_NUMEROS = [
+  { path: 'equipoLocal', select: 'nombre escudo' },
+  { path: 'equipoVisitante', select: 'nombre escudo' },
+  // Para el fallback "competencia · fecha" cuando el partido no tiene nombre de equipos.
+  { path: 'competencia', select: 'nombre' },
+  ...POPULATE_NOMBRES_PARTIDO.slice(2),
+];
+
+/** Saca las refs de fase (ya resueltas en `nombre`) para no devolver el árbol de populate. */
+const sinRefsDeFase = ({ participacionFaseLocal, participacionFaseVisitante, ...resto }) => resto;
 
 // ─── Parte pura ──────────────────────────────────────────────────────────────
 
@@ -111,9 +127,8 @@ export async function partidosDisponibles(jugadorId, usuario, { limite = 60 } = 
       estado: { $in: [...ESTADOS_PARTIDO_CARGABLES] },
       $or: [{ equipoLocal: { $in: equipos } }, { equipoVisitante: { $in: equipos } }],
     })
-      .select('fecha estado equipoLocal equipoVisitante marcadorLocal marcadorVisitante competencia')
-      .populate('equipoLocal', 'nombre escudo')
-      .populate('equipoVisitante', 'nombre escudo')
+      .select(`estado marcadorLocal marcadorVisitante competencia ${CAMPOS_NOMBRES_PARTIDO}`)
+      .populate(POPULATE_PARTIDO_MIS_NUMEROS)
       .sort({ fecha: -1 })
       .limit(limite * 2)
       .lean(),
@@ -123,7 +138,7 @@ export async function partidosDisponibles(jugadorId, usuario, { limite = 60 } = 
 
   const data = partidos
     .filter((p) => !conPlanilla.has(String(p._id)))
-    .map((p) => ({ ...p, miEquipo: equipoDelJugadorEnPartido(p, contratos) }))
+    .map((p) => ({ ...sinRefsDeFase(p), nombre: nombrePartidoDesde(p), miEquipo: equipoDelJugadorEnPartido(p, contratos) }))
     .filter((p) => p.miEquipo)
     .slice(0, limite);
 
@@ -309,16 +324,15 @@ export async function resumenJugador(jugadorId, usuario) {
     .filter((id) => Types.ObjectId.isValid(id));
   if (!partidoIds.length) return { status: 200, data: [] };
   const partidos = await Partido.find({ _id: { $in: partidoIds } })
-    .select('fecha estado equipoLocal equipoVisitante marcadorLocal marcadorVisitante competencia')
-    .populate('equipoLocal', 'nombre escudo')
-    .populate('equipoVisitante', 'nombre escudo')
+    .select(`estado marcadorLocal marcadorVisitante competencia ${CAMPOS_NOMBRES_PARTIDO}`)
+    .populate(POPULATE_PARTIDO_MIS_NUMEROS)
     .sort({ fecha: -1 })
     .lean();
 
   return {
     status: 200,
     data: partidos.map((p) => ({
-      partido: p,
+      partido: { ...sinRefsDeFase(p), nombre: nombrePartidoDesde(p) },
       oficial: oficiales[String(p._id)] || null,
       equipo: delEquipo[String(p._id)] || null,
       propia: propiasPorPartido[String(p._id)] || null,

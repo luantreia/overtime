@@ -16,6 +16,7 @@ import PlanillaEquipo from '../models/Equipo/PlanillaEquipo.js';
 import PlanillaPresente from '../models/Equipo/PlanillaPresente.js';
 import PlanillaEstadistica from '../models/Equipo/PlanillaEstadistica.js';
 import { resolverFuentePartido } from './fuenteEstadisticasService.js';
+import { CAMPOS_NOMBRES_PARTIDO, POPULATE_NOMBRES_PARTIDO, nombrePartidoDesde } from '../utils/nombresPartido.js';
 
 const { Types } = mongoose;
 const METRICAS = ['throws', 'hits', 'outs', 'catches'];
@@ -32,26 +33,6 @@ const vacio = () => ({ throws: 0, hits: 0, outs: 0, catches: 0 });
  * y en la tabla por partido sólo mete ruido.
  */
 export const tieneDatos = (suma) => METRICAS.some((m) => (suma?.[m] || 0) > 0);
-
-/**
- * Nombre de un equipo de un partido. Primero el campo directo; si está vacío (partidos de fase,
- * que se resuelven por participación y no por equipoLocal/equipoVisitante), la cadena
- * participacionFase -> participacionTemporada -> equipo.
- */
-export const nombreDeEquipo = (partido, lado) => {
-  const directo = lado === 'local' ? partido?.equipoLocal?.nombre : partido?.equipoVisitante?.nombre;
-  if (directo) return directo;
-  const pf = lado === 'local' ? partido?.participacionFaseLocal : partido?.participacionFaseVisitante;
-  return pf?.participacionTemporada?.equipo?.nombre || null;
-};
-
-/** Nombre a mostrar del partido. `null` si no hay forma de nombrarlo (la UI decide el texto). */
-export const nombrePartidoDesde = (partido) => {
-  if (partido?.nombrePartido) return partido.nombrePartido;
-  const local = nombreDeEquipo(partido, 'local');
-  const visitante = nombreDeEquipo(partido, 'visitante');
-  return local && visitante ? `${local} vs ${visitante}` : null;
-};
 
 /**
  * @param {string} jugadorId
@@ -123,19 +104,8 @@ export async function obtenerFilasJugadorPorPartido(jugadorId, { estadosVisibles
   if (partidoIds.length === 0) return [];
 
   const partidos = await Partido.find({ _id: { $in: partidoIds } })
-    .select('fecha nombrePartido equipoLocal equipoVisitante participacionFaseLocal participacionFaseVisitante')
-    .populate('equipoLocal', 'nombre')
-    .populate('equipoVisitante', 'nombre')
-    .populate({
-      path: 'participacionFaseLocal',
-      select: 'participacionTemporada',
-      populate: { path: 'participacionTemporada', select: 'equipo', populate: { path: 'equipo', select: 'nombre' } },
-    })
-    .populate({
-      path: 'participacionFaseVisitante',
-      select: 'participacionTemporada',
-      populate: { path: 'participacionTemporada', select: 'equipo', populate: { path: 'equipo', select: 'nombre' } },
-    })
+    .select(CAMPOS_NOMBRES_PARTIDO)
+    .populate(POPULATE_NOMBRES_PARTIDO)
     .lean();
   const partidoDoc = new Map(partidos.map((p) => [String(p._id), p]));
 

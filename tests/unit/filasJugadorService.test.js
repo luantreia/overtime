@@ -1,5 +1,6 @@
 import { describe, it, expect } from '@jest/globals';
-import { tieneDatos, nombreDeEquipo, nombrePartidoDesde } from '../../src/services/filasJugadorService.js';
+import { tieneDatos } from '../../src/services/filasJugadorService.js';
+import { nombreDeEquipo, nombrePartidoDesde } from '../../src/utils/nombresPartido.js';
 
 describe('tieneDatos', () => {
   it('una suma en cero no es un dato', () => {
