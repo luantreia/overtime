@@ -645,7 +645,7 @@ router.post('/', verificarToken, async (req, res) => {
     const { tipo, entidad, datosPropuestos } = req.body;
     const creadoPor = req.user.uid;
 
-    console.log('POST /solicitudes-edicion - Datos recibidos:', { tipo, entidad, datosPropuestos, creadoPor });
+    console.log('POST /solicitudes-edicion - Datos recibidos:', { tipo, entidad, creadoPor } /* sin datosPropuestos: puede traer mails y teléfonos */);
 
     if (!creadoPor) {
       return res.status(401).json({ message: 'Usuario no identificado' });
