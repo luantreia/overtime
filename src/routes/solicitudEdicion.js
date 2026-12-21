@@ -10,6 +10,7 @@ import { tiposSolicitudMeta } from '../config/solicitudesMeta.js';
 import { camposAltaFaltantes } from '../utils/camposAltaFaltantes.js';
 import { agregarContexto } from '../services/contextoSolicitudes.js';
 import { explicarAprobacion } from '../utils/explicarAprobacion.js';
+import { construirJugadorDesdeSolicitud, hayDuplicadoPendiente } from '../utils/vinculoJugadorCreacion.js';
 import { seleccionLote, seleccionCamposContrato, seleccionSegunAlcance } from '../utils/seleccionAprobacion.js';
 import { obtenerAdminsParaSolicitud } from '../services/obtenerAdminsParaSolicitud.js';
 import JugadorEquipo from '../models/Jugador/JugadorEquipo.js';
@@ -719,6 +720,17 @@ router.post('/', verificarToken, async (req, res) => {
       });
       if (existente) {
         return res.status(409).json({ message: 'Ya tenés una solicitud pendiente de este tipo para esta entidad.' });
+      }
+    }
+
+    // 'usuario-crear-jugador' no tiene entidad todavía (la ficha se crea al aprobar), así que el
+    // chequeo de arriba no lo alcanza. Se compara por nombre entre las pendientes del mismo creador.
+    if (tipo === 'usuario-crear-jugador') {
+      const pendientes = await SolicitudEdicion.find({ tipo, creadoPor, estado: 'pendiente' })
+        .select('datosPropuestos.nombre')
+        .lean();
+      if (hayDuplicadoPendiente(pendientes, datosPropuestos.nombre)) {
+        return res.status(409).json({ message: 'Ya tenés una solicitud pendiente para crear un jugador con ese nombre.' });
       }
     }
 
@@ -1656,12 +1668,19 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
             await nuevoEquipo.save({ session });
             solicitud.entidad = nuevoEquipo._id;
           } else if (solicitud.tipo === 'usuario-crear-jugador') {
-            const nuevoJugador = new Jugador({
-              ...solicitud.datosPropuestos,
-              creadoPor: solicitud.creadoPor,
-              administradores: [solicitud.creadoPor],
-              activo: true
-            });
+            // La ficha queda vinculada al creador solo si todavía no tiene una propia. Si ya tiene,
+            // se crea sin dueño (como antes) y el creador queda como admin de la ficha.
+            const creadorYaTienePerfil = !!(await Jugador.findOne({ userId: solicitud.creadoPor })
+              .select('_id')
+              .session(session)
+              .lean());
+            const nuevoJugador = new Jugador(
+              construirJugadorDesdeSolicitud({
+                datosPropuestos: solicitud.datosPropuestos,
+                creadoPor: solicitud.creadoPor,
+                creadorYaTienePerfil,
+              })
+            );
             await nuevoJugador.save({ session });
             solicitud.entidad = nuevoJugador._id;
           } else if (solicitud.tipo === 'usuario-crear-organizacion') {

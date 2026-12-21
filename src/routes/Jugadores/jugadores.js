@@ -138,7 +138,7 @@ router.get('/me/stats', verificarToken, async (req, res) => {
  *       500:
  *         description: Error del servidor
  */
-router.post('/', verificarToken, async (req, res) => {
+router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
     const { nombre, alias, fechaNacimiento, genero, foto } = req.body;
     if (!nombre) {
@@ -148,6 +148,11 @@ router.post('/', verificarToken, async (req, res) => {
     // ghostPlayer: true → el llamante (admin de competencia) crea un perfil para otra persona.
     // En ese caso se omite el chequeo de duplicado y el jugador queda sin userId (reclamable).
     const isGhostCreation = !!req.body.ghostPlayer && req.user.rol !== 'admin';
+    // Sólo un Super Admin puede vincular la ficha a otra cuenta. Para el resto, el userId del
+    // body se ignora: si no, cualquiera podría crear una ficha "reclamada" a nombre de otro.
+    const userIdVinculado = req.user.rol === 'admin'
+      ? (req.body.userId || null)
+      : (isGhostCreation ? null : req.user.uid);
 
     if (req.user.rol !== 'admin' && !isGhostCreation) {
       const yaTiene = await Jugador.findOne({ userId: req.user.uid });
@@ -162,8 +167,8 @@ router.post('/', verificarToken, async (req, res) => {
       fechaNacimiento: fechaNacimiento || undefined,
       genero,
       foto,
-      userId: req.body.userId || (!isGhostCreation && req.user.rol !== 'admin' ? req.user.uid : null),
-      perfilReclamado: !!(req.body.userId || (!isGhostCreation && req.user.rol !== 'admin')),
+      userId: userIdVinculado,
+      perfilReclamado: !!userIdVinculado,
       creadoPor: req.user.uid,
       administradores: [req.user.uid]
     });
