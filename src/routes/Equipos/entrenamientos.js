@@ -10,7 +10,8 @@ import JugadorEquipo from '../../models/Jugador/JugadorEquipo.js';
 import Jugador from '../../models/Jugador/Jugador.js';
 import { vigenteEn } from '../../services/jugadoresElegiblesService.js';
 import { avisarSinBloquear, crear as crearAviso, usuariosDeJugadores, adminsDelEquipo } from '../../services/notificacionService.js';
-import { textoNuevoEntrenamiento, textoEntrenamientoCambiado, textoRespuestaEntrenamiento } from '../../utils/avisosPuros.js';
+import { textoNuevoEntrenamiento, textoEntrenamientoCambiado, textoRespuestaEntrenamiento, textoRecordatorioEntrenamiento } from '../../utils/avisosPuros.js';
+import Notificacion from '../../models/Notificacion.js';
 
 const router = express.Router();
 
@@ -538,6 +539,68 @@ router.get(
  *     tags: [Entrenamientos]
  *     security: [{ bearerAuth: [] }]
  */
+/**
+ * Recordatorio in-app a los convocados que todavía no respondieron.
+ * Límite: un envío cada 4 horas por entrenamiento, para no saturar a nadie.
+ */
+const HORAS_ENTRE_RECORDATORIOS = 4;
+
+router.post(
+  '/:id/recordatorio',
+  validarObjectId,
+  verificarToken,
+  cargarRolDesdeBD,
+  permisoPorEntrenamiento('trainings.manage'),
+  async (req, res) => {
+    try {
+      const entrenamiento = await Entrenamiento.findById(req.params.id).select('fecha estado').lean();
+      if (!entrenamiento) return res.status(404).json({ error: 'Entrenamiento no encontrado' });
+      if (entrenamiento.estado === 'cancelado' || new Date(entrenamiento.fecha) < new Date()) {
+        return res.status(400).json({ error: 'Solo se puede recordar un entrenamiento pendiente' });
+      }
+
+      const desde = new Date(Date.now() - HORAS_ENTRE_RECORDATORIOS * 60 * 60 * 1000);
+      const reciente = await Notificacion.findOne({
+        tipo: 'entrenamiento-recordatorio',
+        entidad: 'entrenamiento',
+        entidadId: String(entrenamiento._id),
+        createdAt: { $gte: desde },
+      }).select('createdAt').lean();
+      if (reciente) {
+        const proximo = new Date(new Date(reciente.createdAt).getTime() + HORAS_ENTRE_RECORDATORIOS * 60 * 60 * 1000);
+        return res.status(429).json({
+          error: 'Ya se envió un recordatorio hace poco',
+          proximoEnvio: proximo.toISOString(),
+        });
+      }
+
+      const sinResponder = await AsistenciaEntrenamiento.find({
+        entrenamiento: entrenamiento._id,
+        respuesta: 'sin_respuesta',
+      }).select('jugador').lean();
+      const jugadorIds = sinResponder.map((a) => a.jugador);
+
+      if (jugadorIds.length === 0) return res.json({ ok: true, enviados: 0 });
+
+      const destinatarios = await usuariosDeJugadores(jugadorIds);
+      const enviados = await crearAviso(destinatarios, {
+        tipo: 'entrenamiento-recordatorio',
+        ...textoRecordatorioEntrenamiento({ fecha: entrenamiento.fecha }),
+        link: '/entrenamientos',
+        app: 'manager',
+        entidad: 'entrenamiento',
+        entidadId: entrenamiento._id,
+        excluir: [req.user.uid],
+      });
+
+      return res.json({ ok: true, enviados: Array.isArray(enviados) ? enviados.length : 0 });
+    } catch (error) {
+      console.error('Error enviando recordatorio de entrenamiento:', error);
+      return res.status(500).json({ error: 'Error al enviar el recordatorio' });
+    }
+  }
+);
+
 router.put(
   '/:id',
   validarObjectId,

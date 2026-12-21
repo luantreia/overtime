@@ -55,6 +55,10 @@ export function textoNuevoEntrenamiento(fecha) {
   return { titulo: 'Nuevo entrenamiento', mensaje: `Te convocaron: ${formatoFecha(fecha)}.` };
 }
 
+export function textoRecordatorioEntrenamiento({ fecha }) {
+  return { titulo: 'Confirmá tu asistencia', mensaje: `Todavía no respondiste para el entrenamiento del ${formatoFecha(fecha)}.` };
+}
+
 export function textoEntrenamientoCambiado({ fecha, cancelado }) {
   if (cancelado) {
     return { titulo: 'Entrenamiento cancelado', mensaje: `Se canceló el entrenamiento previsto para ${formatoFecha(fecha)}.` };
