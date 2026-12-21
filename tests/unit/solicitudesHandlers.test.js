@@ -21,3 +21,20 @@ describe('tipos de solicitud: todos tienen cómo aplicarse', () => {
     }
   });
 });
+
+// Y cada tipo aplicable tiene que resolver aprobadores en obtenerAdminsParaSolicitud (por
+// `case`, por `tipo ===` o por prefijo), salvo los que sólo aprueba el admin del sistema.
+// resultadoSet no estaba: sólo el admin global podía aprobarlo.
+const fuenteAprobadores = readFileSync(new URL('../../src/services/obtenerAdminsParaSolicitud.js', import.meta.url), 'utf8');
+const explicitos = new Set([...fuenteAprobadores.matchAll(/(?:case|tipo ===) '([^']+)'/g)].map((m) => m[1]));
+const prefijos = [...fuenteAprobadores.matchAll(/tipo\.startsWith\('([^']+)'\)/g)].map((m) => m[1]);
+
+describe('tipos de solicitud: todos resuelven aprobadores', () => {
+  test.each(Object.keys(tiposSolicitudMeta))('%s', (tipo) => {
+    const meta = tiposSolicitudMeta[tipo];
+    if (meta.sinAplicacion) return;
+    const soloSistema = (meta.rolesAprobadores || []).every((r) => r === 'adminSistema');
+    const cubierto = explicitos.has(tipo) || prefijos.some((p) => tipo.startsWith(p));
+    expect(soloSistema || cubierto).toBe(true);
+  });
+});

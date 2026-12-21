@@ -176,6 +176,8 @@ export async function obtenerAdminsParaSolicitud(tipo, entidadId, datosPropuesto
       case 'estadisticas-set-propuesta':
       case 'estadisticas-partido-propuesta':
       case 'resultadoPartido':
+      // Antes faltaba: sólo el admin global podía aprobar un resultado de set.
+      case 'resultadoSet':
       case 'editarPartidoCompetencia':
       case 'editarPartidoVideo':
       case 'estadisticasEquipoPartido':
