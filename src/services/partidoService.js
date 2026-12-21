@@ -3,6 +3,7 @@ import EquipoPartido from '../models/Equipo/EquipoPartido.js';
 import { AppError } from '../middleware/errorHandler.js';
 import { AuditoriaService } from './auditoriaService.js';
 import logger from '../utils/logger.js';
+import { validarTransicionPartido } from '../utils/transicionesPartido.js';
 import { getPaginationParams } from '../utils/pagination.js';
 
 export class PartidoService {
@@ -214,6 +215,13 @@ export class PartidoService {
     ];
 
     const objectIdCampos = ['fase', 'participacionFaseLocal', 'participacionFaseVisitante', 'competencia'];
+
+    if (Object.prototype.hasOwnProperty.call(data, 'estado')) {
+      const violacion = validarTransicionPartido(partido.estado, data.estado);
+      if (violacion) {
+        throw new AppError(`Transición de estado no permitida: ${violacion.desde} → ${violacion.hacia}`, 409, 'TRANSICION_INVALIDA', violacion);
+      }
+    }
 
     for (const campo of camposEditables) {
       if (Object.prototype.hasOwnProperty.call(data, campo)) {
