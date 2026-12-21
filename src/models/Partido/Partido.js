@@ -509,6 +509,19 @@ PartidoSchema.post('save', async function () {
           } 
         }
       );
+    } else if (this.isRanked && this.estado !== 'finalizado' && this.rankedMeta?.applied) {
+      // Des-finalizado (corrección): sacar los deltas aplicados para que el próximo finalize
+      // aplique de cero (auditoría 2026-12-20, #12). El updateOne condicional reclama la
+      // reversión: si dos saves llegan juntos, sólo uno revierte.
+      const reclamo = await mongoose.model('Partido').updateOne(
+        { _id: this._id, 'rankedMeta.applied': true },
+        { $set: { 'rankedMeta.applied': false, 'rankedMeta.snapshot': null, ratingDeltas: [] } }
+      );
+      if (reclamo.modifiedCount === 1) {
+        const { revertRankedResult } = await import('../../services/ratingService.js');
+        await revertRankedResult(this._id.toString());
+      }
+      this.rankedMeta.applied = false;
     }
   } catch (err) {
     console.error('[Partido.postSave ranked] error', err);
