@@ -11,7 +11,7 @@ Jurisdicción: Argentina (Ley 25.326), según DECISIONES.md. No se pide fecha de
 | `Usuario.email` | `src/models/Usuario.js:7` | Personal | Plataforma | Dueño de la cuenta; Super Admin vía `GET /api/usuarios` (con `verificarToken`) | Pendiente: no definida |
 | `Usuario.passwordHash` | `src/models/Usuario.js:11` (`select: false`) | Secreto | Plataforma | Nadie en consultas normales; solo `routes/usuarios.js:317` con `select('+passwordHash')` para cambio de clave | Mientras exista la cuenta |
 | `Usuario.firebaseUid` | `src/models/Usuario.js:13` | Identificador técnico | Plataforma | Backend | Mientras exista la cuenta |
-| `Jugador` (datos de contacto y nombre) | `src/models/Jugador/Jugador.js` | Personal | Jugador / organizador | Ver ruta; `GET /api/jugadores/:id` es público, ver nota | Pendiente |
+| `Jugador` (datos personales) | `src/models/Jugador/Jugador.js` | Personal | Jugador / organizador | Ver ruta; `GET /api/jugadores/:id` es público, ver nota | Pendiente |
 | `Jugador.fechaNacimiento` | `src/models/Jugador/Jugador.js` | Personal (sensible si es menor) | Plataforma | Hoy se devuelve en respuestas públicas; ver DECISIONES.md, acción pendiente | Pendiente |
 
 ## Notas
