@@ -246,6 +246,8 @@ async function oficialesPorPartido(jugadorId) {
 
   const out = {};
   for (const jp of convocatoria) {
+    // Convocatoria a un partido que ya no existe: no hay a qué asociar las filas.
+    if (!jp.partido) continue;
     const manual = jp.partido?.modoEstadisticas === 'manual';
     const filas = (manual ? manuales : porSet).filter((f) => String(f.jugadorPartido) === String(jp._id));
     if (!filas.length) continue;
@@ -302,7 +304,10 @@ export async function resumenJugador(jugadorId, usuario) {
     };
   }
 
-  const partidoIds = [...new Set([...Object.keys(oficiales), ...Object.keys(delEquipo), ...Object.keys(propiasPorPartido)])];
+  // Sólo ids válidos: una clave 'null' (partido borrado) rompe el $in con CastError.
+  const partidoIds = [...new Set([...Object.keys(oficiales), ...Object.keys(delEquipo), ...Object.keys(propiasPorPartido)])]
+    .filter((id) => Types.ObjectId.isValid(id));
+  if (!partidoIds.length) return { status: 200, data: [] };
   const partidos = await Partido.find({ _id: { $in: partidoIds } })
     .select('fecha estado equipoLocal equipoVisitante marcadorLocal marcadorVisitante competencia')
     .populate('equipoLocal', 'nombre escudo')

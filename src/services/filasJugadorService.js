@@ -8,6 +8,7 @@
 // números de otros presentes de la misma planilla. El controlador ya exige ser dueño, admin de la
 // ficha o Super Admin antes de llamarlo.
 
+import mongoose from 'mongoose';
 import Partido from '../models/Partido/Partido.js';
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import EstadisticasJugadorPartido from '../models/Jugador/EstadisticasJugadorPartido.js';
@@ -16,6 +17,7 @@ import PlanillaPresente from '../models/Equipo/PlanillaPresente.js';
 import PlanillaEstadistica from '../models/Equipo/PlanillaEstadistica.js';
 import { resolverFuentePartido } from './fuenteEstadisticasService.js';
 
+const { Types } = mongoose;
 const METRICAS = ['throws', 'hits', 'outs', 'catches'];
 
 const sumar = (acum, fila) => {
@@ -23,6 +25,33 @@ const sumar = (acum, fila) => {
   return acum;
 };
 const vacio = () => ({ throws: 0, hits: 0, outs: 0, catches: 0 });
+
+/**
+ * ¿La suma tiene algún número distinto de cero? Una fila con todo en 0 es casi siempre un
+ * placeholder (un presente sin estadísticas cargadas, o una fila oficial vacía): no es un dato
+ * y en la tabla por partido sólo mete ruido.
+ */
+export const tieneDatos = (suma) => METRICAS.some((m) => (suma?.[m] || 0) > 0);
+
+/**
+ * Nombre de un equipo de un partido. Primero el campo directo; si está vacío (partidos de fase,
+ * que se resuelven por participación y no por equipoLocal/equipoVisitante), la cadena
+ * participacionFase -> participacionTemporada -> equipo.
+ */
+export const nombreDeEquipo = (partido, lado) => {
+  const directo = lado === 'local' ? partido?.equipoLocal?.nombre : partido?.equipoVisitante?.nombre;
+  if (directo) return directo;
+  const pf = lado === 'local' ? partido?.participacionFaseLocal : partido?.participacionFaseVisitante;
+  return pf?.participacionTemporada?.equipo?.nombre || null;
+};
+
+/** Nombre a mostrar del partido. `null` si no hay forma de nombrarlo (la UI decide el texto). */
+export const nombrePartidoDesde = (partido) => {
+  if (partido?.nombrePartido) return partido.nombrePartido;
+  const local = nombreDeEquipo(partido, 'local');
+  const visitante = nombreDeEquipo(partido, 'visitante');
+  return local && visitante ? `${local} vs ${visitante}` : null;
+};
 
 /**
  * @param {string} jugadorId
@@ -88,14 +117,25 @@ export async function obtenerFilasJugadorPorPartido(jugadorId, { estadosVisibles
     entrada.filas += 1;
   }
 
-  // 3) Resolver la fuente por partido.
-  const partidoIds = [...new Set([...oficialPorPartido.keys(), ...planillaPorPartido.keys()])];
+  // 3) Resolver la fuente por partido. Sólo cuentan fuentes con algún número distinto de cero.
+  const partidoIds = [...new Set([...oficialPorPartido.keys(), ...planillaPorPartido.keys()])]
+    .filter((pid) => Types.ObjectId.isValid(pid));
   if (partidoIds.length === 0) return [];
 
   const partidos = await Partido.find({ _id: { $in: partidoIds } })
-    .select('fecha nombrePartido equipoLocal equipoVisitante')
+    .select('fecha nombrePartido equipoLocal equipoVisitante participacionFaseLocal participacionFaseVisitante')
     .populate('equipoLocal', 'nombre')
     .populate('equipoVisitante', 'nombre')
+    .populate({
+      path: 'participacionFaseLocal',
+      select: 'participacionTemporada',
+      populate: { path: 'participacionTemporada', select: 'equipo', populate: { path: 'equipo', select: 'nombre' } },
+    })
+    .populate({
+      path: 'participacionFaseVisitante',
+      select: 'participacionTemporada',
+      populate: { path: 'participacionTemporada', select: 'equipo', populate: { path: 'equipo', select: 'nombre' } },
+    })
     .lean();
   const partidoDoc = new Map(partidos.map((p) => [String(p._id), p]));
 
@@ -104,20 +144,18 @@ export async function obtenerFilasJugadorPorPartido(jugadorId, { estadosVisibles
     const oficial = oficialPorPartido.get(pid);
     const planilla = planillaPorPartido.get(pid);
     const fuente = resolverFuentePartido({
-      hayOficial: Boolean(oficial),
-      hayPlanilla: Boolean(planilla && planilla.filas > 0),
+      hayOficial: tieneDatos(oficial),
+      hayPlanilla: Boolean(planilla && planilla.filas > 0 && tieneDatos(planilla.suma)),
       fuentePreferida: planilla?.fuentePreferida,
     });
     if (!fuente) continue;
 
     const datos = fuente === 'oficial' ? oficial : planilla.suma;
     const p = partidoDoc.get(pid);
-    const local = p?.equipoLocal?.nombre;
-    const visitante = p?.equipoVisitante?.nombre;
     filas.push({
       partidoId: pid,
       fecha: p?.fecha ?? null,
-      nombrePartido: p?.nombrePartido || (local && visitante ? `${local} vs ${visitante}` : null),
+      nombrePartido: nombrePartidoDesde(p),
       fuente,
       throws: datos.throws,
       hits: datos.hits,
