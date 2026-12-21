@@ -183,7 +183,15 @@ router.post(
         fecha: new Date(), // Fecha por defecto, se puede ajustar
       };
 
-      const partidos = generarFixturePorTipo(fase, participaciones, datosBase);
+      let partidos;
+      try {
+        partidos = generarFixturePorTipo(fase, participaciones, datosBase);
+      } catch (errorTipo) {
+        if (errorTipo.status === 422) {
+          return res.status(422).json({ error: errorTipo.message, codigo: errorTipo.codigo, detalle: errorTipo.tipo });
+        }
+        throw errorTipo;
+      }
 
       // Validación de estructura de partidos antes de guardar
       const partidosValidos = partidos.filter(p =>
