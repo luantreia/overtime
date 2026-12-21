@@ -9,6 +9,8 @@ import AsistenciaEntrenamiento from '../../models/Equipo/AsistenciaEntrenamiento
 import JugadorEquipo from '../../models/Jugador/JugadorEquipo.js';
 import Jugador from '../../models/Jugador/Jugador.js';
 import { vigenteEn } from '../../services/jugadoresElegiblesService.js';
+import { avisarSinBloquear, crear as crearAviso, usuariosDeJugadores, adminsDelEquipo } from '../../services/notificacionService.js';
+import { textoNuevoEntrenamiento, textoEntrenamientoCambiado, textoRespuestaEntrenamiento } from '../../utils/avisosPuros.js';
 
 const router = express.Router();
 
@@ -307,7 +309,7 @@ router.put('/:id/respuesta', validarObjectId, verificarToken, async (req, res) =
       return res.status(400).json({ error: "respuesta debe ser 'voy', 'no_voy' o 'sin_respuesta'" });
     }
 
-    const jugador = await Jugador.findOne({ userId: req.user.uid }).select('_id').lean();
+    const jugador = await Jugador.findOne({ userId: req.user.uid }).select('_id nombre').lean();
     if (!jugador) return res.status(403).json({ error: 'Tu usuario no tiene una ficha de jugador' });
 
     const entrenamiento = await Entrenamiento.findById(req.params.id).select('equipo fecha estado').lean();
@@ -324,6 +326,10 @@ router.put('/:id/respuesta', validarObjectId, verificarToken, async (req, res) =
       return res.status(403).json({ error: 'No estás en el plantel de este entrenamiento' });
     }
 
+    const anterior = await AsistenciaEntrenamiento.findOne({ entrenamiento: entrenamiento._id, jugador: jugador._id })
+      .select('respuesta')
+      .lean();
+
     // upsert: quien se sumó al plantel después de creado el entrenamiento no tiene fila todavía.
     // `estado` no se toca: lo sigue decidiendo el staff.
     await AsistenciaEntrenamiento.updateOne(
@@ -337,6 +343,23 @@ router.put('/:id/respuesta', validarObjectId, verificarToken, async (req, res) =
       },
       { upsert: true, runValidators: true }
     );
+
+    // Avisa al DT/admins cuando cambia la respuesta a voy o no_voy (no al volver a sin_respuesta).
+    if ((anterior?.respuesta ?? 'sin_respuesta') !== respuesta && respuesta !== 'sin_respuesta') {
+      const motivoAviso = respuesta === 'no_voy' && typeof motivo === 'string' ? motivo.slice(0, 200) : '';
+      avisarSinBloquear(async () => {
+        const destinatarios = await adminsDelEquipo(entrenamiento.equipo);
+        await crearAviso(destinatarios, {
+          tipo: 'entrenamiento-respuesta',
+          ...textoRespuestaEntrenamiento({ jugador: jugador.nombre, respuesta, fecha: entrenamiento.fecha, motivo: motivoAviso }),
+          link: '/entrenamientos',
+          app: 'dt',
+          entidad: 'entrenamiento',
+          entidadId: entrenamiento._id,
+          excluir: [req.user.uid],
+        });
+      });
+    }
 
     return res.json({ ok: true, respuesta });
   } catch (error) {
@@ -388,6 +411,7 @@ router.post(
       // eso aparecían entrenamientos "fantasma" después de un error. Convocar es un extra
       // conveniente, no parte del contrato de crear.
       let convocados = 0;
+      let convocadosIds = [];
       let avisoConvocatoria = null;
       if (convocarPlantel) {
         try {
@@ -399,11 +423,28 @@ router.post(
             );
           }
           convocados = jugadorIds.length;
+          convocadosIds = jugadorIds;
         } catch (error) {
           console.error('Entrenamiento creado pero falló la convocatoria automática:', error);
           avisoConvocatoria =
             'El entrenamiento se creó, pero no pudimos convocar al plantel automáticamente. Podés marcar la asistencia a mano.';
         }
+      }
+
+      // Aviso a los convocados con cuenta. Corre en segundo plano: la respuesta no espera.
+      if (convocadosIds.length > 0) {
+        avisarSinBloquear(async () => {
+          const destinatarios = await usuariosDeJugadores(convocadosIds);
+          await crearAviso(destinatarios, {
+            tipo: 'entrenamiento-convocado',
+            ...textoNuevoEntrenamiento(cuando),
+            link: '/entrenamientos',
+            app: 'manager',
+            entidad: 'entrenamiento',
+            entidadId: entrenamiento._id,
+            excluir: [req.user.uid],
+          });
+        });
       }
 
       return res.status(201).json({
@@ -517,12 +558,34 @@ router.put(
         cambios.fecha = cuando;
       }
 
+      const previo = await Entrenamiento.findById(req.params.id).select('fecha estado').lean();
+
       const actualizado = await Entrenamiento.findByIdAndUpdate(req.params.id, { $set: cambios }, {
         new: true,
         runValidators: true,
       }).lean();
 
       if (!actualizado) return res.status(404).json({ error: 'Entrenamiento no encontrado' });
+
+      // Avisa a los convocados si cambió la fecha o se canceló (no por otras ediciones).
+      const cambioFecha = !!(previo && cambios.fecha && new Date(previo.fecha).getTime() !== new Date(actualizado.fecha).getTime());
+      const cancelado = !!(previo && cambios.estado === 'cancelado' && previo.estado !== 'cancelado');
+      if (previo && (cambioFecha || cancelado)) {
+        avisarSinBloquear(async () => {
+          const asistencias = await AsistenciaEntrenamiento.find({ entrenamiento: actualizado._id }).select('jugador').lean();
+          const destinatarios = await usuariosDeJugadores(asistencias.map((a) => a.jugador));
+          await crearAviso(destinatarios, {
+            tipo: 'entrenamiento-cambiado',
+            ...textoEntrenamientoCambiado({ fecha: actualizado.fecha, cancelado }),
+            link: '/entrenamientos',
+            app: 'manager',
+            entidad: 'entrenamiento',
+            entidadId: actualizado._id,
+            excluir: [req.user.uid],
+          });
+        });
+      }
+
       return res.json({ ...actualizado, _id: String(actualizado._id) });
     } catch (error) {
       console.error('Error editando entrenamiento:', error);

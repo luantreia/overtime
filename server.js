@@ -98,6 +98,8 @@ import equipoPartidoRoutes from './src/routes/Equipos/equipoPartido.js';
 import planillaEquipoRoutes from './src/routes/Equipos/planillaEquipo.js';
 import planillaJugadorRoutes from './src/routes/Jugadores/planillaJugador.js';
 import entrenamientoRoutes from './src/routes/Equipos/entrenamientos.js';
+import notificacionesRoutes from './src/routes/notificaciones.js';
+import { setIo, roomUsuario } from './src/services/socketRegistry.js';
 import testRoutes from './src/routes/Equipos/tests.js';
 
 import jugadoresRoutes from './src/routes/Jugadores/jugadores.js';
@@ -282,6 +284,7 @@ app.use('/api/equipo-partido', equipoPartidoRoutes); // Asegúrate de que este m
 app.use('/api/planillas-equipo', planillaEquipoRoutes);
 app.use('/api/planillas-jugador', planillaJugadorRoutes);
 app.use('/api/entrenamientos', entrenamientoRoutes);
+app.use('/api/notificaciones', notificacionesRoutes);
 app.use('/api/tests', testRoutes);
 
 app.use('/api/jugadores', jugadoresRoutes);
@@ -436,6 +439,9 @@ const io = new Server(httpServer, {
   }
 });
 
+// Para que los servicios (avisos) emitan sin recibir `io` por parámetro.
+setIo(io);
+
 // Auth opcional en el handshake: los overlays, cámaras y viewers se conectan sin login,
 // pero los comandos que modifican un partido exigen un usuario con permiso sobre él.
 // El cliente manda el access token en `auth.token`; si falta o es inválido, el socket
@@ -487,6 +493,10 @@ const matchSaveThrottles = {};
 
 io.on('connection', (socket) => {
   logger.info(`New client connected: ${socket.id}`);
+
+  // Room privado de avisos (evento 'notificacion:nueva'). Sólo si el handshake trajo un token
+  // válido: un socket anónimo (overlays, cámaras) no recibe avisos de nadie.
+  if (socket.data.user?.uid) socket.join(roomUsuario(socket.data.user.uid));
 
   socket.on('disconnect', () => {
     logger.info(`Client disconnected: ${socket.id}`);

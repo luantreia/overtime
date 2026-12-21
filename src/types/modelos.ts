@@ -89,6 +89,8 @@ export type MiembroEquipoRol = 'jugador' | 'entrenador' | 'video_analista' | 'pr
 export type MiembroOrganizacionEstado = 'activo' | 'suspendido' | 'inactivo';
 export type MiembroOrganizacionRol = 'presidente' | 'secretario' | 'tesorero' | 'delegado' | 'arbitro' | 'coordinador' | 'staff';
 export type Motivo = 'time_out' | 'revision' | 'otro';
+export type NotificacionApp = 'manager' | 'dt';
+export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'solicitud-pendiente' | 'solicitud-resuelta';
 export type Origen = 'inscripcion_web' | 'ranked' | 'partido' | 'manual';
 export type ParticipacionTemporadaEstado = 'activo' | 'baja' | 'expulsado';
 export type PartidoCategoria = 'Masculino' | 'Femenino' | 'Mixto' | 'Libre';
@@ -748,6 +750,20 @@ export interface MiembroOrganizacion {
   _id: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface Notificacion {
+  usuario: string;
+  tipo: NotificacionTipo;
+  titulo: string;
+  mensaje: string;
+  link: string;
+  app: NotificacionApp;
+  entidad: string | null;
+  entidadId: string | null;
+  leida: boolean;
+  createdAt: string;
+  _id: string;
 }
 
 export interface Organizacion {

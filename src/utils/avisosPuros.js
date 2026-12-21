@@ -1,0 +1,90 @@
+// utils/avisosPuros.js
+//
+// Lógica pura de los avisos: qué destinatarios salen de una lista, quién es DT o admin de un
+// equipo, y cómo se arman los textos. Sin acceso a la base ni a sockets, para testearla aislada.
+
+import { permissionImplies, mergePermissions } from '../constants/teamPermissions.js';
+
+/** Uids únicos, sin vacíos, sin el excluido (normalmente quien dispara el aviso). */
+export function destinatariosUnicos(uids = [], excluir = []) {
+  const excluidos = new Set((excluir ?? []).filter(Boolean).map(String));
+  const vistos = new Set();
+  for (const uid of uids ?? []) {
+    if (uid === null || uid === undefined) continue;
+    const limpio = String(uid).trim();
+    if (!limpio || excluidos.has(limpio)) continue;
+    vistos.add(limpio);
+  }
+  return [...vistos];
+}
+
+/**
+ * Uids que gestionan un equipo: creador, administradores y miembros activos con el permiso
+ * `trainings.manage` (mismo criterio que hasTeamPermission, sin consultar la base).
+ *
+ * @param {{creadoPor?: any, administradores?: any[]}} equipo
+ * @param {Array<{usuarioId: string, rol: string, permisos?: string[], estado?: string}>} miembros
+ */
+export function adminsDeEquipo(equipo, miembros = [], permiso = 'trainings.manage') {
+  const uids = [];
+  if (equipo?.creadoPor) uids.push(String(equipo.creadoPor));
+  for (const a of equipo?.administradores ?? []) uids.push(String(a));
+
+  for (const m of miembros ?? []) {
+    if (m?.estado && m.estado !== 'activo') continue;
+    const permisos = mergePermissions(m.rol, m.permisos ?? []);
+    if (permissionImplies(permisos, permiso)) uids.push(String(m.usuarioId));
+  }
+  return destinatariosUnicos(uids);
+}
+
+const formatoFecha = (fecha) => {
+  const d = fecha instanceof Date ? fecha : new Date(fecha);
+  if (Number.isNaN(d.getTime())) return 'fecha a confirmar';
+  return d.toLocaleString('es-AR', {
+    weekday: 'short',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: 'America/Argentina/Buenos_Aires',
+  });
+};
+
+export function textoNuevoEntrenamiento(fecha) {
+  return { titulo: 'Nuevo entrenamiento', mensaje: `Te convocaron: ${formatoFecha(fecha)}.` };
+}
+
+export function textoEntrenamientoCambiado({ fecha, cancelado }) {
+  if (cancelado) {
+    return { titulo: 'Entrenamiento cancelado', mensaje: `Se canceló el entrenamiento previsto para ${formatoFecha(fecha)}.` };
+  }
+  return { titulo: 'Cambió el entrenamiento', mensaje: `Nueva fecha: ${formatoFecha(fecha)}.` };
+}
+
+export function textoRespuestaEntrenamiento({ jugador, respuesta, fecha, motivo }) {
+  const nombre = jugador || 'Un jugador';
+  if (respuesta === 'no_voy') {
+    const extra = motivo ? ` Motivo: ${motivo}.` : '';
+    return {
+      titulo: 'No va al entrenamiento',
+      mensaje: `${nombre} no va al entrenamiento del ${formatoFecha(fecha)}.${extra}`,
+    };
+  }
+  return { titulo: 'Confirmó asistencia', mensaje: `${nombre} confirmó que va al entrenamiento del ${formatoFecha(fecha)}.` };
+}
+
+/** App donde se resuelve cada tipo de solicitud: lo de jugadores en Manager, el resto en DT. */
+export function appParaSolicitud(tipo) {
+  return String(tipo ?? '').startsWith('jugador-') ? 'manager' : 'dt';
+}
+
+export function textoSolicitudPendiente(tipo) {
+  return { titulo: 'Solicitud pendiente de aprobación', mensaje: `Hay una solicitud de ${String(tipo).replace(/-/g, ' ')} esperando tu revisión.` };
+}
+
+export function textoSolicitudResuelta(estado, motivo) {
+  if (estado === 'aceptado') return { titulo: 'Solicitud aprobada', mensaje: 'Tu solicitud fue aprobada.' };
+  const extra = motivo ? ` Motivo: ${motivo}.` : '';
+  return { titulo: 'Solicitud rechazada', mensaje: `Tu solicitud fue rechazada.${extra}` };
+}
