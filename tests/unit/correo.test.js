@@ -17,7 +17,7 @@ describe('adaptador consola', () => {
     const registro = logger.info.mock.calls[0][0];
     expect(registro.para).toBe('dt@example.com');
     expect(registro.asunto).toBe('Hola');
-    expect(registro.texto).toBe('Hola');
+    expect(registro.texto).toBeUndefined(); // el cuerpo puede traer tokens: no se loguea
     expect(registro.htmlBytes).toBe(Buffer.byteLength('<p>Hola</p>', 'utf8'));
   });
 
