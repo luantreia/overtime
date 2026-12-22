@@ -546,6 +546,9 @@ PartidoSchema.index({ equipoLocal: 1, fecha: -1 });
 PartidoSchema.index({ equipoVisitante: 1, fecha: -1 });
 PartidoSchema.index({ competencia: 1, fecha: -1 });
 PartidoSchema.index({ fecha: -1 });
+// Historial de rating por jugador (GET /api/ranked/jugadores/:id/historial). Multikey: una entrada por
+// cada delta del partido (~ jugadores del partido). Costo: indice extra que se actualiza al guardar ratingDeltas.
+PartidoSchema.index({ 'ratingDeltas.player': 1 });
 
 PartidoSchema.set('toJSON', { virtuals: true });
 PartidoSchema.set('toObject', { virtuals: true });
