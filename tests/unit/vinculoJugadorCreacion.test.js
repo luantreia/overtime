@@ -49,7 +49,7 @@ describe('vinculoJugadorCreacion', () => {
 
     it('vincula la ficha al creador si todavía no tiene una propia', () => {
       const datos = construirJugadorDesdeSolicitud({
-        datosPropuestos: { nombre: 'Ana', fechaNacimiento: '1999-01-01' },
+        datosPropuestos: { nombre: 'Ana' },
         creadoPor: creador,
         creadorYaTienePerfil: false,
       });

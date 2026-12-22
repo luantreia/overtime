@@ -17,8 +17,8 @@ describe('camposAltaFaltantes', () => {
   });
 
   it('usa los camposCriticos del tipo: jugador pide nombre y fecha de nacimiento', () => {
-    expect(camposAltaFaltantes('usuario-crear-jugador', { nombre: 'Ana' })).toEqual(['fechaNacimiento']);
-    expect(camposAltaFaltantes('usuario-crear-jugador', { nombre: 'Ana', fechaNacimiento: '2000-01-01' })).toEqual([]);
+    expect(camposAltaFaltantes('usuario-crear-jugador', {})).toEqual(['nombre']);
+    expect(camposAltaFaltantes('usuario-crear-jugador', { nombre: 'Ana' })).toEqual([]);
   });
 
   it('equipo pide nombre', () => {

@@ -9,26 +9,23 @@ import { getPaginationParams } from '../utils/pagination.js';
 export class JugadorService {
   
   static async crearJugador(data, usuarioId) {
-    const { nombre, alias, fechaNacimiento, genero, foto } = data;
-    
-    if (!nombre || !fechaNacimiento) {
-      throw new AppError('Nombre y fechaNacimiento son obligatorios', 400);
+    const { nombre, alias, genero, foto } = data;
+
+    if (!nombre) {
+      throw new AppError('El nombre es obligatorio', 400);
     }
 
-    // Validar que no exista jugador con mismo nombre y fecha de nacimiento
-    const existe = await Jugador.findOne({
-      nombre: nombre.trim(),
-      fechaNacimiento
-    });
+    // Validar que no exista jugador con el mismo nombre. Sin fecha de nacimiento no hay otra
+    // forma de distinguir homónimos: dos personas con el mismo nombre quedan bloqueadas.
+    const existe = await Jugador.findOne({ nombre: nombre.trim() });
 
     if (existe) {
-      throw new AppError('Ya existe un jugador con este nombre y fecha de nacimiento', 400);
+      throw new AppError('Ya existe un jugador con este nombre', 400);
     }
 
     const jugador = new Jugador({
       nombre: nombre.trim(),
       alias,
-      fechaNacimiento,
       genero,
       foto,
       creadoPor: usuarioId,
@@ -67,14 +64,14 @@ export class JugadorService {
     let jugadores;
     
     if (rol === 'admin') {
-      jugadores = await Jugador.find({}, 'nombre _id fechaNacimiento genero nacionalidad createdAt updatedAt').lean();
+      jugadores = await Jugador.find({}, 'nombre _id genero nacionalidad createdAt updatedAt').lean();
     } else {
       jugadores = await Jugador.find({
         $or: [
           { creadoPor: usuarioId },
           { administradores: usuarioId }
         ]
-      }, 'nombre _id fechaNacimiento genero nacionalidad createdAt updatedAt').lean();
+      }, 'nombre _id genero nacionalidad createdAt updatedAt').lean();
     }
 
     return jugadores;
@@ -117,19 +114,15 @@ export class JugadorService {
       throw new AppError('No tienes permisos para actualizar este jugador', 403);
     }
 
-    // Validar que no exista otro jugador con el mismo nombre y fecha de nacimiento
-    if (data.nombre || data.fechaNacimiento) {
-      const nombreBusqueda = data.nombre?.trim() || jugador.nombre;
-      const fechaBusqueda = data.fechaNacimiento || jugador.fechaNacimiento;
-      
-      const jugadorExistente = await Jugador.findOne({ 
-        nombre: nombreBusqueda,
-        fechaNacimiento: fechaBusqueda,
-        _id: { $ne: jugadorId } 
+    // Validar que no exista otro jugador con el mismo nombre
+    if (data.nombre) {
+      const jugadorExistente = await Jugador.findOne({
+        nombre: data.nombre.trim(),
+        _id: { $ne: jugadorId }
       });
 
       if (jugadorExistente) {
-        throw new AppError('Ya existe otro jugador con este nombre y fecha de nacimiento', 400);
+        throw new AppError('Ya existe otro jugador con este nombre', 400);
       }
     }
 
@@ -138,7 +131,6 @@ export class JugadorService {
     // Actualizar campos permitidos
     if (data.nombre) jugador.nombre = data.nombre.trim();
     if (data.alias !== undefined) jugador.alias = data.alias;
-    if (data.fechaNacimiento) jugador.fechaNacimiento = data.fechaNacimiento;
     if (data.genero) jugador.genero = data.genero;
     if (data.foto !== undefined) jugador.foto = data.foto;
     if (data.nacionalidad !== undefined) jugador.nacionalidad = data.nacionalidad;

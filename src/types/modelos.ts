@@ -520,7 +520,6 @@ export interface InvitacionJugador {
 export interface Jugador {
   nombre: string;
   alias?: string;
-  fechaNacimiento?: string;
   genero: JugadorGenero;
   foto?: string;
   nacionalidad: string;
@@ -892,6 +891,7 @@ export interface Partido {
   isRanked: boolean;
   rankedMeta?: {
     applied: boolean;
+    appliedAt?: string;
     modalidad?: string;
     categoria?: string;
     teamColors?: {

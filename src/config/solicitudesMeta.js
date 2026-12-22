@@ -184,7 +184,7 @@ export const tiposSolicitudMeta = {
   // Usuario / Entidades
   'usuario-crear-jugador': {
     requiereDobleConfirmacion: false,
-    camposCriticos: ['nombre', 'fechaNacimiento'],
+    camposCriticos: ['nombre'],
     rolesAprobadores: ['adminSistema'],
   },
   'usuario-crear-equipo': {

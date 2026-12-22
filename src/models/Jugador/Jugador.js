@@ -5,7 +5,6 @@ const { Schema, model } = mongoose;
 const jugadorSchema = new Schema({
   nombre: { type: String, required: true },
   alias: { type: String },
-  fechaNacimiento: { type: Date },
   genero: { type: String, enum: ['masculino', 'femenino', 'otro'], default: 'otro' },
   foto: { type: String },
   nacionalidad: { type: String, default: '' },
@@ -17,16 +16,6 @@ const jugadorSchema = new Schema({
   creadoPor: { type: String, ref: 'Usuario', required: true },
   administradores: [{ type: String, ref: 'Usuario' }],
 }, { timestamps: true });
-
-// Edad virtual
-jugadorSchema.virtual('edad').get(function() {
-  if (!this.fechaNacimiento) return null;
-  const hoy = new Date();
-  let edad = hoy.getFullYear() - this.fechaNacimiento.getFullYear();
-  const m = hoy.getMonth() - this.fechaNacimiento.getMonth();
-  if (m < 0 || (m === 0 && hoy.getDate() < this.fechaNacimiento.getDate())) edad--;
-  return edad;
-});
 
 // Eliminar JugadorEquipo al borrar jugador
 jugadorSchema.pre('remove', async function(next) {

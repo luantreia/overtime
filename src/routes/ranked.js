@@ -1286,12 +1286,12 @@ router.post('/dev/players/seed', soloAdminGlobal, async (req, res) => {
     if (Array.isArray(names) && names.length) {
       for (const n of names) {
         if (typeof n === 'string' && n.trim()) {
-          toCreate.push({ nombre: n.trim(), fechaNacimiento: new Date('2000-01-01'), genero: 'otro', creadoPor, administradores: [] });
+          toCreate.push({ nombre: n.trim(), genero: 'otro', creadoPor, administradores: [] });
         }
       }
     } else if (count && Number(count) > 0) {
       for (let i = 1; i <= Number(count); i++) {
-        toCreate.push({ nombre: `Jugador ${i}`, fechaNacimiento: new Date('2000-01-01'), genero: 'otro', creadoPor, administradores: [] });
+        toCreate.push({ nombre: `Jugador ${i}`, genero: 'otro', creadoPor, administradores: [] });
       }
     } else {
       return res.status(400).json({ ok: false, error: 'Proveer names[] o count' });

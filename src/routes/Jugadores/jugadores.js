@@ -101,7 +101,6 @@ router.get('/me/stats', verificarToken, async (req, res) => {
  *             type: object
  *             required:
  *               - nombre
- *               - fechaNacimiento
  *             properties:
  *               nombre:
  *                 type: string
@@ -109,10 +108,6 @@ router.get('/me/stats', verificarToken, async (req, res) => {
  *               alias:
  *                 type: string
  *                 description: Apodo del jugador (opcional)
- *               fechaNacimiento:
- *                 type: string
- *                 format: date
- *                 description: Fecha de nacimiento en formato YYYY-MM-DD
  *               genero:
  *                 type: string
  *                 enum: [masculino, femenino, otro]
@@ -140,7 +135,7 @@ router.get('/me/stats', verificarToken, async (req, res) => {
  */
 router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
-    const { nombre, alias, fechaNacimiento, genero, foto } = req.body;
+    const { nombre, alias, genero, foto } = req.body;
     if (!nombre) {
       return res.status(400).json({ message: 'El nombre es obligatorio' });
     }
@@ -164,7 +159,6 @@ router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
     const jugador = new Jugador({
       nombre,
       alias,
-      fechaNacimiento: fechaNacimiento || undefined,
       genero,
       foto,
       userId: userIdVinculado,
@@ -434,7 +428,7 @@ router.post('/:id/transfer-identity', verificarToken, validarObjectId, async (re
  *         name: sortBy
  *         schema:
  *           type: string
- *           enum: [nombre, fechaNacimiento, createdAt]
+ *           enum: [nombre, createdAt]
  *           default: nombre
  *         description: Campo por el cual ordenar los resultados
  *       - in: query
@@ -494,14 +488,14 @@ router.get('/admin', verificarToken, cargarRolDesdeBD, async (req, res) => {
     let jugadores;
 
     if (rol === 'admin') {
-      jugadores = await Jugador.find({}, 'nombre _id fechaNacimiento genero nacionalidad createdAt updatedAt').lean();
+      jugadores = await Jugador.find({}, 'nombre _id genero nacionalidad createdAt updatedAt').lean();
     } else {
       jugadores = await Jugador.find({
         $or: [
           { creadoPor: uid },
           { administradores: uid }
         ]
-      }, 'nombre _id fechaNacimiento genero nacionalidad createdAt updatedAt').lean();
+      }, 'nombre _id genero nacionalidad createdAt updatedAt').lean();
     }
 
     res.status(200).json(jugadores);
@@ -536,7 +530,7 @@ router.get('/admin', verificarToken, cargarRolDesdeBD, async (req, res) => {
  *         name: sortBy
  *         schema:
  *           type: string
- *           enum: [nombre, createdAt, fechaNacimiento]
+ *           enum: [nombre, createdAt]
  *           default: nombre
  *         description: Campo por el cual ordenar los resultados
  *       - in: query
@@ -558,7 +552,7 @@ router.get('/admin', verificarToken, cargarRolDesdeBD, async (req, res) => {
  *       500:
  *         description: Error del servidor al obtener los jugadores
  */
-const JUGADORES_SORT_FIELDS = ['nombre', 'createdAt', 'fechaNacimiento'];
+const JUGADORES_SORT_FIELDS = ['nombre', 'createdAt'];
 
 // Las rutas públicas de jugadores no exigen login (las usa el portal de hinchas),
 // pero los emails sólo salen para un Super Admin o para quien administra la ficha.
@@ -664,7 +658,6 @@ router.get('/', async (req, res) => {
  *               _id: 5f8d0f3b5d7a8e4c3c8d4f5a
  *               nombre: "Juan Pérez"
  *               alias: "JP"
- *               fechaNacimiento: "1990-01-01T00:00:00.000Z"
  *               genero: "masculino"
  *               foto: "https://ejemplo.com/fotos/juan-perez.jpg"
  *               nacionalidad: "Argentina"
@@ -1020,10 +1013,6 @@ router.get('/:id/competencias', validarObjectId, async (req, res) => {
  *               alias:
  *                 type: string
  *                 description: Apodo del jugador
- *               fechaNacimiento:
- *                 type: string
- *                 format: date
- *                 description: Fecha de nacimiento (YYYY-MM-DD)
  *               genero:
  *                 type: string
  *                 enum: [masculino, femenino, otro]
@@ -1063,7 +1052,6 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, esAdminDeE
     const {
       nombre,
       alias,
-      fechaNacimiento,
       genero,
       foto,
       nacionalidad,
@@ -1072,7 +1060,6 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, esAdminDeE
 
     if (nombre !== undefined) jugador.nombre = nombre;
     if (alias !== undefined) jugador.alias = alias;
-    if (fechaNacimiento !== undefined) jugador.fechaNacimiento = fechaNacimiento;
     if (genero !== undefined) jugador.genero = genero;
     if (foto !== undefined) jugador.foto = foto;
     if (nacionalidad !== undefined) jugador.nacionalidad = nacionalidad;
