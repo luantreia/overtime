@@ -108,6 +108,8 @@ export type PlanillaEquipoTipoDuenio = 'equipo' | 'jugador' | 'organizacion';
 export type PlanillaEquipoVisibilidadObjetivo = 'organizacion' | 'publica';
 export type PlanillaPresenteRol = 'jugador' | 'entrenador';
 export type PlanillaSetGanadorSet = 'local' | 'visitante' | 'empate' | 'pendiente';
+export type PropuestaIngestaEstado = 'propuesta' | 'aprobada' | 'rechazada' | 'cargada' | 'error';
+export type PropuestaIngestaTipo = 'organizacion' | 'competencia' | 'temporada' | 'fase' | 'equipo' | 'jugador' | 'jugadorEquipo' | 'partido';
 export type SetPartidoEstadoSet = 'en_juego' | 'finalizado';
 export type SetPartidoGanadorSet = 'local' | 'visitante' | 'empate' | 'pendiente';
 export type SolicitudEdicionEstado = 'pendiente' | 'aceptado' | 'rechazado' | 'cancelado';
@@ -1042,6 +1044,40 @@ export interface PlayerRating {
   meta?: unknown;
   _id: string;
   createdAt?: string;
+}
+
+export interface PropuestaIngesta {
+  tipo: PropuestaIngestaTipo;
+  lote: string;
+  bloque: string;
+  datosPropuestos: unknown;
+  entidadExistente: string | null;
+  candidatos: Array<{
+    entidad: string;
+    score: number;
+    }>;
+  fuente: {
+    conector: string;
+    tipo: 'csv' | 'xlsx' | 'api' | 'web' | 'pdf' | 'manual';
+    uri?: string;
+    ubicacion?: string;
+    capturadoEn: string;
+    };
+  confianza: number;
+  motivosConfianza?: Array<string>;
+  claveIdempotencia: string;
+  estado: PropuestaIngestaEstado;
+  revisadoPor?: string;
+  revisadoEn?: string;
+  motivoRechazo?: string;
+  destinoId: string | null;
+  solicitudEdicionId: Ref<SolicitudEdicion> | null;
+  cargadaEn?: string;
+  error?: string;
+  creadoPor: string;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface ResultadoTest {
