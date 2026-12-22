@@ -13,7 +13,7 @@ beforeAll(async () => {
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());
   await Jugador.syncIndexes();
-});
+}, 60000);
 afterAll(async () => {
   await mongoose.disconnect();
   await mongo?.stop();

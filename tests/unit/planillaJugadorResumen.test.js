@@ -16,7 +16,7 @@ const usuario = { uid: 'u1', rol: 'user' };
 beforeAll(async () => {
   mongo = await MongoMemoryServer.create();
   await mongoose.connect(mongo.getUri());
-});
+}, 60000);
 afterAll(async () => {
   await mongoose.disconnect();
   await mongo?.stop();
