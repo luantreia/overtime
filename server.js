@@ -254,6 +254,8 @@ app.use(cors({
   },
   methods: 'GET,POST,PUT,PATCH,DELETE',
   allowedHeaders: 'Content-Type,Authorization',  // Encabezados permitidos
+  // Sin esto el navegador oculta X-Request-Id en respuestas cross-origin (Vercel → Render).
+  exposedHeaders: ['X-Request-Id'],
 }));
 
 app.use(express.json());
