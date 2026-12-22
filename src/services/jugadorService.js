@@ -5,26 +5,27 @@ import { AppError } from '../middleware/errorHandler.js';
 import { AuditoriaService } from './auditoriaService.js';
 import logger from '../utils/logger.js';
 import { getPaginationParams } from '../utils/pagination.js';
+import { tagValido, normalizarTag, tagEnUso } from '../utils/tagJugador.js';
 
 export class JugadorService {
   
   static async crearJugador(data, usuarioId) {
-    const { nombre, alias, genero, foto } = data;
+    const { nombre, alias, genero, foto, tag } = data;
 
     if (!nombre) {
       throw new AppError('El nombre es obligatorio', 400);
     }
 
-    // Validar que no exista jugador con el mismo nombre. Sin fecha de nacimiento no hay otra
-    // forma de distinguir homónimos: dos personas con el mismo nombre quedan bloqueadas.
-    const existe = await Jugador.findOne({ nombre: nombre.trim() });
-
-    if (existe) {
-      throw new AppError('Ya existe un jugador con este nombre', 400);
+    // El tag es opcional: si no viene, lo genera el modelo. Si viene, no puede estar en uso.
+    const tagNuevo = tag === undefined || tag === null || tag === '' ? undefined : normalizarTag(tag);
+    if (tagNuevo !== undefined) {
+      if (!tagValido(tagNuevo)) throw new AppError('Tag inválido', 400, 'TAG_INVALIDO');
+      if (await tagEnUso(Jugador, tagNuevo)) throw new AppError('Ese tag ya lo usa otro jugador', 409, 'TAG_EN_USO');
     }
 
     const jugador = new Jugador({
       nombre: nombre.trim(),
+      tag: tagNuevo,
       alias,
       genero,
       foto,
@@ -64,14 +65,14 @@ export class JugadorService {
     let jugadores;
     
     if (rol === 'admin') {
-      jugadores = await Jugador.find({}, 'nombre _id genero nacionalidad createdAt updatedAt').lean();
+      jugadores = await Jugador.find({}, 'nombre _id tag genero nacionalidad createdAt updatedAt').lean();
     } else {
       jugadores = await Jugador.find({
         $or: [
           { creadoPor: usuarioId },
           { administradores: usuarioId }
         ]
-      }, 'nombre _id genero nacionalidad createdAt updatedAt').lean();
+      }, 'nombre _id tag genero nacionalidad createdAt updatedAt').lean();
     }
 
     return jugadores;
@@ -114,16 +115,11 @@ export class JugadorService {
       throw new AppError('No tienes permisos para actualizar este jugador', 403);
     }
 
-    // Validar que no exista otro jugador con el mismo nombre
-    if (data.nombre) {
-      const jugadorExistente = await Jugador.findOne({
-        nombre: data.nombre.trim(),
-        _id: { $ne: jugadorId }
-      });
-
-      if (jugadorExistente) {
-        throw new AppError('Ya existe otro jugador con este nombre', 400);
-      }
+    if (data.tag !== undefined) {
+      const nuevo = normalizarTag(data.tag);
+      if (!tagValido(nuevo)) throw new AppError('Tag inválido', 400, 'TAG_INVALIDO');
+      if (await tagEnUso(Jugador, nuevo, jugadorId)) throw new AppError('Ese tag ya lo usa otro jugador', 409, 'TAG_EN_USO');
+      jugador.tag = nuevo;
     }
 
     const jugadorAnterior = { ...jugador.toObject() };

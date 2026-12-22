@@ -22,6 +22,7 @@ import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { verificarEntidad } from '../../middleware/verificarEntidad.js';
 import Usuario from '../../models/Usuario.js';
 import { getPaginationParams } from '../../utils/pagination.js';
+import { tagValido, normalizarTag, tagEnUso } from '../../utils/tagJugador.js';
 import { signAccessToken, signRefreshToken, verifyAccessToken } from '../../utils/jwt.js';
 import { AuditoriaService } from '../../services/auditoriaService.js';
 
@@ -135,13 +136,19 @@ router.get('/me/stats', verificarToken, async (req, res) => {
  */
 router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
-    const { nombre, alias, genero, foto } = req.body;
+    const { nombre, alias, genero, foto, tag } = req.body;
     if (!nombre) {
       return res.status(400).json({ message: 'El nombre es obligatorio' });
     }
 
     // ghostPlayer: true → el llamante (admin de competencia) crea un perfil para otra persona.
     // En ese caso se omite el chequeo de duplicado y el jugador queda sin userId (reclamable).
+    const tagNuevo = tag === undefined || tag === null || tag === '' ? undefined : normalizarTag(tag);
+    if (tagNuevo !== undefined) {
+      if (!tagValido(tagNuevo)) return res.status(400).json({ message: 'Tag inválido: 3 a 20 caracteres, letras, números, punto o guion bajo', codigo: 'TAG_INVALIDO' });
+      if (await tagEnUso(Jugador, tagNuevo)) return res.status(409).json({ message: 'Ese tag ya lo usa otro jugador', codigo: 'TAG_EN_USO' });
+    }
+
     const isGhostCreation = !!req.body.ghostPlayer && req.user.rol !== 'admin';
     // Sólo un Super Admin puede vincular la ficha a otra cuenta. Para el resto, el userId del
     // body se ignora: si no, cualquiera podría crear una ficha "reclamada" a nombre de otro.
@@ -158,6 +165,7 @@ router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
 
     const jugador = new Jugador({
       nombre,
+      tag: tagNuevo,
       alias,
       genero,
       foto,
@@ -488,14 +496,14 @@ router.get('/admin', verificarToken, cargarRolDesdeBD, async (req, res) => {
     let jugadores;
 
     if (rol === 'admin') {
-      jugadores = await Jugador.find({}, 'nombre _id genero nacionalidad createdAt updatedAt').lean();
+      jugadores = await Jugador.find({}, 'nombre _id tag genero nacionalidad createdAt updatedAt').lean();
     } else {
       jugadores = await Jugador.find({
         $or: [
           { creadoPor: uid },
           { administradores: uid }
         ]
-      }, 'nombre _id genero nacionalidad createdAt updatedAt').lean();
+      }, 'nombre _id tag genero nacionalidad createdAt updatedAt').lean();
     }
 
     res.status(200).json(jugadores);
@@ -1046,7 +1054,21 @@ router.get('/:id/competencias', validarObjectId, async (req, res) => {
  *       500:
  *         description: Error del servidor al actualizar el jugador
  */
-router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, esAdminDeEntidad(Jugador, 'jugador'), async (req, res) => {
+// El dueño de una ficha reclamada puede cambiar su propio tag y nada más.
+// Cualquier otro cambio, o cualquier cambio de quien no es dueño, sigue por esAdminDeEntidad.
+const permitirCambioTagAlDueno = async (req, res, next) => {
+  const campos = Object.keys(req.body || {});
+  if (campos.length > 0 && campos.every((c) => c === 'tag') && req.user?.uid) {
+    const jugador = await Jugador.findById(req.params.id);
+    if (jugador?.userId && jugador.userId === req.user.uid) {
+      req.jugador = jugador;
+      return next();
+    }
+  }
+  return esAdminDeEntidad(Jugador, 'jugador')(req, res, next);
+};
+
+router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, permitirCambioTagAlDueno, async (req, res) => {
   try {
     const jugador = req.jugador; // ya validado por middleware
     const {
@@ -1055,8 +1077,16 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, esAdminDeE
       genero,
       foto,
       nacionalidad,
-      administradores // opcional, si quieres permitir actualizar admins
+      administradores, // opcional, si quieres permitir actualizar admins
+      tag
     } = req.body;
+
+    if (tag !== undefined) {
+      const nuevo = normalizarTag(tag);
+      if (!tagValido(nuevo)) return res.status(400).json({ message: 'Tag inválido: 3 a 20 caracteres, letras, números, punto o guion bajo', codigo: 'TAG_INVALIDO' });
+      if (await tagEnUso(Jugador, nuevo, jugador._id)) return res.status(409).json({ message: 'Ese tag ya lo usa otro jugador', codigo: 'TAG_EN_USO' });
+      jugador.tag = nuevo;
+    }
 
     if (nombre !== undefined) jugador.nombre = nombre;
     if (alias !== undefined) jugador.alias = alias;

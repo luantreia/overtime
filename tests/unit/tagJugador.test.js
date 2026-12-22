@@ -1,0 +1,61 @@
+import { baseDesdeNombre, tagValido, generarTagLibre, normalizarTag } from '../../src/utils/tagJugador.js';
+
+describe('baseDesdeNombre', () => {
+  test('saca acentos, pasa a minúsculas y une palabras con punto', () => {
+    expect(baseDesdeNombre('Sofía González')).toBe('sofia.gonzalez');
+  });
+  test('quita caracteres no permitidos y puntos repetidos', () => {
+    expect(baseDesdeNombre('  Juan   Pérez!!  ')).toBe('juan.perez');
+  });
+  test('nombre vacío usa el respaldo', () => {
+    expect(baseDesdeNombre('   ')).toBe('jugador');
+  });
+  test('nombre muy corto se completa para llegar a 3 caracteres', () => {
+    expect(baseDesdeNombre('Al').length).toBeGreaterThanOrEqual(3);
+  });
+  test('nunca supera 18 caracteres en la base (deja lugar al sufijo numérico)', () => {
+    const base = baseDesdeNombre('Maximiliano Alejandro Fernández de la Torre');
+    expect(base.length).toBeLessThanOrEqual(18);
+    expect(tagValido(base)).toBe(true);
+  });
+});
+
+describe('tagValido', () => {
+  test.each([
+    ['sofia.gonzalez', true],
+    ['sofia.gonzalez2', true],
+    ['dt_norte', true],
+    ['abc', true],
+    ['ab', false],
+    ['a'.repeat(21), false],
+    ['Sofia', false],
+    ['sofia gonzalez', false],
+    ['.sofia', false],
+    ['sofia.', false],
+    ['sofia..gon', false],
+    ['sofia-gon', false],
+  ])('"%s" → %s', (tag, esperado) => {
+    expect(tagValido(tag)).toBe(esperado);
+  });
+});
+
+describe('generarTagLibre', () => {
+  test('usa la base si está libre', async () => {
+    expect(await generarTagLibre('Sofía González', async () => false)).toBe('sofia.gonzalez');
+  });
+  test('agrega número si la base está tomada', async () => {
+    const tomados = new Set(['sofia.gonzalez', 'sofia.gonzalez2']);
+    expect(await generarTagLibre('Sofía González', async (t) => tomados.has(t))).toBe('sofia.gonzalez3');
+  });
+  test('el tag generado con sufijo sigue siendo válido', async () => {
+    const tomados = new Set(['maximiliano.alejandro.fernandez.de.la']);
+    const tag = await generarTagLibre('Maximiliano Alejandro Fernández de la Torre', async (t) => tomados.has(t));
+    expect(tagValido(tag)).toBe(true);
+  });
+});
+
+describe('normalizarTag', () => {
+  test('recorta y pasa a minúsculas', () => {
+    expect(normalizarTag('  Sofia.G ')).toBe('sofia.g');
+  });
+});

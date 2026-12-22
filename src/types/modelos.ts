@@ -519,6 +519,7 @@ export interface InvitacionJugador {
 
 export interface Jugador {
   nombre: string;
+  tag?: string;
   alias?: string;
   genero: JugadorGenero;
   foto?: string;
