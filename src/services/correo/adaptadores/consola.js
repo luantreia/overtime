@@ -3,7 +3,7 @@
 // y mientras no haya un proveedor real configurado.
 //
 // Ojo: el texto de un correo puede contener enlaces de recuperación (tokens).
-// Por eso no se loguea el html completo. Ver decisión pendiente en el informe 96.
+// Por eso no se loguea ni el texto ni el html: solo destinatario, asunto y tamaño.
 export const crearAdaptadorConsola = ({ logger }) => ({
   nombre: 'consola',
   async enviar({ para, asunto, html, texto }) {
@@ -11,7 +11,6 @@ export const crearAdaptadorConsola = ({ logger }) => ({
       message: 'Correo (adaptador consola, no enviado)',
       para,
       asunto,
-      texto,
       htmlBytes: html ? Buffer.byteLength(html, 'utf8') : 0,
     });
     return { enviado: false, adaptador: 'consola' };
