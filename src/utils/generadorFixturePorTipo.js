@@ -2,6 +2,7 @@
 import { generarRoundRobinPorDivision } from './fixtureGenerator.js';
 import { generarRoundRobinPorGrupo } from './generarPorGrupo.js';
 import { generarEliminatoriaDirecta } from './generarEliminatoria.js';
+import { generarDobleEliminacion } from './generarDobleEliminacion.js';
 
 // Error de dominio: el tipo de fase existe en el schema pero no tiene generador.
 // Lo distingue el controlador para responder 422 en vez de 500.
@@ -23,6 +24,10 @@ export const generarFixturePorTipo = (fase, participaciones, datosBase) => {
     case 'liga':
       return generarRoundRobinPorDivision(participaciones, datosBase, fase);
     case 'playoff':
+      // El formato vive en configuracion.playoff.formato (Fase.js). Por defecto: eliminación simple.
+      if (fase.configuracion?.playoff?.formato === 'doble_eliminacion') {
+        return generarDobleEliminacion(participaciones, datosBase, fase);
+      }
       return generarEliminatoriaDirecta(participaciones, datosBase, fase);
     default:
       // 'promocion' y 'otro' aún no tienen generador (sin reglas definidas).
