@@ -195,7 +195,7 @@ router.post(
 
       // Validación de estructura de partidos antes de guardar
       const partidosValidos = partidos.filter(p =>
-        (p.equipoLocal || p.equipoVisitante) && p.fecha && p.categoria && p.modalidad
+        (p.equipoLocal || p.equipoVisitante || p.llave) && p.fecha && p.categoria && p.modalidad
       );
 
       if (partidosValidos.length === 0) {
