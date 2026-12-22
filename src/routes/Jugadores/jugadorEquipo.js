@@ -174,6 +174,9 @@ router.get('/', async (req, res) => {
   try {
     const { jugador, equipo } = req.query;
     if (!jugador && !equipo) return res.status(400).json({ message: 'Debe indicar jugador o equipo' });
+    // Un id que no es ObjectId rompía la consulta con 500. Se rechaza antes con 400.
+    const idsInvalidos = [jugador, equipo].filter((v) => v !== undefined && !mongoose.Types.ObjectId.isValid(v));
+    if (idsInvalidos.length) return res.status(400).json({ message: 'ID inválido', codigo: 'ID_INVALIDO' });
 
     const filtro = {};
     if (jugador) filtro.jugador = jugador;
