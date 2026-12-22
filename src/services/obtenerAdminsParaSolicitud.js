@@ -23,6 +23,7 @@ import SetPartido from '../models/Partido/SetPartido.js';
 // aprobadores de ese tipo tiraba ReferenceError.
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import PlanillaEquipo from '../models/Equipo/PlanillaEquipo.js';
+import Sede from '../models/Sede/Sede.js';
 
 function extraerIds(doc, campos = []) {
   const ids = new Set();
@@ -276,6 +277,23 @@ export async function obtenerAdminsParaSolicitud(tipo, entidadId, datosPropuesto
           grupos.organizacion = extraerIds(org);
         }
         if (!grupos.organizacion?.length) {
+          grupos.global = await getAdminSistemaIds();
+        }
+        break;
+      }
+      case 'sede-reclamar': {
+        // La aprueban quienes ya administran la sede: sus admins y los del dueño actual
+        // (organización o equipo). Sin nadie, los admins de Overtime.
+        const sede = await Sede.findById(entidadId)
+          .select('administradores creadoPor organizacion equipo')
+          .populate('organizacion', 'administradores creadoPor')
+          .populate('equipo', 'administradores creadoPor');
+        if (sede) {
+          grupos.sede = toIds([sede.creadoPor, ...(sede.administradores || [])].filter(Boolean));
+          if (sede.organizacion) grupos.organizacion = extraerIds(sede.organizacion);
+          if (sede.equipo) grupos.equipo = extraerIds(sede.equipo);
+        }
+        if (!grupos.sede?.length && !grupos.organizacion?.length && !grupos.equipo?.length) {
           grupos.global = await getAdminSistemaIds();
         }
         break;

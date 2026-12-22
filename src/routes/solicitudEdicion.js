@@ -24,6 +24,7 @@ import JugadorTemporada from '../models/Jugador/JugadorTemporada.js';
 import Temporada from '../models/Competencia/Temporada.js';
 import Competencia from '../models/Competencia/Competencia.js';
 import Organizacion from '../models/Organizacion.js';
+import Sede from '../models/Sede/Sede.js';
 import EstadisticasJugadorSet from '../models/Jugador/EstadisticasJugadorSet.js';
 import EstadisticasJugadorPartido from '../models/Jugador/EstadisticasJugadorPartido.js';
 import EstadisticasJugadorPartidoManual from '../models/Jugador/EstadisticasJugadorPartidoManual.js';
@@ -408,7 +409,10 @@ router.get('/opciones', verificarToken, async (req, res) => {
         'usuario-solicitar-admin-equipo',
       ],
       organizacion: [
-        'usuario-solicitar-admin-organizacion',
+        'usuario-solicitar-admin-organizacion', 'sede-reclamar',
+      ],
+      sede: [
+        'sede-reclamar',
       ],
       competencia: [
         'participacion-temporada-crear', 'participacion-temporada-eliminar',
@@ -712,7 +716,38 @@ router.post('/', verificarToken, async (req, res) => {
       'usuario-solicitar-admin-organizacion',
       'usuario-solicitar-admin-jugador',
       'jugador-claim',
+      'sede-reclamar',
     ];
+
+    // Reclamo de sede: quien lo pide tiene que administrar el equipo u organización para el que
+    // reclama, y la sede no puede ser ya de ese mismo dueño.
+    if (tipo === 'sede-reclamar') {
+      if (!entidad) return res.status(400).json({ message: 'entidad (el id de la sede) es requerida' });
+      const { reclamaPara, equipoId, organizacionId } = datosPropuestos;
+      if (!['equipo', 'organizacion'].includes(reclamaPara)) {
+        return res.status(400).json({ message: "reclamaPara debe ser 'equipo' u 'organizacion'" });
+      }
+      const sede = await Sede.findById(entidad).select('equipo organizacion').lean();
+      if (!sede) return res.status(404).json({ message: 'Sede no encontrada' });
+      const duenioId = reclamaPara === 'equipo' ? equipoId : organizacionId;
+      if (!duenioId) {
+        return res.status(400).json({ message: reclamaPara === 'equipo' ? 'equipoId requerido' : 'organizacionId requerido' });
+      }
+      const Modelo = reclamaPara === 'equipo' ? Equipo : Organizacion;
+      const duenio = await Modelo.findById(duenioId).select('administradores creadoPor').lean();
+      if (!duenio) return res.status(404).json({ message: reclamaPara === 'equipo' ? 'Equipo no encontrado' : 'Organización no encontrada' });
+      const administra =
+        req.user?.rol === 'admin' ||
+        String(duenio.creadoPor) === String(creadoPor) ||
+        (duenio.administradores || []).some((a) => String(a) === String(creadoPor));
+      if (!administra) {
+        return res.status(403).json({ message: `Tenés que administrar ${reclamaPara === 'equipo' ? 'el equipo' : 'la organización'} para reclamar la sede a su nombre.` });
+      }
+      if (String(sede[reclamaPara] ?? '') === String(duenioId)) {
+        return res.status(409).json({ message: 'La sede ya es de ese dueño.' });
+      }
+    }
+
     if (tiposConAntiDuplicado.includes(tipo) && entidad) {
       const existente = await SolicitudEdicion.findOne({
         tipo,
@@ -1755,6 +1790,22 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
               }
               await jugador.save({ session });
             }
+          } else if (solicitud.tipo === 'sede-reclamar') {
+            // El reclamante pasa a ser el dueño (organización O equipo: el otro se limpia) y quien
+            // lo pidió queda como admin de la sede. Lo compartido se conserva: el nuevo dueño lo revisa.
+            const sede = await Sede.findById(solicitud.entidad).session(session);
+            if (!sede) throw new Error('La sede ya no existe.');
+            const { reclamaPara, equipoId, organizacionId } = solicitud.datosPropuestos ?? {};
+            if (reclamaPara === 'equipo') {
+              sede.equipo = equipoId;
+              sede.organizacion = null;
+            } else {
+              sede.organizacion = organizacionId;
+              sede.equipo = null;
+            }
+            const uid = String(solicitud.creadoPor);
+            if (!sede.administradores.some((a) => String(a) === uid)) sede.administradores.push(uid);
+            await sede.save({ session });
           } else if (solicitud.tipo === 'usuario-solicitar-admin-organizacion') {
             const org = await Organizacion.findById(solicitud.entidad).session(session);
             if (org) {

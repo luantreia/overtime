@@ -11,6 +11,7 @@ import Temporada from '../models/Competencia/Temporada.js';
 import EstadisticasJugadorPartido from '../models/Jugador/EstadisticasJugadorPartido.js';
 import EstadisticasEquipoPartido from '../models/Equipo/EstadisticasEquipoPartido.js';
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
+import Sede from '../models/Sede/Sede.js';
 
 /**
  * Contexto legible de una solicitud: de qué partido, set, equipo, jugador o temporada habla, con
@@ -36,6 +37,7 @@ const ENTIDAD_ES = {
   jugadorTemporada: ['jugador-temporada-eliminar', 'jugador-temporada-actualizar'],
   statJugadorPartido: ['estadisticasJugadorPartido'],
   statEquipoPartido: ['estadisticasEquipoPartido'],
+  sede: ['sede-reclamar'],
 };
 
 const esId = (v) => typeof v === 'string' ? /^[0-9a-f]{24}$/i.test(v) : Boolean(v && v.toString && /^[0-9a-f]{24}$/i.test(v.toString()));
@@ -60,6 +62,7 @@ export function idsReferenciados(solicitud) {
     temporada: dato('temporadaId'),
     statJugadorPartido: por('statJugadorPartido'),
     statEquipoPartido: por('statEquipoPartido'),
+    sede: por('sede'),
   };
 }
 
@@ -120,7 +123,7 @@ export async function agregarContexto(solicitudes) {
     ?? str(jpDe(r)?.jugador);
   const temporadaDe = (r) => r.temporada ?? str(participacionMap.get(participacionDe(r))?.temporada);
 
-  const [partidos, equipos, jugadores, orgs, temporadas] = await Promise.all([
+  const [partidos, equipos, jugadores, orgs, temporadas, sedes] = await Promise.all([
     unicos(refs.map(partidoDe)).length
       ? Partido.find({ _id: { $in: unicos(refs.map(partidoDe)) } })
           .select('equipoLocal equipoVisitante fecha competencia nombrePartido')
@@ -135,7 +138,9 @@ export async function agregarContexto(solicitudes) {
     unicos(refs.map(temporadaDe)).length
       ? Temporada.find({ _id: { $in: unicos(refs.map(temporadaDe)) } }).select('nombre competencia').populate('competencia', 'nombre').lean()
       : [],
+    buscar(Sede, juntar('sede'), 'nombre direccion'),
   ]);
+  const sedeMap = porId(sedes);
   const partidoMap = porId(partidos);
   const equipoMap = porId(equipos);
   const jugadorMap = porId(jugadores);
@@ -166,6 +171,7 @@ export async function agregarContexto(solicitudes) {
       jugador: jugador ? { id: String(jugador._id), nombre: nombreJugador(jugador) } : null,
       organizacion: org ? { id: String(org._id), nombre: org.nombre } : null,
       temporada: temp ? { id: String(temp._id), nombre: temp.nombre ?? null, competencia: temp.competencia?.nombre ?? null } : null,
+      sede: sedeMap.get(r.sede) ? { id: String(r.sede), nombre: sedeMap.get(r.sede).nombre, direccion: sedeMap.get(r.sede).direccion ?? null } : null,
     };
   });
   return solicitudes;

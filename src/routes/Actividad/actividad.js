@@ -73,6 +73,34 @@ router.get('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
   }
 });
 
+/**
+ * GET /api/actividades/publicas?sede=<id>&organizacion=<id>&tipo=<tipo>&desde=<iso>&hasta=<iso>
+ * Sin sesión: lo que ve cualquiera en Public (ej. la página de una sede). Sólo las marcadas como
+ * públicas, sin la lista de jugadores anotados ni datos internos. Va antes de '/:id'.
+ */
+router.get('/publicas', async (req, res) => {
+  try {
+    const { sede, organizacion, tipo, desde, hasta } = req.query;
+    const filtro = { visibilidadPublica: { $ne: false } };
+    if (sede) filtro.sede = sede;
+    if (organizacion) filtro.organizacion = organizacion;
+    if (tipo) filtro.tipo = tipo;
+    if (desde || hasta) {
+      filtro.fechaInicio = {};
+      if (desde) filtro.fechaInicio.$gte = new Date(desde);
+      if (hasta) filtro.fechaInicio.$lte = new Date(hasta);
+    }
+    const actividades = await Actividad.find(filtro)
+      .select('-jugadores -creadoPor -administradores')
+      .sort({ fechaInicio: 1 })
+      .limit(200)
+      .lean();
+    res.json(actividades);
+  } catch (error) {
+    res.status(500).json({ error: 'Error al obtener actividades' });
+  }
+});
+
 // Obtener actividad por ID
 /**
  * @swagger

@@ -217,5 +217,14 @@ export const tiposSolicitudMeta = {
     camposCriticos: ['jugadorId'],
     rolesAprobadores: ['adminSistema', 'adminJugador'],
   },
+  // Un equipo u organización reclama ser dueño de una sede. `entidad` = la sede;
+  // datosPropuestos: { reclamaPara: 'equipo' | 'organizacion', equipoId? | organizacionId? }.
+  // La aprueban los admins actuales de la sede (y del dueño, si tiene): la sede se autoadministra.
+  // Si nadie la administra, cae en los admins de Overtime.
+  'sede-reclamar': {
+    requiereDobleConfirmacion: false,
+    camposCriticos: ['reclamaPara'],
+    rolesAprobadores: ['adminSede'],
+  },
   // Agregá más tipos si necesitás
 };

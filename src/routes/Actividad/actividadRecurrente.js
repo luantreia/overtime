@@ -45,6 +45,26 @@ router.get('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
   }
 });
 
+/**
+ * GET /api/actividades-recurrentes/publicas?sede=<id>&organizacion=<id>
+ * Sin sesión: lo que ve cualquiera en Public (ej. la página de una sede). Sólo las marcadas como
+ * públicas y sin datos internos (creadores, administradores). Va antes de '/:id'.
+ */
+router.get('/publicas', async (req, res) => {
+  try {
+    const filtro = { visibilidadPublica: { $ne: false } };
+    if (req.query.sede) filtro.sede = req.query.sede;
+    if (req.query.organizacion) filtro.organizacion = req.query.organizacion;
+    const plantillas = await ActividadRecurrente.find(filtro)
+      .select('-creadoPor -administradores')
+      .sort({ diaSemana: 1, horaInicio: 1 })
+      .lean();
+    res.json(plantillas);
+  } catch (error) {
+    res.status(500).json({ error: 'Error al obtener actividades recurrentes' });
+  }
+});
+
 // Obtener plantilla por ID
 /**
  * @swagger
