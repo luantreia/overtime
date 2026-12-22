@@ -585,9 +585,11 @@ router.get('/', async (req, res) => {
     const query = {};
 
     if (search) {
-      const regex = regexBusqueda(search);
+      // Se puede buscar por nombre o por tag. Un @ inicial ("@sofia") se ignora.
+      const regex = regexBusqueda(String(search).replace(/^\s*@/, ''));
       query.$or = [
         { nombre: regex },
+        { tag: regex },
         { alias: regex },
         { dni: regex }
       ];
