@@ -1,7 +1,12 @@
 // Chequeo de anomalías: SOLO LECTURA. No escribe en la base.
 // Uso: node -r dotenv/config scripts/chequeoAnomalias.js [--umbral-horas=168]
 // Imprime JSON a stdout. Código de salida 1 si hay anomalías (apto para CI, no conectado a ci.yml).
-// Umbral por defecto: 168 h (7 días, criterio de cerrarPartidosColgados.js). El informe 33 propone 6 h: pendiente.
+// Umbral de "partido colgado" (en_juego sin actividad):
+//   - Valor actual por defecto: 168 h (7 días), igual que cerrarPartidosColgados.js.
+//   - El informe 33 propone 6 h. Ese cambio NO está decidido: no se modificó el valor.
+//   - Cómo cambiarlo: pasar el parámetro por línea de comando, p. ej. --umbral-horas=6.
+//     No hay variable de entorno para esto. Valor inválido (no numérico o <= 0) → sale con código 2.
+//   - El script no está conectado a CI (.github/workflows/ci.yml); se corre a mano.
 import mongoose from 'mongoose';
 import Partido from '../src/models/Partido/Partido.js';
 import { chequearPartidos } from '../src/utils/reglasAnomalias.js';
