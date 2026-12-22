@@ -59,3 +59,18 @@ describe('normalizarTag', () => {
     expect(normalizarTag('  Sofia.G ')).toBe('sofia.g');
   });
 });
+
+describe('recorte sin partir palabras', () => {
+  test('no corta a mitad de palabra', () => {
+    expect(baseDesdeNombre('Mathias Lopez Acosta')).toBe('mathias.lopez');
+  });
+  test('corta en el último punto que entra', () => {
+    expect(baseDesdeNombre('Juan Bautista Muñoz')).toBe('juan.bautista');
+    expect(baseDesdeNombre('Andrómeda Zoe Modrego')).toBe('andromeda.zoe');
+  });
+  test('una sola palabra muy larga se corta a la fuerza', () => {
+    const base = baseDesdeNombre('Maximilianoalejandrofernandezdelatorre');
+    expect(base.length).toBe(18);
+    expect(tagValido(base)).toBe(true);
+  });
+});

@@ -33,7 +33,24 @@ export function baseDesdeNombre(nombre) {
 
   let base = limpio || TAG_BASE_FALLBACK;
   if (base.length < TAG_MIN) base = `${base}.${TAG_BASE_FALLBACK}`;
-  return base.slice(0, TAG_MAX - 2).replace(/[._]+$/g, '');
+  return recortarEnPalabra(base, TAG_MAX - 2);
+}
+
+/**
+ * Corta la base sin partir palabras: toma palabras completas (separadas por punto) mientras
+ * entren en `max`. Si la primera palabra sola no entra, la corta a la fuerza.
+ */
+function recortarEnPalabra(base, max) {
+  if (base.length <= max) return base;
+  const partes = base.split('.');
+  let salida = '';
+  for (const parte of partes) {
+    const candidato = salida ? `${salida}.${parte}` : parte;
+    if (candidato.length > max) break;
+    salida = candidato;
+  }
+  if (!salida) salida = base.slice(0, max);
+  return salida.replace(/[._]+$/g, '');
 }
 
 /**
