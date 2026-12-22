@@ -202,7 +202,7 @@ router.get('/', async (req, res) => {
           path: 'jugadorEquipo',
           populate: {
             path: 'jugador',
-            select: 'nombre alias foto genero',
+            select: 'nombre tag alias foto genero',
           },
         },
       })
@@ -281,7 +281,7 @@ router.get('/opciones', verificarToken, cargarRolDesdeBD, async (req, res) => {
     const lista = await JugadorTemporada.find({ participacionTemporada })
       .populate({
         path: 'jugadorEquipo',
-        populate: { path: 'jugador', select: 'nombre alias foto nacionalidad' }
+        populate: { path: 'jugador', select: 'nombre tag alias foto nacionalidad' }
       })
       .lean();
 

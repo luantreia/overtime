@@ -130,7 +130,7 @@ export async function agregarContexto(solicitudes) {
           .lean()
       : [],
     buscar(Equipo, unicos(refs.map(equipoDe)), 'nombre'),
-    buscar(Jugador, unicos(refs.map(jugadorDe)), 'nombre alias'),
+    buscar(Jugador, unicos(refs.map(jugadorDe)), 'nombre tag alias'),
     buscar(Organizacion, juntar('organizacion'), 'nombre'),
     unicos(refs.map(temporadaDe)).length
       ? Temporada.find({ _id: { $in: unicos(refs.map(temporadaDe)) } }).select('nombre competencia').populate('competencia', 'nombre').lean()

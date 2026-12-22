@@ -183,7 +183,7 @@ router.get('/', async (req, res) => {
     if (equipo) filtro.equipo = equipo;
 
     const relaciones = await JugadorEquipo.find(filtro)
-      .populate('jugador', 'nombre alias genero foto') // Added foto
+      .populate('jugador', 'nombre tag alias genero foto') // Added foto
       .populate('equipo', 'nombre escudo')
       .lean();
 
@@ -301,7 +301,7 @@ router.post('/', verificarToken, cargarRolDesdeBD, puedeCrearRelacionJugadorEqui
     
     // Devolver poblado
     const poblado = await JugadorEquipo.findById(relacion._id)
-      .populate('jugador', 'nombre alias genero')
+      .populate('jugador', 'nombre tag alias genero')
       .populate('equipo', 'nombre escudo');
 
     res.status(201).json(poblado);
@@ -445,7 +445,7 @@ router.get('/opciones', verificarToken, cargarRolDesdeBD, async (req, res) => {
       }
 
       const jugadoresDisponibles = await Jugador.find(filtrosJugador)
-        .select('nombre alias foto nacionalidad')
+        .select('nombre tag alias foto nacionalidad')
         .sort({ nombre: 1 })
         .limit(50)
         .lean();
@@ -591,7 +591,7 @@ router.get('/:id', validarObjectId, verificarToken, async (req, res) => {
     const { id } = req.params;
 
     const relacion = await JugadorEquipo.findById(id)
-      .populate('jugador', 'nombre alias creadoPor administradores')
+      .populate('jugador', 'nombre tag alias creadoPor administradores')
       .populate('equipo', 'nombre escudo creadoPor administradores')
       .lean();
 

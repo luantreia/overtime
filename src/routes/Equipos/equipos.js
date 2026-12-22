@@ -733,7 +733,7 @@ router.get('/:id/categorias', validarObjectId, async (req, res) => {
       })
       .populate({
         path: 'jugador',
-        select: 'nombre alias foto',
+        select: 'nombre tag alias foto',
       })
       .lean();
 

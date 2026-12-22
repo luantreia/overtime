@@ -40,7 +40,7 @@ router.get('/lobbies', async (req, res) => {
     const filter = all === 'true' ? {} : { status: { $in: ['open', 'full', 'playing'] } };
     
     const lobbies = await Lobby.find(filter)
-      .populate('players.player', 'nombre alias foto')
+      .populate('players.player', 'nombre tag alias foto')
       .sort({ scheduledDate: -1 });
     res.json(lobbies);
   } catch (error) {
@@ -103,8 +103,8 @@ router.post('/lobbies', verificarToken, async (req, res) => {
 router.get('/lobbies/:id', validarObjectId, async (req, res) => {
   try {
     const lobby = await Lobby.findById(req.params.id)
-      .populate('players.player', 'nombre alias foto')
-      .populate('officials.player', 'nombre alias foto')
+      .populate('players.player', 'nombre tag alias foto')
+      .populate('officials.player', 'nombre tag alias foto')
       .lean();
     
     if (!lobby) return res.status(404).json({ message: 'Lobby no encontrado' });

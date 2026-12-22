@@ -207,7 +207,7 @@ router.get('/', async (req, res) => {
           path: 'jugadorEquipo',
           populate: {
             path: 'jugador',
-            select: 'nombre alias foto',
+            select: 'nombre tag alias foto',
           },
         },
       })
@@ -291,7 +291,7 @@ router.get('/opciones', verificarToken, cargarRolDesdeBD, async (req, res) => {
         path: 'jugadorTemporada',
         populate: {
           path: 'jugadorEquipo',
-          populate: { path: 'jugador', select: 'nombre alias foto nacionalidad' }
+          populate: { path: 'jugador', select: 'nombre tag alias foto nacionalidad' }
         }
       })
       .lean();

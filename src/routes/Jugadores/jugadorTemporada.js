@@ -221,7 +221,7 @@ router.get('/', async (req, res) => {
         path: 'jugadorEquipo',
         populate: {
           path: 'jugador',
-          select: 'nombre alias genero foto',
+          select: 'nombre tag alias genero foto',
         },
       })
       .lean();
@@ -304,7 +304,7 @@ router.get('/opciones', verificarToken, cargarRolDesdeBD, async (req, res) => {
     if (condicionesFecha.length) filtroJE.$and = condicionesFecha;
 
     let queryJE = JugadorEquipo.find(filtroJE)
-      .populate('jugador', 'nombre alias foto nacionalidad genero')
+      .populate('jugador', 'nombre tag alias foto nacionalidad genero')
       .sort({ 'jugador.nombre': 1 })
       .lean();
     const lista = await queryJE;

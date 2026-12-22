@@ -1465,7 +1465,7 @@ router.post('/:id/invitaciones', verificarToken, esAdminDeEntidad(Jugador, 'juga
 router.get('/invitaciones/:token', async (req, res) => {
   try {
     const invitacion = await InvitacionJugador.findOne({ tokenHash: hashToken(req.params.token) })
-      .populate('jugador', 'nombre alias foto perfilReclamado');
+      .populate('jugador', 'nombre tag alias foto perfilReclamado');
 
     if (!invitacion) {
       return res.status(404).json({ message: 'Invitación no encontrada' });
