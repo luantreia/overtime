@@ -13,9 +13,9 @@ describe('baseDesdeNombre', () => {
   test('nombre muy corto se completa para llegar a 3 caracteres', () => {
     expect(baseDesdeNombre('Al').length).toBeGreaterThanOrEqual(3);
   });
-  test('nunca supera 18 caracteres en la base (deja lugar al sufijo numérico)', () => {
+  test('nunca supera 22 caracteres en la base (deja lugar al sufijo numérico)', () => {
     const base = baseDesdeNombre('Maximiliano Alejandro Fernández de la Torre');
-    expect(base.length).toBeLessThanOrEqual(18);
+    expect(base.length).toBeLessThanOrEqual(22);
     expect(tagValido(base)).toBe(true);
   });
 });
@@ -27,7 +27,7 @@ describe('tagValido', () => {
     ['dt_norte', true],
     ['abc', true],
     ['ab', false],
-    ['a'.repeat(21), false],
+    ['a'.repeat(25), false],
     ['Sofia', false],
     ['sofia gonzalez', false],
     ['.sofia', false],
@@ -62,15 +62,15 @@ describe('normalizarTag', () => {
 
 describe('recorte sin partir palabras', () => {
   test('no corta a mitad de palabra', () => {
-    expect(baseDesdeNombre('Mathias Lopez Acosta')).toBe('mathias.lopez');
+    expect(baseDesdeNombre('Mathias Lopez Acosta')).toBe('mathias.lopez.acosta');
   });
   test('corta en el último punto que entra', () => {
-    expect(baseDesdeNombre('Juan Bautista Muñoz')).toBe('juan.bautista');
-    expect(baseDesdeNombre('Andrómeda Zoe Modrego')).toBe('andromeda.zoe');
+    expect(baseDesdeNombre('Juan Bautista Muñoz')).toBe('juan.bautista.munoz');
+    expect(baseDesdeNombre('Andrómeda Zoe Modrego')).toBe('andromeda.zoe.modrego');
   });
   test('una sola palabra muy larga se corta a la fuerza', () => {
     const base = baseDesdeNombre('Maximilianoalejandrofernandezdelatorre');
-    expect(base.length).toBe(18);
+    expect(base.length).toBe(22);
     expect(tagValido(base)).toBe(true);
   });
 });

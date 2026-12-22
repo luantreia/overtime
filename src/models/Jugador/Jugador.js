@@ -11,7 +11,7 @@ const jugadorSchema = new Schema({
     type: String,
     trim: true,
     lowercase: true,
-    validate: { validator: (v) => v == null || tagValido(v), message: 'Tag inválido: 3 a 20 caracteres, letras, números, punto o guion bajo' },
+    validate: { validator: (v) => v == null || tagValido(v), message: 'Tag inválido: 3 a 24 caracteres, letras, números, punto o guion bajo' },
   },
   alias: { type: String },
   genero: { type: String, enum: ['masculino', 'femenino', 'otro'], default: 'otro' },

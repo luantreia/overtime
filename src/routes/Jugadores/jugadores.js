@@ -145,7 +145,7 @@ router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
     // En ese caso se omite el chequeo de duplicado y el jugador queda sin userId (reclamable).
     const tagNuevo = tag === undefined || tag === null || tag === '' ? undefined : normalizarTag(tag);
     if (tagNuevo !== undefined) {
-      if (!tagValido(tagNuevo)) return res.status(400).json({ message: 'Tag inválido: 3 a 20 caracteres, letras, números, punto o guion bajo', codigo: 'TAG_INVALIDO' });
+      if (!tagValido(tagNuevo)) return res.status(400).json({ message: 'Tag inválido: 3 a 24 caracteres, letras, números, punto o guion bajo', codigo: 'TAG_INVALIDO' });
       if (await tagEnUso(Jugador, tagNuevo)) return res.status(409).json({ message: 'Ese tag ya lo usa otro jugador', codigo: 'TAG_EN_USO' });
     }
 
@@ -1083,7 +1083,7 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, permitirCa
 
     if (tag !== undefined) {
       const nuevo = normalizarTag(tag);
-      if (!tagValido(nuevo)) return res.status(400).json({ message: 'Tag inválido: 3 a 20 caracteres, letras, números, punto o guion bajo', codigo: 'TAG_INVALIDO' });
+      if (!tagValido(nuevo)) return res.status(400).json({ message: 'Tag inválido: 3 a 24 caracteres, letras, números, punto o guion bajo', codigo: 'TAG_INVALIDO' });
       if (await tagEnUso(Jugador, nuevo, jugador._id)) return res.status(409).json({ message: 'Ese tag ya lo usa otro jugador', codigo: 'TAG_EN_USO' });
       jugador.tag = nuevo;
     }

@@ -1,12 +1,12 @@
 // Tag de jugador: identificador único, parecido al nombre de usuario de Instagram.
 // El nombre puede repetirse (hay dos "Sofía González"); el tag no.
 //
-// Formato: 3 a 20 caracteres, minúsculas, letras sin acentos, números, punto y guion bajo.
+// Formato: 3 a 24 caracteres, minúsculas, letras sin acentos, números, punto y guion bajo.
 // Debe empezar y terminar con letra o número, y no tiene puntos seguidos.
 // Ejemplos: sofia.gonzalez, sofia.gonzalez2, dt_norte.
 
 export const TAG_MIN = 3;
-export const TAG_MAX = 20;
+export const TAG_MAX = 24;
 const TAG_BASE_FALLBACK = 'jugador';
 
 const REGEX_TAG = /^[a-z0-9](?:[a-z0-9._]*[a-z0-9])?$/;
