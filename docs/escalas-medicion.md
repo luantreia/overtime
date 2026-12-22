@@ -4,9 +4,9 @@ Qué operaciones son válidas sobre cada campo (teoría de la medición). Regla:
 
 | Campo | Ubicación | Escala | Operaciones válidas | Notas |
 |---|---|---|---|---|
-| `modalidad` | `src/models/Competencia/Competencia.js:13` (`Foam`, `Cloth`) | Nominal | Conteo, moda, igualdad | No promediar ni ordenar. |
-| `categoria` | `src/models/Competencia/Competencia.js:20` (`Masculino`, `Femenino`, `Mixto`, `Libre`) | Nominal | Conteo, moda, igualdad | No promediar. |
-| `estado` (Partido, Competencia) | `src/models/Partido/Partido.js`, `src/models/Competencia/Competencia.js` | Nominal | Conteo, igualdad | Valores válidos solo los del enum. |
+| `modalidad` | `src/models/Competencia/Competencia.js:15` (`Foam`, `Cloth`) | Nominal | Conteo, moda, igualdad | No promediar ni ordenar. |
+| `categoria` | `src/models/Competencia/Competencia.js:22` (`Masculino`, `Femenino`, `Mixto`, `Libre`) | Nominal | Conteo, moda, igualdad | No promediar. |
+| `estado` (Partido, Competencia) | `src/models/Partido/Partido.js:113`, `src/models/Competencia/Competencia.js:41` | Nominal | Conteo, igualdad | Valores válidos solo los del enum. |
 | `criteriosDesempate` | `src/models/Competencia/Fase.js:43` | Ordinal | Orden de prioridad | El orden importa; no es distancia. Lo usa `src/services/StandingsService.js` en orden estricto. |
 | `rating` (ELO) | `src/models/Jugador/PlayerRating.js`, `src/services/ratingService.js:11` | Intervalo (implícito) | Diferencias, promedio | Una diferencia de 400 implica probabilidad 10:1 solo por construcción del modelo; no es una medición absoluta de habilidad. |
 | `sets` ganados, `puntos`, eliminaciones | Agregados en `src/utils/estadisticasAggregator.js` | Razón | Suma, promedio, tasa | Cero significa ausencia real. |
@@ -16,4 +16,4 @@ Qué operaciones son válidas sobre cada campo (teoría de la medición). Regla:
 ## Hallazgos de revisión (sin cambios de comportamiento)
 
 - No hay promedios sobre `modalidad`, `categoria` ni criterios de desempate.
-- `src/routes/ranked.js:1399` define `avg` que devuelve la suma y no el promedio (`arr.length && arr.reduce(...)`). Es un error de implementación fuera del alcance de este informe: queda en BACKLOG.md.
+- `src/routes/ranked.js:1399` define `avg` que devuelve la suma y no el promedio (`arr.length && arr.reduce(...)`). Es un error de implementación fuera del alcance de este informe: queda registrado en `informes-implementacion/BACKLOG.md` (fuera de este repo).
