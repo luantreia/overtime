@@ -75,6 +75,7 @@ export type JugadorTemporadaEstado = 'aceptado' | 'baja' | 'suspendido';
 export type JugadorTemporadaRol = 'jugador' | 'entrenador';
 export type KarmaLogType = 'positive' | 'negative' | 'no-show' | 'fair-play' | 'mvp';
 export type Lado = 'local' | 'visitante';
+export type Llave = 'ganadores' | 'perdedores' | 'gran_final';
 export type LobbyBallType = 'Foam' | 'Cloth';
 export type LobbyCategoria = 'Masculino' | 'Femenino' | 'Mixto' | 'Libre';
 export type LobbyGenderPolicy = 'open' | 'male' | 'female' | 'mixed';
@@ -96,6 +97,7 @@ export type ParticipacionTemporadaEstado = 'activo' | 'baja' | 'expulsado';
 export type PartidoCategoria = 'Masculino' | 'Femenino' | 'Mixto' | 'Libre';
 export type PartidoEstado = 'programado' | 'en_juego' | 'finalizado' | 'suspendido' | 'cancelado';
 export type PartidoEtapa = 'treintaidosavos' | 'dieciseisavos' | 'octavos' | 'cuartos' | 'semifinal' | 'final' | 'tercer_puesto' | 'repechaje' | 'otro';
+export type PartidoLlave = 'ganadores' | 'perdedores' | 'gran_final';
 export type PartidoLocal = 'rojo' | 'azul';
 export type PartidoModalidad = 'Foam' | 'Cloth';
 export type PartidoModoEstadisticas = 'automatico' | 'manual';
@@ -112,6 +114,7 @@ export type PropuestaIngestaEstado = 'propuesta' | 'aprobada' | 'rechazada' | 'c
 export type PropuestaIngestaTipo = 'organizacion' | 'competencia' | 'temporada' | 'fase' | 'equipo' | 'jugador' | 'jugadorEquipo' | 'partido';
 export type SetPartidoEstadoSet = 'en_juego' | 'finalizado';
 export type SetPartidoGanadorSet = 'local' | 'visitante' | 'empate' | 'pendiente';
+export type Slot = 'local' | 'visitante';
 export type SolicitudEdicionEstado = 'pendiente' | 'aceptado' | 'rechazado' | 'cancelado';
 export type SolicitudEdicionTipo = 'jugador-equipo-editar' | 'jugador-equipo-crear' | 'jugador-equipo-eliminar' | 'contratoEquipoCompetencia' | 'participacion-temporada-crear' | 'participacion-temporada-actualizar' | 'participacion-temporada-eliminar' | 'jugador-temporada-crear' | 'jugador-temporada-actualizar' | 'jugador-temporada-eliminar' | 'resultadoPartido' | 'editarPartidoCompetencia' | 'editarPartidoVideo' | 'resultadoSet' | 'estadisticasJugadorSet' | 'estadisticasJugadorPartido' | 'estadisticasEquipoPartido' | 'estadisticasEquipoSet' | 'estadisticas-set-propuesta' | 'estadisticas-partido-propuesta' | 'estadisticasJugadorSet-lote' | 'planilla-equipo-oficializacion' | 'usuario-crear-jugador' | 'usuario-crear-equipo' | 'usuario-crear-organizacion' | 'usuario-solicitar-admin-jugador' | 'usuario-solicitar-admin-equipo' | 'usuario-solicitar-admin-organizacion' | 'jugador-claim';
 export type TargetRole = 'host' | 'rivalCaptain' | 'official';
@@ -831,7 +834,22 @@ export interface Partido {
   grupo: string | null;
   division: string | null;
   jornada: string | null;
+  llave: PartidoLlave | null;
+  ronda: number | null;
   posicionBracket: number;
+  condicional: boolean;
+  avanzaGanadorA: {
+    llave: Llave;
+    ronda: number;
+    posicion: number;
+    slot: Slot;
+    } | null;
+  avanzaPerdedorA: {
+    llave: Llave;
+    ronda: number;
+    posicion: number;
+    slot: Slot;
+    } | null;
   nombrePartido?: string;
   videoUrl: string;
   videos: Array<{

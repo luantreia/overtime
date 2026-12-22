@@ -2,6 +2,14 @@ import mongoose from 'mongoose';
 import { videoPartidoSchema, relojEnVivoSchema, ventanaPartidoSchema } from './tiempoVideo.js';
 const Schema = mongoose.Schema;
 
+// A dónde avanza el ganador o el perdedor de un partido de llave (doble eliminación).
+const enlaceBracketSchema = new Schema({
+  llave: { type: String, enum: ['ganadores', 'perdedores', 'gran_final'], required: true },
+  ronda: { type: Number, required: true },
+  posicion: { type: Number, required: true },
+  slot: { type: String, enum: ['local', 'visitante'], required: true },
+}, { _id: false });
+
 const PartidoSchema = new Schema({
   competencia: { type: Schema.Types.ObjectId, ref: 'Competencia' },
   temporada: { type: Schema.Types.ObjectId, ref: 'Temporada' },
@@ -16,6 +24,14 @@ const PartidoSchema = new Schema({
   grupo: { type: String, default: null },
   division: { type: String, default: null },
   jornada: { type: String, trim: true, default: null }, // ej. "5ª Fecha" — agrupa partidos de una fecha de liga sin importar cuántas competencias jueguen ese día
+
+  // Llave de doble eliminación (ver utils/generarDobleEliminacion.js). Null en los demás formatos.
+  llave: { type: String, enum: ['ganadores', 'perdedores', 'gran_final'], default: null },
+  ronda: { type: Number, default: null },
+  posicionBracket: { type: Number, default: null },
+  condicional: { type: Boolean, default: false },
+  avanzaGanadorA: { type: enlaceBracketSchema, default: null },
+  avanzaPerdedorA: { type: enlaceBracketSchema, default: null },
 
   // Posición en la llave/bracket (0, 1, 2, 3...) para mantener orden de ramas
   posicionBracket: { type: Number, default: 0 },
