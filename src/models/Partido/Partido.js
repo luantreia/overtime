@@ -120,6 +120,7 @@ const PartidoSchema = new Schema({
   isRanked: { type: Boolean, default: false },
   rankedMeta: {
     applied: { type: Boolean, default: false },
+    appliedAt: { type: Date },
     modalidad: { type: String },
     categoria: { type: String },
     teamColors: {
@@ -493,6 +494,7 @@ PartidoSchema.post('save', async function () {
       this.rankedMeta = this.rankedMeta || {};
       this.rankedMeta.snapshot = finalSnapshot;
       this.rankedMeta.applied = true;
+      this.rankedMeta.appliedAt = new Date();
       const ratingDeltas = (finalSnapshot?.players || []).map(p => ({ 
         player: p.playerId, 
         delta: Math.round(p.delta * 10) / 10 
@@ -504,6 +506,7 @@ PartidoSchema.post('save', async function () {
         { 
           $set: { 
             'rankedMeta.applied': true,
+            'rankedMeta.appliedAt': this.rankedMeta.appliedAt,
             'rankedMeta.snapshot': finalSnapshot,
             'ratingDeltas': ratingDeltas
           } 

@@ -1442,7 +1442,19 @@ router.post('/match/:id/revert', permisoPartido, async (req, res) => {
   try {
     const partidoId = req.params.id;
     const { revertRankedResult } = await import('../services/ratingService.js');
-    
+
+    // Ventana de 5 minutos (DECISIONES.md): pasado ese plazo, el resultado ya no se revierte.
+    const VENTANA_REVERT_MS = 5 * 60 * 1000;
+    const previo = await Partido.findById(partidoId).select('rankedMeta').lean();
+    const aplicadoEn = previo?.rankedMeta?.appliedAt;
+    if (previo?.rankedMeta?.applied && (!aplicadoEn || Date.now() - new Date(aplicadoEn).getTime() > VENTANA_REVERT_MS)) {
+      return res.status(409).json({
+        error: 'La ventana para revertir el resultado (5 minutos) ya cerró',
+        codigo: 'REVERT_VENTANA_CERRADA',
+        detalle: { aplicadoEn: aplicadoEn ?? null, ventanaMs: VENTANA_REVERT_MS },
+      });
+    }
+
     await revertRankedResult({ partidoId });
     
     // If partido exists, unmark it as applied
