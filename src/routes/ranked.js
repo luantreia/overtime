@@ -15,6 +15,12 @@ import { recalculateGlobalRanking } from '../services/maintenanceService.js';
 import verificarToken from '../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
 import { hasCompetenciaPermission } from '../services/competenciaPermissionService.js';
+import {
+  acumularHistorial,
+  validarIdHistorial,
+  parsearLimiteHistorial,
+  recortarHistorial,
+} from '../utils/historialRating.js';
 
 const router = express.Router();
 
@@ -1713,6 +1719,42 @@ router.post('/cleanup-ghosts', permisoRatingsBody, async (req, res) => {
     res.json({ ok: true, deletedCount: result.deletedCount });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Serie temporal de rating del jugador: deltas de partidos finalizados (ver informe 30).
+// Limitación: no contempla reversiones de partidos; ver utils/historialRating.js.
+// Query `limite` (default 100, máximo 500): devuelve los últimos N puntos de la serie.
+// Costo: la consulta usa el índice multikey `ratingDeltas.player` (Partido.js); el límite
+// acota la respuesta, no el número de partidos leídos (el acumulado necesita la serie completa).
+router.get('/jugadores/:id/historial', async (req, res) => {
+  const { id } = req.params;
+  const errorId = validarIdHistorial(id);
+  if (errorId) {
+    return res.status(400).json({ error: 'id de jugador inválido', ...errorId });
+  }
+  const parametroLimite = parsearLimiteHistorial(req.query.limite);
+  if (parametroLimite.codigo) {
+    return res.status(400).json({ error: 'limite inválido: entero entre 1 y 500', ...parametroLimite });
+  }
+  try {
+    const partidos = await Partido.find(
+      { 'ratingDeltas.player': id },
+      { fecha: 1, ratingDeltas: 1 }
+    ).lean();
+    const entradas = [];
+    for (const p of partidos) {
+      for (const d of p.ratingDeltas || []) {
+        if (String(d.player) === String(id)) entradas.push({ fecha: p.fecha, delta: d.delta });
+      }
+    }
+    const serie = acumularHistorial(entradas);
+    const historial = recortarHistorial(serie, parametroLimite.limite);
+    res.json({ historial, total: serie.length, limite: parametroLimite.limite });
+  } catch (err) {
+    // No se devuelve el mensaje interno al cliente. reportarError no existe en el backend: solo se loguea.
+    console.error('[ranked] historial de jugador', id, err);
+    res.status(500).json({ error: 'Error interno al obtener el historial', codigo: 'ERROR_INTERNO', detalle: null });
   }
 });
 
