@@ -1,4 +1,5 @@
 import logger from '../utils/logger.js';
+import { reportarError } from '../utils/errorReporting.js';
 
 // Formato de error único del backend (DECISIONES.md, "API y estados"):
 //   { error: string, codigo: string, detalle: any | null }
@@ -20,16 +21,20 @@ export const errorHandler = (err, req, res, next) => {
   err.statusCode = err.statusCode || 500;
   err.message = err.message || 'Error interno del servidor';
 
-  // Log error details
-  logger.error({
-    message: err.message,
+  const contexto = {
     statusCode: err.statusCode,
-    stack: err.stack,
     path: req.path,
     method: req.method,
     ip: req.ip,
     user: req.user?.uid || 'anonymous',
-  });
+  };
+
+  // Errores 500: se reportan (logger y, si hay SENTRY_DSN, Sentry). El resto, solo log.
+  if (err.statusCode >= 500) {
+    reportarError(err, contexto);
+  } else {
+    logger.error({ message: err.message, ...contexto });
+  }
 
   // Mongoose validation error
   if (err.name === 'ValidationError') {
