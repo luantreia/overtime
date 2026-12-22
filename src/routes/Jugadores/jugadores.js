@@ -1056,21 +1056,21 @@ router.get('/:id/competencias', validarObjectId, async (req, res) => {
  *       500:
  *         description: Error del servidor al actualizar el jugador
  */
-// El dueño de una ficha reclamada puede cambiar su propio tag y nada más.
-// Cualquier otro cambio, o cualquier cambio de quien no es dueño, sigue por esAdminDeEntidad.
-const permitirCambioTagAlDueno = async (req, res, next) => {
-  const campos = Object.keys(req.body || {});
-  if (campos.length > 0 && campos.every((c) => c === 'tag') && req.user?.uid) {
+// El dueño de una ficha reclamada puede editar sus datos (no los administradores).
+// Cualquier otro caso sigue por esAdminDeEntidad.
+const permitirEdicionAlDueno = async (req, res, next) => {
+  if (req.user?.uid) {
     const jugador = await Jugador.findById(req.params.id);
     if (jugador?.userId && jugador.userId === req.user.uid) {
       req.jugador = jugador;
+      req.esDuenoDeFicha = true;
       return next();
     }
   }
   return esAdminDeEntidad(Jugador, 'jugador')(req, res, next);
 };
 
-router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, permitirCambioTagAlDueno, async (req, res) => {
+router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, permitirEdicionAlDueno, async (req, res) => {
   try {
     const jugador = req.jugador; // ya validado por middleware
     const {
@@ -1095,7 +1095,8 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, permitirCa
     if (genero !== undefined) jugador.genero = genero;
     if (foto !== undefined) jugador.foto = foto;
     if (nacionalidad !== undefined) jugador.nacionalidad = nacionalidad;
-    if (administradores !== undefined && Array.isArray(administradores)) jugador.administradores = administradores;
+    // Solo un admin de la ficha (o un admin global) cambia los administradores.
+    if (!req.esDuenoDeFicha && administradores !== undefined && Array.isArray(administradores)) jugador.administradores = administradores;
 
     await jugador.save();
     res.status(200).json(jugador);
