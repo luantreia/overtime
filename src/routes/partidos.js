@@ -24,6 +24,7 @@ import { completarDuracionesEnSegundoPlano } from '../services/duracionesPartido
 import { fijarVideoPrincipal } from '../services/videoCatalogoService.js';
 import { cerrarVentanaEnVivo } from '../services/relojEnVivoService.js';
 import { enumInvalido, valoresEnum } from '../validators/queryEnums.js';
+import { validarTransicionPartido } from '../utils/transicionesPartido.js';
 
 
 const router = express.Router();
@@ -932,6 +933,17 @@ router.put(
       ];
 
       const objectIdCampos = ['fase', 'participacionFaseLocal', 'participacionFaseVisitante', 'competencia'];
+
+      if (Object.prototype.hasOwnProperty.call(req.body, 'estado')) {
+        const violacion = validarTransicionPartido(partido.estado, req.body.estado);
+        if (violacion) {
+          return res.status(409).json({
+            error: `Transición de estado no permitida: ${violacion.desde} → ${violacion.hacia}`,
+            codigo: 'TRANSICION_INVALIDA',
+            detalle: violacion,
+          });
+        }
+      }
 
       for (const campo of camposEditables) {
         if (Object.prototype.hasOwnProperty.call(req.body, campo)) {
