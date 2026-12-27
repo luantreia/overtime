@@ -10,6 +10,13 @@ describe('baseUrlApp: a qué app vuelven los links de los mails', () => {
     expect(baseUrlApp('http://localhost:3004/')).toBe('http://localhost:3004');
   });
 
+  test('acepta el dominio propio y sus subdominios, pero no imitaciones', () => {
+    expect(baseUrlApp('https://overtimedodgeball.com')).toBe('https://overtimedodgeball.com');
+    expect(baseUrlApp('https://manager.overtimedodgeball.com')).toBe('https://manager.overtimedodgeball.com');
+    expect(baseUrlApp('https://overtimedodgeball.com.evil.com')).toBe('https://overtime-dt.vercel.app');
+    expect(baseUrlApp('https://otra.overtimedodgeball.com')).toBe('https://overtime-dt.vercel.app');
+  });
+
   test('un origen ajeno no puede desviar el link', () => {
     expect(baseUrlApp('https://evil.com')).toBe('https://overtime-dt.vercel.app');
   });

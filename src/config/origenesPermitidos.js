@@ -18,6 +18,14 @@ export const origenesPermitidos = [
   'https://overtime-dodgeball.vercel.app', // legacy
   'https://overtime-ddyl.onrender.com', // el propio backend
   'https://overtime-partido.vercel.app',
+  // Dominio propio (Public va en la raíz)
+  'https://overtimedodgeball.com',
+  'https://www.overtimedodgeball.com',
+  'https://manager.overtimedodgeball.com',
+  'https://dt.overtimedodgeball.com',
+  'https://organizaciones.overtimedodgeball.com',
+  'https://partido.overtimedodgeball.com',
+  'https://admin.overtimedodgeball.com',
 ];
 
 const sinBarraFinal = (o) => String(o || '').trim().replace(/\/+$/, '');
