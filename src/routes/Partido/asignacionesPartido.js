@@ -6,7 +6,9 @@ import Usuario from '../../models/Usuario.js';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
-import { hasCompetenciaPermission, getCompetenciaIdFromFase } from '../../services/competenciaPermissionService.js';
+import Competencia from '../../models/Competencia/Competencia.js';
+import { hasCompetenciaPermission, getCompetenciaIdFromFase, puedeSumarGenteACompetencia } from '../../services/competenciaPermissionService.js';
+import { esAdminDeOrganizacion, getMiembroByUsuarioYOrganizacion } from '../../services/orgPermissionService.js';
 import { getAsignacionesVigentes } from '../../services/matchPermissionService.js';
 import {
   MATCH_MEMBER_ROLE_VALUES,
@@ -49,6 +51,19 @@ async function puedeAsignar(req, { partidoId, faseId }) {
   });
 
   return ok ? { ok: true, competenciaId } : { ok: false, motivo: 'No tenés permisos sobre esta competencia', status: 403 };
+}
+
+/**
+ * Sólo el admin suma gente: quien organiza una competencia reparte los partidos entre el staff ya
+ * cargado en la organización, pero no trae a alguien de afuera.
+ */
+async function esDelStaff(competenciaId, usuarioId) {
+  const competencia = await Competencia.findById(competenciaId).select('organizacion creadoPor administradores').lean();
+  if (!competencia?.organizacion) return false;
+  if ([competencia.creadoPor, ...(competencia.administradores || [])].some((a) => String(a) === String(usuarioId))) return true;
+  const organizacionId = String(competencia.organizacion);
+  if (await esAdminDeOrganizacion({ organizacionId, usuarioId: String(usuarioId) })) return true;
+  return (await getMiembroByUsuarioYOrganizacion(usuarioId, organizacionId))?.estado === 'activo';
 }
 
 /**
@@ -156,12 +171,21 @@ router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
     }
     if (!destinatarioId) return res.status(400).json({ error: 'Indicá usuarioId o email' });
 
+    const puedeTraerGente = await puedeSumarGenteACompetencia({
+      competenciaId: permiso.competenciaId, usuarioId: req.user.uid, rolGlobal: req.user.rol,
+    });
+    if (!puedeTraerGente && !(await esDelStaff(permiso.competenciaId, destinatarioId))) {
+      return res.status(403).json({ error: 'Esa persona no está en el staff de la organización. Pedile a quien la administra que la sume.' });
+    }
+
+    // La misma persona puede cumplir dos funciones en un partido, pero no dos veces la misma.
     const yaExiste = await AsignacionPartido.findOne({
       usuarioId: destinatarioId,
+      rol,
       estado: 'activa',
       ...(partido ? { partido } : { fase }),
     });
-    if (yaExiste) return res.status(400).json({ error: 'Esa persona ya tiene una asignación activa acá' });
+    if (yaExiste) return res.status(400).json({ error: 'Esa persona ya tiene ese rol acá' });
 
     const asignacion = new AsignacionPartido({
       usuarioId: destinatarioId,

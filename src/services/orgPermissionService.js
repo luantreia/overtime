@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import Organizacion from '../models/Organizacion.js';
 import MiembroOrganizacion from '../models/Organizacion/MiembroOrganizacion.js';
 import { orgPermissionImplies, mergeOrgPermissions } from '../constants/orgPermissions.js';
+import { rolesDe } from '../utils/rolesDeMiembro.js';
 
 const { Types } = mongoose;
 
@@ -22,13 +23,16 @@ export async function hasOrgPermission({ organizacionId, usuarioId, rolGlobal, p
     organizacion: organizacionId,
     usuarioId: String(usuarioId),
     estado: 'activo',
-  }).select('rol permisos').lean();
+  }).select('rol roles permisos').lean();
 
   if (!miembro) return false;
 
-  const permisos = mergeOrgPermissions(miembro.rol, miembro.permisos || []);
+  const permisos = mergeOrgPermissions(rolesDe(miembro), miembro.permisos || []);
   return orgPermissionImplies(permisos, permission);
 }
+
+/** Admin de la organización: hace todo y es el único que suma o saca gente. */
+export const esAdminDeOrganizacion = (datos) => hasOrgPermission({ ...datos, permission: 'org.*' });
 
 export async function getOrganizacionIdFromMiembroOrganizacion(miembroId) {
   if (!miembroId || !Types.ObjectId.isValid(miembroId)) return null;

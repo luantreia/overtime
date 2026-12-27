@@ -6,6 +6,7 @@ import EstadisticasJugadorSet from '../models/Jugador/EstadisticasJugadorSet.js'
 import EstadisticasJugadorPartido from '../models/Jugador/EstadisticasJugadorPartido.js';
 import EstadisticasJugadorPartidoManual from '../models/Jugador/EstadisticasJugadorPartidoManual.js';
 import { permissionImplies, mergePermissions } from '../constants/teamPermissions.js';
+import { rolesDe } from '../utils/rolesDeMiembro.js';
 
 const { Types } = mongoose;
 
@@ -25,11 +26,11 @@ export async function hasTeamPermission({ equipoId, usuarioId, rolGlobal, permis
     equipo: equipoId,
     usuarioId: String(usuarioId),
     estado: 'activo',
-  }).select('rol permisos').lean();
+  }).select('rol roles permisos').lean();
 
   if (!miembro) return false;
 
-  const permisos = mergePermissions(miembro.rol, miembro.permisos || []);
+  const permisos = mergePermissions(rolesDe(miembro), miembro.permisos || []);
   return permissionImplies(permisos, permission);
 }
 

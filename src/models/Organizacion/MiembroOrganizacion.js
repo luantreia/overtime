@@ -1,5 +1,7 @@
 // models/Organizacion/MiembroOrganizacion.js
 import mongoose from 'mongoose';
+import { ORG_MEMBER_ROLE_VALUES } from '../../constants/orgPermissions.js';
+import { sincronizarRoles } from '../../utils/rolesDeMiembro.js';
 
 const miembroOrganizacionSchema = new mongoose.Schema({
   organizacion: { 
@@ -14,9 +16,11 @@ const miembroOrganizacionSchema = new mongoose.Schema({
   },
   rol: { 
     type: String, 
-    enum: ['presidente', 'secretario', 'tesorero', 'delegado', 'arbitro', 'coordinador', 'staff'],
+    enum: ORG_MEMBER_ROLE_VALUES,
     required: true 
   },
+  // Todos los roles de la persona; `rol` es el primero (ver utils/rolesDeMiembro.js).
+  roles: [{ type: String, enum: ORG_MEMBER_ROLE_VALUES }],
   permisos: [{ 
     type: String 
   }], // Permisos extra
@@ -35,6 +39,11 @@ const miembroOrganizacionSchema = new mongoose.Schema({
   }
 }, { 
   timestamps: true 
+});
+
+miembroOrganizacionSchema.pre('validate', function(next) {
+  sincronizarRoles(this);
+  next();
 });
 
 // Índices únicos y compuestos

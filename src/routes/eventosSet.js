@@ -21,7 +21,7 @@ import { resolverSet, alineacionDe, sincronizarEstadisticasPlanilla } from '../s
  * y tiempo de cada set, para un set oficial (`setPartido`) o el de una planilla (`planillaSet`).
  * Es la API que consumen los componentes de captura de `overtime-kit`, igual en las 4 apps.
  *
- * Permisos: set oficial → `match.sets` sobre el partido; set de planilla → los mismos que
+ * Permisos: set oficial → `match.sets` o `match.stats` sobre el partido (el ganador, sólo `match.sets`); set de planilla → los mismos que
  * editar la planilla (y la planilla tiene que estar abierta).
  */
 const router = express.Router();
@@ -41,19 +41,27 @@ async function cargarSet(req, res, next) {
   return next();
 }
 
-async function puedeEditar(req, res, next) {
+const puedeEnPartido = async (req, partidoId, ...permisos) => {
+  for (const permission of permisos) {
+    if (await hasMatchPermission({ partidoId: String(partidoId), usuarioId: req.user.uid, rolGlobal: req.user.rol, permission })) return true;
+  }
+  return false;
+};
+
+/** Con `permisos` alcanza uno. Las marcas también las carga quien hace estadísticas; el ganador del set, no. */
+const puedeEditarCon = (...permisos) => async (req, res, next) => {
   const { ref } = req;
   if (ref.tipo === 'oficial') {
-    const ok = await hasMatchPermission({
-      partidoId: String(ref.partidoId), usuarioId: req.user.uid, rolGlobal: req.user.rol, permission: 'match.sets',
-    });
+    const ok = await puedeEnPartido(req, ref.partidoId, ...permisos);
     return ok ? next() : res.status(403).json({ error: 'No tenés permisos sobre los sets de este partido' });
   }
   const acceso = await puedeAccederPlanilla({ planilla: ref.planilla, usuario: req.user, accion: 'editar' });
   if (!acceso.permitido) return res.status(403).json({ error: 'No podés editar esta planilla' });
   if (planillaEstaCerrada(ref.planilla)) return res.status(409).json({ error: 'La planilla está cerrada a ediciones' });
   return next();
-}
+};
+const puedeEditar = puedeEditarCon('match.sets', 'match.stats');
+const puedeEditarGanador = puedeEditarCon('match.sets');
 
 /** Lectura: lo oficial es público; una planilla, según quién la puede ver. */
 async function puedeLeer(req, res, next) {
@@ -293,7 +301,7 @@ router.put('/reloj-en-vivo', verificarToken, cargarRolDesdeBD, conErrores(async 
  *     summary: Inicio y fin del partido en el tiempo del partido (marcado en diferido)
  *     description: >
  *       Body { partidoId | planillaId, ventana: { desde, hasta } | null }. En un partido requiere
- *       match.resultado; en una planilla, poder editarla (abierta). Queda con origen 'manual' y
+ *       match.video o match.stats; en una planilla, poder editarla (abierta). Queda con origen 'manual' y
  *       confirmado: lo marcó una persona. Reemplaza a una ventana en vivo sin confirmar.
  *     tags: [EventosSet]
  *     security: [{ bearerAuth: [] }]
@@ -316,7 +324,7 @@ router.put('/ventana', verificarToken, cargarRolDesdeBD, conErrores(async (req, 
     return res.json({ ventana: valor });
   }
   if (!esId(partidoId)) return res.status(400).json({ error: 'Indicá partidoId o planillaId' });
-  const ok = await hasMatchPermission({ partidoId, usuarioId: req.user.uid, rolGlobal: req.user.rol, permission: 'match.resultado' });
+  const ok = await puedeEnPartido(req, partidoId, 'match.video', 'match.stats');
   if (!ok) return res.status(403).json({ error: 'No podés editar este partido' });
   await Partido.updateOne({ _id: partidoId }, { $set: { ventana: valor } }, { runValidators: true });
   return res.json({ ventana: valor });
@@ -358,7 +366,7 @@ router.get('/consola/:partidoId', conErrores(async (req, res) => {
  *     tags: [EventosSet]
  *     security: [{ bearerAuth: [] }]
  */
-router.put('/ganador', verificarToken, cargarRolDesdeBD, cargarSet, puedeEditar, conErrores(async (req, res) => {
+router.put('/ganador', verificarToken, cargarRolDesdeBD, cargarSet, puedeEditarGanador, conErrores(async (req, res) => {
   const { ganadorSet } = req.body;
   if (!['local', 'visitante', 'empate', 'pendiente'].includes(ganadorSet)) {
     return res.status(400).json({ error: 'ganadorSet inválido' });
@@ -383,14 +391,14 @@ router.put('/ganador', verificarToken, cargarRolDesdeBD, cargarSet, puedeEditar,
  * /api/eventos-set/videos/{partidoId}:
  *   put:
  *     summary: Reemplaza los videos (cámaras) del partido
- *     description: Requiere `match.resultado`, el mismo permiso que editar `videoUrl`.
+ *     description: Requiere `match.video`, el mismo permiso que editar `videoUrl`.
  *     tags: [EventosSet]
  *     security: [{ bearerAuth: [] }]
  */
 router.put('/videos/:partidoId', verificarToken, cargarRolDesdeBD, conErrores(async (req, res) => {
   const { partidoId } = req.params;
   if (!esId(partidoId)) return res.status(400).json({ error: 'partidoId inválido' });
-  const ok = await hasMatchPermission({ partidoId, usuarioId: req.user.uid, rolGlobal: req.user.rol, permission: 'match.resultado' });
+  const ok = await puedeEnPartido(req, partidoId, 'match.video');
   if (!ok) return res.status(403).json({ error: 'No podés editar los videos de este partido' });
   const videos = Array.isArray(req.body.videos) ? req.body.videos : null;
   if (!videos) return res.status(400).json({ error: 'videos debe ser un array' });

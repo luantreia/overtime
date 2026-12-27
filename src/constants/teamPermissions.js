@@ -21,6 +21,9 @@ export const TEAM_MEMBER_ROLE_VALUES = [
   'otro',
 ];
 
+// Los roles de staff que se ofrecen hoy (el resto quedó de antes y sigue valiendo).
+export const TEAM_STAFF_ROLES = ['entrenador', 'video_analista', 'preparador_fisico'];
+
 export const TEAM_ROLE_PERMISSION_PRESETS = {
   jugador: ['stats.view_private'],
   entrenador: ['stats.capture', 'stats.edit', 'stats.view_private', 'lineup.manage', 'trainings.manage'],
@@ -38,9 +41,10 @@ export function resolveRolePermissions(rol = 'otro') {
   return TEAM_ROLE_PERMISSION_PRESETS[rol] || [];
 }
 
+/** `rol` puede ser uno o varios: los permisos de todos se suman. */
 export function mergePermissions(rol, extraPermissions = []) {
-  const preset = resolveRolePermissions(rol);
-  return [...new Set([...(preset || []), ...(extraPermissions || [])])];
+  const presets = [].concat(rol || []).flatMap((r) => resolveRolePermissions(r));
+  return [...new Set([...presets, ...(extraPermissions || [])])];
 }
 
 export function permissionImplies(permissions = [], requiredPermission) {

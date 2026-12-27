@@ -12,6 +12,14 @@ import { mergeMatchPermissions, matchPermissionImplies } from '../constants/matc
 
 const { Types } = mongoose;
 
+// Lo que un miembro de la organización puede hacer en cualquier partido de sus competencias sin
+// gestionarlas: el videoanalista carga videos y estadísticas, pero no el resultado.
+const DESDE_ORGANIZACION = {
+  'match.video': 'videos.manage',
+  'match.stats': 'stats.manage',
+  'match.view_private': 'stats.manage',
+};
+
 export async function hasMatchPermission({ partidoId, usuarioId, rolGlobal, permission }) {
   if (!usuarioId || !partidoId || !Types.ObjectId.isValid(partidoId)) return false;
   if ((rolGlobal || '').toLowerCase() === 'admin') return true;
@@ -34,6 +42,14 @@ export async function hasMatchPermission({ partidoId, usuarioId, rolGlobal, perm
       permission: 'matches.approve',
     });
     if (puedeCompetencia) return true;
+
+    const permisoOrg = DESDE_ORGANIZACION[permission];
+    if (permisoOrg && await hasCompetenciaPermission({
+      competenciaId: String(partido.competencia),
+      usuarioId,
+      rolGlobal,
+      permission: permisoOrg,
+    })) return true;
   }
 
   // 3) Asignación puntual del partido o del cuerpo estable de la fase.

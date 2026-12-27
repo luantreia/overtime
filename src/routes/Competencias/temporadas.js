@@ -1,4 +1,5 @@
 import express from 'express';
+import { hasCompetenciaPermission } from '../../services/competenciaPermissionService.js';
 import Temporada from '../../models/Competencia/Temporada.js';
 import Competencia from '../../models/Competencia/Competencia.js';
 import verificarToken from '../../middleware/authMiddleware.js';
@@ -7,6 +8,10 @@ import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import { esAdminDeEntidad } from '../../middleware/esAdminDeEntidad.js';
 
 const router = express.Router();
+
+const gestionaCompetencia = (competenciaId, usuario) => hasCompetenciaPermission({
+  competenciaId: String(competenciaId || ''), usuarioId: usuario.uid, rolGlobal: usuario.rol, permission: 'events.manage',
+});
 
 /**
  * @swagger
@@ -141,11 +146,7 @@ router.post('/',
       const competenciaObj = await Competencia.findById(competencia);
       if (!competenciaObj) return res.status(404).json({ error: 'Competencia no encontrada' });
 
-      const esAdminGlobal = req.user.rol === 'admin';
-      const esAdminCompetencia = competenciaObj.administradores?.includes(req.user.uid);
-      const esCreadorCompetencia = competenciaObj.creadoPor?.toString() === req.user.uid;
-
-      if (!esAdminGlobal && !esAdminCompetencia && !esCreadorCompetencia) {
+      if (!(await gestionaCompetencia(competenciaObj._id, req.user))) {
         return res.status(403).json({ error: 'No tienes permisos para crear temporadas en esta competencia' });
       }
 
@@ -173,20 +174,12 @@ async function cargarTemporadaYValidarAdmin(req, res, next) {
     const temporada = await Temporada.findById(req.params.id);
     if (!temporada) return res.status(404).json({ error: 'Temporada no encontrada' });
 
-    // Cargar competencia para validar admins
-    const competencia = await Competencia.findById(temporada.competencia);
-
-    const esAdminGlobal = req.user.rol === 'admin';
-    const esAdminCompetencia = competencia.administradores?.includes(req.user.uid);
     const esAdminTemporada = temporada.administradores?.includes(req.user.uid);
-    const esCreadorCompetencia = competencia.creadoPor?.toString() === req.user.uid;
     const esCreadorTemporada = temporada.creadoPor?.toString() === req.user.uid;
 
-    const tienePermiso = esAdminGlobal ||
-      esAdminCompetencia ||
-      esAdminTemporada ||
-      esCreadorCompetencia ||
-      esCreadorTemporada;
+    const tienePermiso = esAdminTemporada ||
+      esCreadorTemporada ||
+      await gestionaCompetencia(temporada.competencia, req.user);
 
     if (!tienePermiso) {
       return res.status(403).json({ error: 'No tienes permisos para modificar esta temporada' });

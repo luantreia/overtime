@@ -13,7 +13,9 @@ import { getPaginationParams } from '../../utils/pagination.js';
 import MiembroEquipo from '../../models/Equipo/MiembroEquipo.js';
 import JugadorEquipo from '../../models/Jugador/JugadorEquipo.js';
 import JugadorTemporada from '../../models/Jugador/JugadorTemporada.js';
-import { mergePermissions } from '../../constants/teamPermissions.js';
+import { mergePermissions, permissionImplies } from '../../constants/teamPermissions.js';
+import { rolesDe } from '../../utils/rolesDeMiembro.js';
+import { datosDeUsuarios } from '../../services/staffService.js';
 import { hasTeamPermission } from '../../services/teamPermissionService.js';
 
 const router = express.Router();
@@ -248,12 +250,13 @@ router.get('/admin', verificarToken, cargarRolDesdeBD, async (req, res) => {
     let equipos;
 
     if (rol === 'admin') {
-      equipos = await Equipo.find({}, 'nombre _id tipo esSeleccionNacional pais verificado verificacionSolicitadaEn createdAt updatedAt').lean();
+      equipos = (await Equipo.find({}, 'nombre _id tipo esSeleccionNacional pais verificado verificacionSolicitadaEn createdAt updatedAt').lean())
+        .map((e) => ({ ...e, esAdmin: true, misRoles: [], misPermisos: ['team.*'] }));
     } else {
       const membresias = await MiembroEquipo.find({
         usuarioId: uid,
         estado: 'activo',
-      }).select('equipo').lean();
+      }).select('equipo rol roles permisos').lean();
 
       const equiposPorMembresia = membresias.map((m) => m.equipo).filter(Boolean);
 
@@ -263,7 +266,17 @@ router.get('/admin', verificarToken, cargarRolDesdeBD, async (req, res) => {
           { administradores: uid },
           ...(equiposPorMembresia.length ? [{ _id: { $in: equiposPorMembresia } }] : []),
         ]
-      }, 'nombre _id tipo esSeleccionNacional pais verificado verificacionSolicitadaEn createdAt updatedAt').lean();
+      }, 'nombre _id tipo esSeleccionNacional pais verificado verificacionSolicitadaEn createdAt updatedAt creadoPor administradores').lean();
+      // Con qué rol entra a cada uno, para que la app muestre sólo lo que puede usar.
+      equipos = equipos.map(({ creadoPor, administradores, ...e }) => {
+        const m = membresias.find((x) => String(x.equipo) === String(e._id));
+        const misRoles = rolesDe(m);
+        const permisos = mergePermissions(misRoles, m?.permisos);
+        const esAdmin = String(creadoPor || '') === uid
+          || (administradores || []).some((a) => String(a) === uid)
+          || permissionImplies(permisos, 'team.*');
+        return { ...e, esAdmin, misRoles, misPermisos: esAdmin ? ['team.*'] : permisos };
+      });
     }
 
     res.status(200).json(equipos);
@@ -507,7 +520,7 @@ router.put('/:id', verificarToken, validarObjectId, cargarRolDesdeBD, esAdminDeE
  *       500:
  *         description: Error del servidor
  */
-router.delete('/:id', verificarToken, validarObjectId, cargarRolDesdeBD, esAdminDeEntidad(Equipo, 'equipo'), async (req, res) => {
+router.delete('/:id', verificarToken, validarObjectId, cargarRolDesdeBD, esAdminDeEntidad(Equipo, 'equipo', { heredar: false }), async (req, res) => {
   try {
     const equipo = await Equipo.findByIdAndDelete(req.params.id);
     if (!equipo) {
@@ -804,7 +817,10 @@ router.get(
         .sort({ createdAt: -1 })
         .lean();
 
-      return res.status(200).json({ miembros });
+      const personas = await datosDeUsuarios(miembros.map((m) => m.usuarioId));
+      return res.status(200).json({
+        miembros: miembros.map((m) => ({ ...m, roles: rolesDe(m), usuario: personas.get(String(m.usuarioId)) || null })),
+      });
     } catch (error) {
       console.error('Error al listar miembros del equipo:', error);
       return res.status(500).json({ message: 'Error al listar miembros del equipo' });
@@ -820,7 +836,7 @@ router.post(
   esAdminDeEntidad(Equipo, 'equipo'),
   async (req, res) => {
     try {
-      const { usuarioId, rol = 'otro', permisos = [], estado = 'activo', notas = '' } = req.body;
+      const { usuarioId, rol = 'otro', roles, permisos = [], estado = 'activo', notas = '' } = req.body;
 
       if (!usuarioId || typeof usuarioId !== 'string') {
         return res.status(400).json({ message: 'usuarioId es obligatorio' });
@@ -835,7 +851,8 @@ router.post(
         equipo: req.params.id,
         usuarioId,
         rol,
-        permisos: mergePermissions(rol, permisos),
+        ...(Array.isArray(roles) ? { roles } : {}),
+        permisos, // el modelo les suma los de cada rol
         estado,
         notas,
         creadoPor: req.user.uid,
@@ -858,7 +875,7 @@ router.put(
   esAdminDeEntidad(Equipo, 'equipo'),
   async (req, res) => {
     try {
-      const { rol, permisos, estado, notas } = req.body;
+      const { rol, roles, permisos, estado, notas } = req.body;
       const { id: equipoId, usuarioId } = req.params;
 
       const miembro = await MiembroEquipo.findOne({ equipo: equipoId, usuarioId });
@@ -867,7 +884,12 @@ router.put(
       }
 
       if (rol !== undefined) miembro.rol = rol;
-      if (Array.isArray(permisos)) miembro.permisos = mergePermissions(miembro.rol, permisos);
+      if (Array.isArray(roles)) {
+        if (!roles.length) return res.status(400).json({ message: 'Elegí al menos un rol, o quitá a la persona' });
+        miembro.roles = roles;
+        miembro.permisos = []; // los permisos salen de los roles
+      }
+      if (Array.isArray(permisos)) miembro.permisos = permisos;
       if (estado !== undefined) miembro.estado = estado;
       if (notas !== undefined) miembro.notas = notas;
       miembro.actualizadoPor = req.user.uid;

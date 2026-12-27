@@ -11,6 +11,8 @@ export const MATCH_PERMISSION_VALUES = [
   'match.resultado',     // cargar/corregir el marcador del partido
   'match.stats',         // cargar estadísticas individuales
   'match.view_private',  // ver datos no públicos del partido
+  'match.video',         // cargar los videos del partido
+  'match.broadcast',     // cámaras, gráficos y sala de transmisión
   'match.*',
 ];
 
@@ -18,6 +20,7 @@ export const MATCH_MEMBER_ROLE_VALUES = [
   'planillero',
   'arbitro',
   'mesa',
+  'transmision',
   'veedor',
 ];
 
@@ -26,6 +29,7 @@ export const MATCH_ROLE_PERMISSION_PRESETS = {
   planillero: ['match.lineup', 'match.sets', 'match.resultado', 'match.view_private'],
   arbitro: ['match.resultado', 'match.sets', 'match.view_private'],
   mesa: ['match.sets', 'match.stats', 'match.view_private'],
+  transmision: ['match.broadcast', 'match.video', 'match.view_private'],
   veedor: ['match.view_private'],
 };
 
@@ -41,5 +45,7 @@ export function mergeMatchPermissions(rol, extraPermissions = []) {
 export function matchPermissionImplies(permissions = [], requiredPermission) {
   if (!requiredPermission) return true;
   if (permissions.includes('match.*')) return true;
+  // Quien carga el resultado siempre pudo cargar también el video del partido.
+  if (requiredPermission === 'match.video' && permissions.includes('match.resultado')) return true;
   return permissions.includes(requiredPermission);
 }

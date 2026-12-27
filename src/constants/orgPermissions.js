@@ -11,39 +11,51 @@ export const ORG_PERMISSIONS = [
   'events.create',       // Crear nuevos eventos
   'matches.approve',    // Aprobar partidos
   'matches.referee',    // Arbitrar partidos
-  'members.manage',      // Gestionar miembros de organización
-  'members.invite',     // Invitar nuevos miembros
+  'videos.manage',       // Cargar y ordenar los videos de sus competencias
   'stats.view_private', // Ver estadísticas privadas
   'stats.manage',       // Gestionar estadísticas de organización
 ];
 
+// Los roles que se ofrecen hoy. «Admin» no es un rol de miembro: son `creadoPor` y
+// `administradores` de la organización, y sólo ellos suman gente.
+export const ORG_STAFF_ROLES = ['organizador', 'video_analista', 'planillero', 'arbitro'];
+
+// Los demás quedaron de antes: siguen valiendo para quien ya los tiene, pero no se ofrecen más.
 export const ORG_MEMBER_ROLE_VALUES = [
+  ...ORG_STAFF_ROLES,
   'presidente',
-  'secretario', 
+  'secretario',
   'tesorero',
   'delegado',
-  'arbitro',
   'coordinador',
   'staff',
 ];
 
 export const ORG_ROLE_PERMISSION_PRESETS = {
+  // Lo que puede hacer sale de las competencias que le asignan (Competencia.administradores).
+  // `org.view_private` le deja ver el staff cargado, para repartir partidos.
+  organizador: ['org.view_private', 'teams.view', 'stats.view_private'],
+  video_analista: ['videos.manage', 'stats.manage', 'stats.view_private', 'teams.view'],
+  // Planillero y árbitro sólo quedan cargados: trabajan en los partidos que les asignan.
+  planillero: ['teams.view'],
+  arbitro: ['matches.referee', 'teams.view'],
+
   presidente: ['org.*'], // Control total
-  secretario: ['org.view_private', 'teams.manage', 'teams.view', 'events.manage', 'members.manage', 'stats.view_private'],
+  secretario: ['org.view_private', 'teams.manage', 'teams.view', 'events.manage', 'stats.view_private'],
   tesorero: ['org.view_private', 'org.finances', 'teams.view', 'stats.view_private'],
   delegado: ['teams.view', 'events.manage', 'matches.approve', 'stats.view_private'],
-  arbitro: ['matches.referee', 'events.view', 'teams.view'],
   coordinador: ['events.manage', 'events.create', 'teams.view', 'stats.view_private'],
-  staff: ['org.view_private', 'teams.view', 'events.view'],
+  staff: ['org.view_private', 'teams.view'],
 };
 
 export function resolveOrgRolePermissions(rol = 'staff') {
   return ORG_ROLE_PERMISSION_PRESETS[rol] || [];
 }
 
+/** `rol` puede ser uno o varios: los permisos de todos se suman. */
 export function mergeOrgPermissions(rol, extraPermissions = []) {
-  const preset = resolveOrgRolePermissions(rol);
-  return [...new Set([...(preset || []), ...(extraPermissions || [])])];
+  const presets = [].concat(rol || []).flatMap((r) => resolveOrgRolePermissions(r));
+  return [...new Set([...presets, ...(extraPermissions || [])])];
 }
 
 export function orgPermissionImplies(permissions = [], requiredPermission) {

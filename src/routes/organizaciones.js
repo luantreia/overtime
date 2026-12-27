@@ -6,7 +6,11 @@ import { validarObjectId } from '../middleware/validacionObjectId.js';
 import Organizacion from '../models/Organizacion.js';
 import Usuario from '../models/Usuario.js';
 import { verificarEntidad } from '../middleware/verificarEntidad.js';
-import { hasOrgPermission } from '../services/orgPermissionService.js';
+import { hasOrgPermission, esAdminDeOrganizacion } from '../services/orgPermissionService.js';
+import MiembroOrganizacion from '../models/Organizacion/MiembroOrganizacion.js';
+import Competencia from '../models/Competencia/Competencia.js';
+import { mergeOrgPermissions, orgPermissionImplies } from '../constants/orgPermissions.js';
+import { rolesDe } from '../utils/rolesDeMiembro.js';
 
 const router = express.Router();
 
@@ -143,13 +147,28 @@ router.get('/admin', verificarToken, cargarRolDesdeBD, async (req, res) => {
 
     if (rol === 'admin') {
       organizaciones = await Organizacion.find({}, PROYECCION_ADMIN).lean();
+      organizaciones = organizaciones.map((o) => ({ ...o, esAdmin: true, misRoles: [] }));
     } else {
+      // También las que integra como staff y las de competencias que organiza.
+      const [membresias, porCompetencia] = await Promise.all([
+        MiembroOrganizacion.find({ usuarioId: uid, estado: 'activo' }).select('organizacion rol roles permisos').lean(),
+        Competencia.find({ $or: [{ creadoPor: uid }, { administradores: uid }] }).distinct('organizacion'),
+      ]);
       organizaciones = await Organizacion.find({
         $or: [
           { creadoPor: uid },
-          { administradores: uid }
+          { administradores: uid },
+          { _id: { $in: [...membresias.map((m) => m.organizacion), ...porCompetencia] } },
         ]
-      }, PROYECCION_ADMIN).lean();
+      }, `${PROYECCION_ADMIN} creadoPor administradores`).lean();
+      organizaciones = organizaciones.map(({ creadoPor, administradores, ...o }) => {
+        const m = membresias.find((x) => String(x.organizacion) === String(o._id));
+        const misRoles = rolesDe(m);
+        const esAdmin = String(creadoPor || '') === uid
+          || (administradores || []).some((a) => String(a) === uid)
+          || orgPermissionImplies(mergeOrgPermissions(misRoles, m?.permisos), 'org.*');
+        return { ...o, esAdmin, misRoles };
+      });
     }
 
     res.status(200).json(organizaciones);
@@ -487,7 +506,7 @@ router.delete(
   validarObjectId,
   verificarToken,
   cargarRolDesdeBD,
-  esAdminDeEntidad(Organizacion, 'organizacion'),
+  esAdminDeEntidad(Organizacion, 'organizacion', { heredar: false }),
   async (req, res) => {
     try {
       await req.organizacion.deleteOne();
@@ -549,39 +568,30 @@ router.get(
       const usuarioId = req.user.uid;
       const rolGlobal = req.user.rol;
 
-      const [canManageTeams, canManageEvents, canManageMembers, canViewPrivate] = await Promise.all([
-        hasOrgPermission({
-          organizacionId,
-          usuarioId,
-          rolGlobal,
-          permission: 'teams.manage',
-        }),
-        hasOrgPermission({
-          organizacionId,
-          usuarioId,
-          rolGlobal,
-          permission: 'events.manage',
-        }),
-        hasOrgPermission({
-          organizacionId,
-          usuarioId,
-          rolGlobal,
-          permission: 'members.manage',
-        }),
-        hasOrgPermission({
-          organizacionId,
-          usuarioId,
-          rolGlobal,
-          permission: 'org.view_private',
-        }),
+      const puede = (permission) => hasOrgPermission({ organizacionId, usuarioId, rolGlobal, permission });
+      const [esAdmin, canManageTeams, canManageEvents, canCreateEvents, canViewPrivate, canManageVideos, canManageStats, competencias] = await Promise.all([
+        esAdminDeOrganizacion({ organizacionId, usuarioId, rolGlobal }),
+        puede('teams.manage'),
+        puede('events.manage'),
+        puede('events.create'),
+        puede('org.view_private'),
+        puede('videos.manage'),
+        puede('stats.manage'),
+        Competencia.find({ organizacion: organizacionId, $or: [{ creadoPor: usuarioId }, { administradores: usuarioId }] }).distinct('_id'),
       ]);
 
       return res.status(200).json({
         organizacionId,
+        esAdmin,
         canManageTeams,
         canManageEvents,
-        canManageMembers,
+        canCreateEvents,
+        canManageMembers: esAdmin, // sólo el admin suma gente
         canViewPrivate,
+        canManageVideos,
+        canManageStats,
+        // Las que organiza sin gestionar la organización entera.
+        competencias,
       });
     } catch (error) {
       console.error('Error al obtener permisos de organización:', error);

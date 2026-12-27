@@ -18,8 +18,8 @@ import { agregarCamaras, fijarParte, moverVideo, eliminarVideo, hacerPrincipal, 
  * Catálogo de videos (models/Video/Video.js).
  *
  * - Super Admin: todo el catálogo (lo usa la página de TV de Overtime-Admin).
- * - Organizaciones: los videos de una competencia, con el permiso `match.resultado` sobre ella
- *   (el mismo que editar el video de un partido). Sin aprobación: lo que cargan sale directo.
+ * - Organizaciones: los videos de una competencia, con el permiso `videos.manage` sobre ella
+ *   (y `match.video` sobre un partido suelto). Sin aprobación: lo que cargan sale directo.
  *
  * Cargar o mover un video de un partido rearma `Partido.videos` / `videoUrl` (proyección).
  */
@@ -43,8 +43,8 @@ const conErrores = (fn) => async (req, res) => {
 async function puedeEditar(req, { competencia, partido }) {
   if (esAdmin(req)) return true;
   const usuarioId = req.user?.uid;
-  if (competencia) return hasCompetenciaPermission({ competenciaId: String(competencia), usuarioId, rolGlobal: req.user?.rol, permission: 'match.resultado' });
-  if (partido) return hasMatchPermission({ partidoId: String(partido), usuarioId, rolGlobal: req.user?.rol, permission: 'match.resultado' });
+  if (competencia) return hasCompetenciaPermission({ competenciaId: String(competencia), usuarioId, rolGlobal: req.user?.rol, permission: 'videos.manage' });
+  if (partido) return hasMatchPermission({ partidoId: String(partido), usuarioId, rolGlobal: req.user?.rol, permission: 'match.video' });
   return false; // Un video suelto sin competencia es sólo del Super Admin.
 }
 

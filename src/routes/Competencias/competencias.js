@@ -12,6 +12,9 @@ import { esAdminDeEntidad } from '../../middleware/esAdminDeEntidad.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import { verificarEntidad } from '../../middleware/verificarEntidad.js';
 import Usuario from '../../models/Usuario.js';
+import { puedeSumarGenteACompetencia } from '../../services/competenciaPermissionService.js';
+import { hasOrgPermission } from '../../services/orgPermissionService.js';
+import { sinCamposProtegidos } from '../../utils/camposProtegidos.js';
 
 const router = express.Router();
 
@@ -275,10 +278,11 @@ router.post( '/',
         return res.status(404).json({ error: 'Organización no encontrada' });
       }
 
-      const esAdminGlobal = req.user.rol === 'admin';
-      const esAdminOrganizacion = organizacion.administradores?.includes(req.user.uid);
+      const puedeCrear = await hasOrgPermission({
+        organizacionId: String(organizacion._id), usuarioId: req.user.uid, rolGlobal: req.user.rol, permission: 'events.create',
+      });
 
-      if (!esAdminGlobal && !esAdminOrganizacion) {
+      if (!puedeCrear) {
         return res.status(403).json({ error: 'No tienes permisos para crear una competencia en esta organización' });
       }
 
@@ -335,7 +339,10 @@ router.put( '/:id',
   esAdminDeEntidad(Competencia, 'competencia'),
   async (req, res) => {
     try {
-      Object.assign(req.competencia, req.body);
+      // Quién la administra se cambia por su ruta, y a qué organización pertenece no se edita acá:
+      // si no, quien organiza una competencia podría sumar gente o llevársela.
+      const protegidos = req.user.rol === 'admin' ? [] : ['administradores', 'organizacion'];
+      Object.assign(req.competencia, sinCamposProtegidos(req.body, protegidos));
       const actualizada = await req.competencia.save();
       res.json(actualizada);
     } catch (error) {
@@ -439,12 +446,8 @@ router.post( '/:id/administradores',
         usuarioAdminId = usuario._id.toString();
       }
 
-      const esAdmin =
-        competencia.creadoPor?.toString() === uid ||
-        (competencia.administradores || []).some((a) => a.toString() === uid);
-
-      if (!esAdmin && req.user.rol !== 'admin') {
-        return res.status(403).json({ message: 'No autorizado para modificar administradores' });
+      if (!(await puedeSumarGenteACompetencia({ competenciaId: req.params.id, usuarioId: uid, rolGlobal: req.user.rol }))) {
+        return res.status(403).json({ message: 'Sólo quien administra la organización puede sumar o sacar gente' });
       }
 
       if (!competencia.administradores) {
@@ -506,12 +509,8 @@ router.delete( '/:id/administradores/:adminUid',
       const competencia = req.competencia;
       const { adminUid } = req.params;
 
-      const esAdmin =
-        competencia.creadoPor?.toString() === uid ||
-        (competencia.administradores || []).some((a) => a.toString() === uid);
-
-      if (!esAdmin && req.user.rol !== 'admin') {
-        return res.status(403).json({ message: 'No autorizado para modificar administradores' });
+      if (!(await puedeSumarGenteACompetencia({ competenciaId: req.params.id, usuarioId: uid, rolGlobal: req.user.rol }))) {
+        return res.status(403).json({ message: 'Sólo quien administra la organización puede sumar o sacar gente' });
       }
 
       if (competencia.administradores && competencia.administradores.length > 0) {
@@ -564,6 +563,9 @@ router.delete(
   esAdminDeEntidad(Competencia, 'competencia'),
   async (req, res) => {
     try {
+      if (!(await puedeSumarGenteACompetencia({ competenciaId: req.params.id, usuarioId: req.user.uid, rolGlobal: req.user.rol }))) {
+        return res.status(403).json({ message: 'Sólo quien administra la organización puede borrar una competencia' });
+      }
       await req.competencia.deleteOne();
       res.json({ mensaje: 'Competencia eliminada correctamente' });
     } catch (error) {

@@ -147,12 +147,12 @@ async function usuarioAdministraOrganizacion(organizacionId, usuarioId) {
     organizacion: organizacionId,
     usuarioId: String(usuarioId),
     estado: 'activo',
-    rol: { $in: ROLES_ORGANIZACION_EDITORES },
+    $or: [{ rol: { $in: ROLES_ORGANIZACION_EDITORES } }, { roles: { $in: ROLES_ORGANIZACION_EDITORES } }],
   });
   return Boolean(miembro);
 }
 
-const ROLES_ORGANIZACION_EDITORES = ['presidente', 'secretario', 'coordinador'];
+const ROLES_ORGANIZACION_EDITORES = ['presidente', 'secretario', 'coordinador', 'video_analista'];
 
 /**
  * Único punto de decisión de acceso a una planilla, para REST y sockets. Resuelve sólo

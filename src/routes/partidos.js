@@ -9,6 +9,8 @@ import { getPaginationParams } from '../utils/pagination.js';
 import { requireCompetenciaPermission } from '../middleware/requireCompetenciaPermission.js';
 import { getCompetenciaIdFromFase, hasCompetenciaPermission } from '../services/competenciaPermissionService.js';
 import { hasMatchPermission } from '../services/matchPermissionService.js';
+import { partidosParaTrabajar } from '../services/partidosAsignadosService.js';
+import { permisosParaEditar } from '../utils/permisosEdicionPartido.js';
 import { hasTeamPermission } from '../services/teamPermissionService.js';
 import { obtenerJugadoresElegibles } from '../services/jugadoresElegiblesService.js';
 import { requireTeamPermission } from '../middleware/requireTeamPermission.js';
@@ -104,35 +106,7 @@ const BLOQUEO_PLAZA = {
  */
 router.get('/admin', verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
-    const uid = req.user.uid;
-    const rol = req.user.rol;
-
-    let partidos;
-
-    if (rol === 'admin') {
-      partidos = await Partido.find({}, 'nombrePartido _id fecha estado equipoLocal equipoVisitante competencia fase creadoPor administradores marcadorLocal marcadorVisitante modalidad categoria')
-        .populate('equipoLocal', 'nombre escudo')
-        .populate('equipoVisitante', 'nombre escudo')
-        .populate('competencia', 'nombre')
-        .populate('fase', 'nombre')
-        .sort({ fecha: -1 })
-        .lean();
-    } else {
-      partidos = await Partido.find({
-        $or: [
-          { creadoPor: uid },
-          { administradores: uid }
-        ]
-      }, 'nombrePartido _id fecha estado equipoLocal equipoVisitante competencia fase creadoPor administradores marcadorLocal marcadorVisitante modalidad categoria')
-        .populate('equipoLocal', 'nombre escudo')
-        .populate('equipoVisitante', 'nombre escudo')
-        .populate('competencia', 'nombre')
-        .populate('fase', 'nombre')
-        .sort({ fecha: -1 })
-        .lean();
-    }
-
-    res.status(200).json(partidos);
+    res.status(200).json(await partidosParaTrabajar({ uid: String(req.user.uid), rol: req.user.rol }));
   } catch (error) {
     console.error('Error al obtener partidos administrables:', error);
     res.status(500).json({ message: 'Error al obtener partidos administrables' });
@@ -950,15 +924,16 @@ router.put(
       // hasMatchPermission ya contempla admin global, creador y administradores del partido —
       // o sea todo lo que validaba el chequeo inline anterior — y además habilita a quien
       // gestiona la competencia y a los planilleros/árbitros con asignación vigente.
-      const puede = await hasMatchPermission({
-        partidoId: req.params.id,
-        usuarioId: req.user.uid,
-        rolGlobal: req.user.rol,
-        permission: 'match.resultado',
-      });
-
-      if (!puede) {
-        return res.status(403).json({ message: 'No tiene permiso para editar este partido' });
+      // Cada campo pide lo suyo: un planillero carga el resultado, pero no mueve la fecha.
+      for (const permission of permisosParaEditar(req.body)) {
+        const puede = await hasMatchPermission({
+          partidoId: req.params.id, usuarioId: req.user.uid, rolGlobal: req.user.rol, permission,
+        });
+        if (!puede) {
+          return res.status(403).json({ message: permission === 'match.gestion'
+            ? 'Esos datos del partido los cambia quien organiza la competencia'
+            : 'No tiene permiso para editar este partido' });
+        }
       }
 
       const camposEditables = [
@@ -1347,11 +1322,14 @@ router.get('/:id/mis-permisos', validarObjectId, verificarToken, cargarRolDesdeB
         ? hasTeamPermission({ equipoId: String(equipoId), usuarioId, rolGlobal, permission: 'stats.capture' })
         : Promise.resolve(false);
 
-    const [canManageLineup, canManageSets, canSetResultado, canCaptureLocal, canCaptureVisitante] =
+    const [canManageLineup, canManageSets, canSetResultado, canManageVideo, canBroadcast, canManage, canCaptureLocal, canCaptureVisitante] =
       await Promise.all([
         hasMatchPermission({ partidoId, usuarioId, rolGlobal, permission: 'match.lineup' }),
         hasMatchPermission({ partidoId, usuarioId, rolGlobal, permission: 'match.sets' }),
         hasMatchPermission({ partidoId, usuarioId, rolGlobal, permission: 'match.resultado' }),
+        hasMatchPermission({ partidoId, usuarioId, rolGlobal, permission: 'match.video' }),
+        hasMatchPermission({ partidoId, usuarioId, rolGlobal, permission: 'match.broadcast' }),
+        hasMatchPermission({ partidoId, usuarioId, rolGlobal, permission: 'match.gestion' }),
         puedeCapturarEquipo(partido.equipoLocal),
         puedeCapturarEquipo(partido.equipoVisitante),
       ]);
@@ -1362,6 +1340,9 @@ router.get('/:id/mis-permisos', validarObjectId, verificarToken, cargarRolDesdeB
       canManageLineup,
       canManageSets,
       canSetResultado,
+      canManageVideo,
+      canBroadcast,
+      canManage,
       canCaptureStatsLocal: canCaptureLocal,
       canCaptureStatsVisitante: canCaptureVisitante,
     });

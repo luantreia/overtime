@@ -7,7 +7,8 @@ import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import Organizacion from '../../models/Organizacion.js';
 import MiembroOrganizacion from '../../models/Organizacion/MiembroOrganizacion.js';
 import Usuario from '../../models/Usuario.js';
-import { hasOrgPermission } from '../../services/orgPermissionService.js';
+import { hasOrgPermission, esAdminDeOrganizacion } from '../../services/orgPermissionService.js';
+import { conRolesYCompetencias, fijarCompetenciasDe } from '../../services/staffService.js';
 import { verificarEntidad } from '../../middleware/verificarEntidad.js';
 
 const router = express.Router();
@@ -47,7 +48,7 @@ const router = express.Router();
  *                 type: string
  *               rol:
  *                 type: string
- *                 enum: [presidente, secretario, tesorero, delegado, arbitro, coordinador, staff]
+ *                 enum: [organizador, video_analista, planillero, arbitro]
  *               permisos:
  *                 type: array
  *                 items:
@@ -76,25 +77,24 @@ router.post(
       const organizacionId = req.params.id;
       const usuarioId = req.user.uid;
       const rolGlobal = req.user.rol;
-      const { usuarioId: targetUserId, rol, permisos, notas } = req.body;
+      const { email, rol, roles, permisos, notas, competencias } = req.body;
+      let { usuarioId: targetUserId } = req.body;
 
       // Verificar permisos para gestionar miembros
-      const canManageMembers = await hasOrgPermission({
-        organizacionId,
-        usuarioId,
-        rolGlobal,
-        permission: 'members.manage',
-      });
+      const canManageMembers = await esAdminDeOrganizacion({ organizacionId, usuarioId, rolGlobal });
 
       if (!canManageMembers) {
-        return res.status(403).json({ message: 'No tienes permisos para gestionar miembros de esta organización' });
+        return res.status(403).json({ message: 'Sólo quien administra la organización puede sumar o sacar gente' });
       }
 
       // Verificar que el usuario exista
-      const usuario = await Usuario.findById(targetUserId);
+      const usuario = targetUserId
+        ? await Usuario.findById(String(targetUserId))
+        : await Usuario.findOne({ email: String(email || '').trim() });
       if (!usuario) {
         return res.status(404).json({ message: 'Usuario no encontrado' });
       }
+      targetUserId = String(usuario._id);
 
       // Verificar que no sea ya miembro
       const miembroExistente = await MiembroOrganizacion.findOne({
@@ -110,15 +110,20 @@ router.post(
         organizacion: organizacionId,
         usuarioId: targetUserId,
         rol,
+        ...(Array.isArray(roles) ? { roles } : {}),
         permisos: permisos || [],
         notas,
         creadoPor: usuarioId,
       });
 
       await nuevoMiembro.save();
+      if (nuevoMiembro.roles.includes('organizador')) {
+        await fijarCompetenciasDe({ organizacionId, usuarioId: targetUserId, competencias });
+      }
       await nuevoMiembro.populate('usuarioId', 'nombre email');
-      
-      res.status(201).json(nuevoMiembro);
+
+      const [completo] = await conRolesYCompetencias(organizacionId, [nuevoMiembro]);
+      res.status(201).json(completo);
     } catch (error) {
       console.error('Error al agregar miembro a organización:', error);
       res.status(500).json({ message: 'Error al agregar miembro a la organización', error: error.message });
@@ -176,7 +181,7 @@ router.get(
         .populate('creadoPor', 'nombre email')
         .sort({ createdAt: -1 });
 
-      res.json(miembros);
+      res.json(await conRolesYCompetencias(organizacionId, miembros));
     } catch (error) {
       console.error('Error al listar miembros de organización:', error);
       res.status(500).json({ message: 'Error al listar miembros de la organización', error: error.message });
@@ -215,7 +220,7 @@ router.get(
  *             properties:
  *               rol:
  *                 type: string
- *                 enum: [presidente, secretario, tesorero, delegado, arbitro, coordinador, staff]
+ *                 enum: [organizador, video_analista, planillero, arbitro]
  *               permisos:
  *                 type: array
  *                 items:
@@ -248,18 +253,13 @@ router.put(
       const miembroId = req.params.miembroId;
       const usuarioId = req.user.uid;
       const rolGlobal = req.user.rol;
-      const { rol, permisos, estado, notas } = req.body;
+      const { rol, roles, permisos, estado, notas, competencias } = req.body;
 
       // Verificar permisos para gestionar miembros
-      const canManageMembers = await hasOrgPermission({
-        organizacionId,
-        usuarioId,
-        rolGlobal,
-        permission: 'members.manage',
-      });
+      const canManageMembers = await esAdminDeOrganizacion({ organizacionId, usuarioId, rolGlobal });
 
       if (!canManageMembers) {
-        return res.status(403).json({ message: 'No tienes permisos para gestionar miembros de esta organización' });
+        return res.status(403).json({ message: 'Sólo quien administra la organización puede sumar o sacar gente' });
       }
 
       const miembro = await MiembroOrganizacion.findOne({
@@ -273,15 +273,29 @@ router.put(
 
       // Actualizar campos permitidos
       if (rol !== undefined) miembro.rol = rol;
+      if (Array.isArray(roles)) {
+        if (!roles.length) return res.status(400).json({ message: 'Elegí al menos un rol, o quitá a la persona' });
+        miembro.roles = roles;
+        miembro.permisos = []; // los permisos salen de los roles
+      }
       if (permisos !== undefined) miembro.permisos = permisos;
       if (estado !== undefined) miembro.estado = estado;
       if (notas !== undefined) miembro.notas = notas;
 
       await miembro.save();
+      // Las competencias que organiza siguen al rol: se fijan con él y se pierden al salir.
+      if (miembro.estado !== 'activo') {
+        await fijarCompetenciasDe({ organizacionId, usuarioId: miembro.usuarioId });
+      } else if (Array.isArray(roles) && !roles.includes('organizador')) {
+        await fijarCompetenciasDe({ organizacionId, usuarioId: miembro.usuarioId });
+      } else if (Array.isArray(competencias)) {
+        await fijarCompetenciasDe({ organizacionId, usuarioId: miembro.usuarioId, competencias });
+      }
       await miembro.populate('usuarioId', 'nombre email');
       await miembro.populate('creadoPor', 'nombre email');
 
-      res.json(miembro);
+      const [completo] = await conRolesYCompetencias(organizacionId, [miembro]);
+      res.json(completo);
     } catch (error) {
       console.error('Error al actualizar miembro de organización:', error);
       res.status(500).json({ message: 'Error al actualizar miembro de la organización', error: error.message });
@@ -334,15 +348,10 @@ router.delete(
       const rolGlobal = req.user.rol;
 
       // Verificar permisos para gestionar miembros
-      const canManageMembers = await hasOrgPermission({
-        organizacionId,
-        usuarioId,
-        rolGlobal,
-        permission: 'members.manage',
-      });
+      const canManageMembers = await esAdminDeOrganizacion({ organizacionId, usuarioId, rolGlobal });
 
       if (!canManageMembers) {
-        return res.status(403).json({ message: 'No tienes permisos para gestionar miembros de esta organización' });
+        return res.status(403).json({ message: 'Sólo quien administra la organización puede sumar o sacar gente' });
       }
 
       const miembro = await MiembroOrganizacion.findOne({
@@ -355,6 +364,7 @@ router.delete(
       }
 
       await MiembroOrganizacion.deleteOne({ _id: miembroId });
+      await fijarCompetenciasDe({ organizacionId, usuarioId: miembro.usuarioId });
 
       res.json({ message: 'Miembro eliminado correctamente' });
     } catch (error) {

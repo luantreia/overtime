@@ -8,7 +8,7 @@ import mongoose from 'mongoose';
 import Competencia from '../models/Competencia/Competencia.js';
 import Temporada from '../models/Competencia/Temporada.js';
 import Fase from '../models/Competencia/Fase.js';
-import { hasOrgPermission } from './orgPermissionService.js';
+import { hasOrgPermission, esAdminDeOrganizacion } from './orgPermissionService.js';
 
 const { Types } = mongoose;
 
@@ -34,6 +34,20 @@ export async function hasCompetenciaPermission({ competenciaId, usuarioId, rolGl
   }
 
   return false;
+}
+
+/**
+ * Quién puede sumar gente a una competencia, borrarla o cambiarla de organización: el admin de la
+ * organización dueña. A quien organiza una competencia asignada no le alcanza. Sin organización,
+ * decide quien la creó.
+ */
+export async function puedeSumarGenteACompetencia({ competenciaId, usuarioId, rolGlobal }) {
+  if (!usuarioId || !competenciaId || !Types.ObjectId.isValid(competenciaId)) return false;
+  if ((rolGlobal || '').toLowerCase() === 'admin') return true;
+  const competencia = await Competencia.findById(competenciaId).select('creadoPor organizacion').lean();
+  if (!competencia) return false;
+  if (!competencia.organizacion) return String(competencia.creadoPor || '') === String(usuarioId);
+  return esAdminDeOrganizacion({ organizacionId: String(competencia.organizacion), usuarioId, rolGlobal });
 }
 
 export async function getCompetenciaIdFromTemporada(temporadaId) {

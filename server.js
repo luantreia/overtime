@@ -128,6 +128,7 @@ import estadisticasEquipoPartidoRoutes from './src/routes/Equipos/estadisticasEq
 import organizacionesRoutes from './src/routes/organizaciones.js';
 import miembrosOrganizacionRoutes from './src/routes/Organizaciones/miembrosOrganizacion.js';
 import asignacionesPartidoRoutes from './src/routes/Partido/asignacionesPartido.js';
+import invitacionesStaffRoutes from './src/routes/invitacionesStaff.js';
 import competenciasRoutes from './src/routes/Competencias/competencias.js';
 import fasesRoutes from "./src/routes/Competencias/fases.js";
 import temporadasRoutes from './src/routes/Competencias/temporadas.js';
@@ -327,6 +328,7 @@ app.use('/api/organizaciones', miembrosOrganizacionRoutes);
 app.use('/api/organizaciones', organizacionesRoutes);
 app.use('/api/organizaciones/miembros', miembrosOrganizacionRoutes);
 app.use('/api/asignaciones-partido', asignacionesPartidoRoutes);
+app.use('/api/invitaciones-staff', invitacionesStaffRoutes);
 app.use('/api/competencias', competenciasRoutes);
 app.use('/api/temporadas', temporadasRoutes);
 app.use('/api/fases', fasesRoutes);
@@ -380,20 +382,24 @@ setInterval(async () => {
 // Quién puede controlar un partido en vivo (reloj, marcador, overlays, sala de broadcast).
 // Misma regla que las rutas REST de partido: admin global, creador/admins del partido,
 // gestores de la competencia o asignación vigente.
-async function puedeControlarPartido(user, matchId) {
+// `permisos`: alcanza con uno. Marcador y reloj, `match.sets`; cámaras, gráficos y sala, `match.broadcast`.
+async function puedeControlarPartido(user, matchId, permisos) {
   if (!user?.uid || !matchId) return false;
   try {
-    return await hasMatchPermission({
-      partidoId: String(matchId),
-      usuarioId: user.uid,
-      rolGlobal: user.rol,
-      permission: 'match.resultado',
-    });
+    for (const permission of permisos) {
+      if (await hasMatchPermission({ partidoId: String(matchId), usuarioId: user.uid, rolGlobal: user.rol, permission })) return true;
+    }
+    return false;
   } catch (err) {
     logger.error(`Error validando permiso de partido ${matchId}: ${err.message}`);
     return false;
   }
 }
+
+const MESA = ['match.sets'];
+const TRANSMISION = ['match.broadcast'];
+// La mesa manda al overlay los carteles de set y de tiempo fuera.
+const GRAFICOS = ['match.broadcast', 'match.sets'];
 
 const verificarTokenRooms = (req, res, next) => verificarTokenRest(req, res, () => cargarRolDesdeBDRest(req, res, next));
 
@@ -412,7 +418,7 @@ app.get('/api/rooms/:roomId', (req, res) => {
 
 app.post('/api/rooms/:roomId/assign', express.json(), verificarTokenRooms, async (req, res) => {
   const { matchId: matchIdPedido } = req.body || {};
-  if (matchIdPedido && !(await puedeControlarPartido(req.user, matchIdPedido))) {
+  if (matchIdPedido && !(await puedeControlarPartido(req.user, matchIdPedido, TRANSMISION))) {
     return res.status(403).json({ ok: false, error: 'No tenés permisos sobre este partido' });
   }
   const { roomId } = req.params;
@@ -476,15 +482,16 @@ io.use(async (socket, next) => {
 
 // Envuelve un handler de socket que modifica un partido: sólo corre si el socket
 // tiene usuario con permiso sobre data.matchId. Cachea el resultado por partido.
-function conPermisoDePartido(socket, handler) {
+function conPermisoDePartido(socket, permisos, handler) {
   return async (data = {}) => {
     const matchId = data?.matchId;
     if (!matchId) return;
     socket.data.permisos ??= new Map();
-    let ok = socket.data.permisos.get(String(matchId));
+    const clave = `${matchId}:${permisos.join()}`;
+    let ok = socket.data.permisos.get(clave);
     if (ok === undefined) {
-      ok = await puedeControlarPartido(socket.data.user, matchId);
-      socket.data.permisos.set(String(matchId), ok);
+      ok = await puedeControlarPartido(socket.data.user, matchId, permisos);
+      socket.data.permisos.set(clave, ok);
     }
     if (!ok) {
       socket.emit('socket:unauthorized', {
@@ -548,28 +555,28 @@ io.on('connection', (socket) => {
   // --- EVENTOS DE PARTIDO ---
   
   // Actualización del marcador (Scoreboard)
-  socket.on('score:update', conPermisoDePartido(socket, (data) => {
+  socket.on('score:update', conPermisoDePartido(socket, MESA, (data) => {
     // data: { matchId, localScore, visitorScore, setScores, ... }
     ultimoMarcador.set(data.matchId, { data, ts: Date.now() });
     io.to(data.matchId).emit('score:updated', data);
   }));
 
   // Control de Overlays (Mostrar/Ocultar)
-  socket.on('overlay:trigger', conPermisoDePartido(socket, (data) => {
+  socket.on('overlay:trigger', conPermisoDePartido(socket, GRAFICOS, (data) => {
     // data: { matchId, type: 'GOAL'|'LOWER'|'AD', action: 'SHOW'|'HIDE', payload: {...} }
     io.to(data.matchId).emit('overlay:triggered', data);
   }));
 
 
   // Configuración de Overlay
-  socket.on('overlay:config', conPermisoDePartido(socket, (data) => {
+  socket.on('overlay:config', conPermisoDePartido(socket, GRAFICOS, (data) => {
     // data: { matchId, showSetTimer: boolean }
     io.to(data.matchId).emit('overlay:config', data);
   }));
 
   // --- TIMER COMMANDS (Server Authoritative) ---
 
-  socket.on('timer:command', conPermisoDePartido(socket, async (data) => {
+  socket.on('timer:command', conPermisoDePartido(socket, MESA, async (data) => {
       // data: { matchId, action, payload }
       const { matchId, action, payload } = data;
       try {
@@ -632,12 +639,12 @@ io.on('connection', (socket) => {
   });
 
   // Legacy sync (optional, kept for compatibility if needed)
-  socket.on('timer:sync', conPermisoDePartido(socket, (data) => {
+  socket.on('timer:sync', conPermisoDePartido(socket, MESA, (data) => {
     io.to(data.matchId).emit('timer:synced', data);
   }));
 
   // Eventos de OBS (Puente)
-  socket.on('obs:command', conPermisoDePartido(socket, (data) => {
+  socket.on('obs:command', conPermisoDePartido(socket, TRANSMISION, (data) => {
     // data: { matchId, command: 'SCENE_SWITCH', payload: 'Intro' }
     // Aquí podrías reenviar a un controlador OBS si estuviera conectado, 
     // o simplemente notificar a la interfaz de control.
@@ -675,7 +682,7 @@ io.on('connection', (socket) => {
   });
 
   // Compositor joins a match
-  socket.on('camera:compositor_join', conPermisoDePartido(socket, (data) => {
+  socket.on('camera:compositor_join', conPermisoDePartido(socket, TRANSMISION, (data) => {
     // data: { matchId }
     const { matchId } = data;
     socket.join(matchId);
@@ -714,7 +721,7 @@ io.on('connection', (socket) => {
   });
 
   // Switch active camera
-  socket.on('camera:switch', conPermisoDePartido(socket, (data) => {
+  socket.on('camera:switch', conPermisoDePartido(socket, TRANSMISION, (data) => {
     // data: { matchId, slot }
     const { matchId, slot } = data;
     logger.info(`Switching to camera ${slot} for match ${matchId}`);

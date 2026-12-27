@@ -1,6 +1,27 @@
 import mongoose from 'mongoose';
+import { esAdminDeOrganizacion } from '../services/orgPermissionService.js';
+import { hasTeamPermission } from '../services/teamPermissionService.js';
+import { hasCompetenciaPermission, getCompetenciaIdFromFase } from '../services/competenciaPermissionService.js';
 
-export const esAdminDeEntidad = (Modelo, nombreCampoEntidad = 'entidad') => {
+const gestionaCompetencia = (competenciaId, usuario) =>
+  hasCompetenciaPermission({ competenciaId: String(competenciaId || ''), usuarioId: usuario.uid, rolGlobal: usuario.rol, permission: 'events.manage' });
+
+/**
+ * Quien no figura en la entidad puede gestionarla igual por lo que tiene arriba: una fase la edita
+ * quien organiza la competencia, y una competencia, quien administra la organización.
+ */
+const PERMISO_HEREDADO = {
+  Equipo: (id, usuario) => hasTeamPermission({ equipoId: String(id), usuarioId: usuario.uid, rolGlobal: usuario.rol, permission: 'team.*' }),
+  Organizacion: (id, usuario) => esAdminDeOrganizacion({ organizacionId: String(id), usuarioId: usuario.uid, rolGlobal: usuario.rol }),
+  Competencia: gestionaCompetencia,
+  Fase: async (id, usuario) => gestionaCompetencia(await getCompetenciaIdFromFase(id), usuario),
+  ParticipacionFase: async (id, usuario) => {
+    const pf = await mongoose.model('ParticipacionFase').findById(id).select('fase').lean();
+    return gestionaCompetencia(await getCompetenciaIdFromFase(pf?.fase), usuario);
+  },
+};
+
+export const esAdminDeEntidad = (Modelo, nombreCampoEntidad = 'entidad', { heredar = true } = {}) => {
   return async (req, res, next) => {
     try {
       const usuarioId = req.user?.uid;
@@ -45,7 +66,8 @@ export const esAdminDeEntidad = (Modelo, nombreCampoEntidad = 'entidad') => {
         });
       }
 
-      if (rolGlobal === 'admin' || esCreador || esAdmin) {
+      const heredado = heredar && PERMISO_HEREDADO[Modelo.modelName];
+      if (rolGlobal === 'admin' || esCreador || esAdmin || (heredado && await heredado(entidad._id, req.user))) {
         req[nombreCampoEntidad] = entidad;
         return next();
       }
