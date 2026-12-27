@@ -9,13 +9,26 @@ const actividadRecurrenteSchema = new Schema({
   nombre: { type: String, required: true, trim: true },
   tipo: {
     type: String,
-    enum: ['lod', 'recreativo', 'jornada', 'evento', 'taller'],
+    enum: ['lod', 'recreativo', 'jornada', 'evento', 'taller', 'entrenamiento'],
     required: true,
   },
 
   sede: { type: Schema.Types.ObjectId, ref: 'Sede', default: null },
   ubicacion: { type: String, trim: true, default: '' },
   organizacion: { type: Schema.Types.ObjectId, ref: 'Organizacion', default: null },
+
+  // Horario fijo de entrenamiento de un equipo: siempre oculto, lo ven sólo sus jugadores y su staff
+  // (se maneja por /api/entrenamientos/horarios). Genera Entrenamientos, no Actividades.
+  equipo: { type: Schema.Types.ObjectId, ref: 'Equipo', default: null, index: true },
+  tipoEntrenamiento: {
+    type: String,
+    enum: ['general', 'fisico', 'tactico', 'tecnico', 'amistoso_interno', 'otro'],
+    default: 'general',
+  },
+  zonaHoraria: { type: String, default: null }, // en qué zona hay que leer horaInicio y horaFin
+  desde: { type: String, default: null }, // 'YYYY-MM-DD'
+  hasta: { type: String, default: null },
+  excepciones: { type: [String], default: [] }, // días borrados a mano: no se vuelven a generar
 
   diaSemana: {
     type: String,
@@ -39,5 +52,10 @@ const actividadRecurrenteSchema = new Schema({
   creadoPor: { type: String, ref: 'Usuario', required: true },
   administradores: [{ type: String, ref: 'Usuario' }],
 }, { timestamps: true });
+
+actividadRecurrenteSchema.pre('validate', function ocultarLasDeEquipo(next) {
+  if (this.equipo) this.visibilidadPublica = false;
+  next();
+});
 
 export default model('ActividadRecurrente', actividadRecurrenteSchema);

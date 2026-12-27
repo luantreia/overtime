@@ -8,9 +8,13 @@ import Entrenamiento from '../../models/Equipo/Entrenamiento.js';
 import AsistenciaEntrenamiento from '../../models/Equipo/AsistenciaEntrenamiento.js';
 import JugadorEquipo from '../../models/Jugador/JugadorEquipo.js';
 import Jugador from '../../models/Jugador/Jugador.js';
+import ActividadRecurrente from '../../models/Actividad/ActividadRecurrente.js';
 import { vigenteEn } from '../../services/jugadoresElegiblesService.js';
+import { plantelVigenteEn } from '../../services/plantelService.js';
+import { aplicarCambioDeHorario, generarEntrenamientos, generarSinFallar, terminarHorario } from '../../services/horariosEntrenamientoService.js';
+import { DIAS_SEMANA, diaEnZona, esDia, esHora, esZona, ZONA_POR_DEFECTO } from '../../utils/horarioSemanal.js';
 import { avisarSinBloquear, crear as crearAviso, usuariosDeJugadores, adminsDelEquipo } from '../../services/notificacionService.js';
-import { textoNuevoEntrenamiento, textoEntrenamientoCambiado, textoRespuestaEntrenamiento, textoRecordatorioEntrenamiento } from '../../utils/avisosPuros.js';
+import { textoHorarioEntrenamiento, textoNuevoEntrenamiento, textoEntrenamientoCambiado, textoRespuestaEntrenamiento, textoRecordatorioEntrenamiento } from '../../utils/avisosPuros.js';
 import Notificacion from '../../models/Notificacion.js';
 
 const router = express.Router();
@@ -50,30 +54,6 @@ const nombreDe = (j) => {
 };
 
 /**
- * Los jugadores con contrato vigente en una fecha dada, sin repetidos.
- *
- * Dos cosas que parecen detalles y no lo son:
- *
- * 1. La referencia temporal es la fecha DEL ENTRENAMIENTO, no `new Date()`. Cargar en marzo la
- *    asistencia de un entrenamiento de enero tiene que convocar al plantel de enero, no al de
- *    hoy. Es la misma regla que ya usa la convocatoria de un partido, y por eso comparten el
- *    helper `vigenteEn` en vez de tener cada una su copia.
- *
- * 2. Se deduplica por jugador. No hay índice único {jugador, equipo} en JugadorEquipo: un
- *    jugador que se fue y volvió tiene DOS contratos aceptados. Sin este `Set`, el insertMany
- *    de la convocatoria chocaba contra el índice único {entrenamiento, jugador} y la creación
- *    entera fallaba con un 500 — que es exactamente el error que se veía al crear.
- */
-const plantelVigenteEn = async (equipoId, fecha) => {
-  const contratos = await JugadorEquipo.find({ equipo: equipoId, estado: 'aceptado' })
-    .select('jugador desde hasta')
-    .lean();
-
-  const vigentes = contratos.filter((c) => vigenteEn(c, fecha));
-  return [...new Set(vigentes.map((c) => String(c.jugador)))];
-};
-
-/**
  * @swagger
  * /api/entrenamientos:
  *   get:
@@ -90,6 +70,7 @@ router.get(
     try {
       const equipoId = req.equipoIdPermisos;
       const { desde, hasta } = req.query;
+      await generarSinFallar({ equipo: equipoId });
 
       const filtro = { equipo: equipoId };
       const rango = {};
@@ -234,6 +215,166 @@ const RESPUESTAS = new Set(['sin_respuesta', 'voy', 'no_voy']);
 
 /**
  * @swagger
+ * /api/entrenamientos/horarios:
+ *   get:
+ *     summary: Horarios fijos de entrenamiento del equipo
+ *     tags: [Entrenamientos]
+ *     security: [{ bearerAuth: [] }]
+ *   post:
+ *     summary: Crea un horario fijo por cada día elegido y genera los entrenamientos de las próximas 4 semanas
+ *     tags: [Entrenamientos]
+ *     security: [{ bearerAuth: [] }]
+ * /api/entrenamientos/horarios/{id}:
+ *   put:
+ *     summary: Cambia el horario fijo y los entrenamientos futuros que lo siguen
+ *     tags: [Entrenamientos]
+ *     security: [{ bearerAuth: [] }]
+ *   delete:
+ *     summary: Deja de repetirse; borra los que faltan y conserva el historial
+ *     tags: [Entrenamientos]
+ *     security: [{ bearerAuth: [] }]
+ */
+const permisoPorHorario = requireTeamPermission({
+  permission: 'trainings.manage',
+  resolveEquipoId: async (req) => {
+    req.horario = await ActividadRecurrente.findOne({ _id: req.params.id, equipo: { $ne: null } });
+    return req.horario ? String(req.horario.equipo) : null;
+  },
+  missingMessage: 'No encontramos este horario',
+});
+
+const vistaHorario = (h) => ({
+  _id: String(h._id),
+  diaSemana: h.diaSemana,
+  horaInicio: h.horaInicio,
+  horaFin: h.horaFin,
+  lugar: h.ubicacion || '',
+  tipo: h.tipoEntrenamiento,
+  desde: h.desde,
+  hasta: h.hasta,
+  excepciones: h.excepciones ?? [],
+});
+
+/** Devuelve el error en palabras, o null. */
+const errorDeHorario = (h) => {
+  if (!DIAS_SEMANA.includes(h.diaSemana)) return 'Elegí al menos un día de la semana';
+  if (!esHora(h.horaInicio) || !esHora(h.horaFin)) return 'Revisá la hora de inicio y de fin';
+  if (h.horaInicio === h.horaFin) return 'La hora de fin tiene que ser distinta de la de inicio';
+  if (h.desde && !esDia(h.desde)) return 'La fecha de inicio no es válida';
+  if (h.hasta && !esDia(h.hasta)) return 'La fecha de fin no es válida';
+  if (h.desde && h.hasta && h.hasta < h.desde) return 'La fecha de fin es anterior a la de inicio';
+  return null;
+};
+
+const avisarHorario = (equipoId, excluir, texto) =>
+  avisarSinBloquear(async () => {
+    const destinatarios = await usuariosDeJugadores(await plantelVigenteEn(equipoId, new Date()));
+    await crearAviso(destinatarios, {
+      tipo: texto.cambio || texto.termino ? 'entrenamiento-cambiado' : 'entrenamiento-convocado',
+      ...textoHorarioEntrenamiento(texto),
+      link: '/entrenamientos',
+      app: 'manager',
+      entidad: 'entrenamiento',
+      excluir: [excluir],
+    });
+  });
+
+router.get('/horarios', verificarToken, cargarRolDesdeBD, permisoPorEquipoEnQuery('stats.view_private'), async (req, res) => {
+  try {
+    const horarios = await ActividadRecurrente.find({ equipo: req.equipoIdPermisos, activa: true }).lean();
+    const orden = (h) => (DIAS_SEMANA.indexOf(h.diaSemana) + 6) % 7;
+    horarios.sort((a, b) => orden(a) - orden(b) || a.horaInicio.localeCompare(b.horaInicio));
+    return res.json({ horarios: horarios.map(vistaHorario) });
+  } catch (error) {
+    console.error('Error listando horarios de entrenamiento:', error);
+    return res.status(500).json({ error: 'Error al listar los horarios' });
+  }
+});
+
+router.post('/horarios', verificarToken, cargarRolDesdeBD, permisoPorEquipoEnQuery('trainings.manage'), async (req, res) => {
+  try {
+    const { dias, horaInicio, horaFin, lugar, tipo, desde, hasta, zonaHoraria } = req.body ?? {};
+    const zona = esZona(zonaHoraria) ? zonaHoraria : ZONA_POR_DEFECTO;
+    const nuevos = [...new Set(Array.isArray(dias) ? dias : [])].map((diaSemana) => ({
+      nombre: 'Entrenamiento',
+      tipo: 'entrenamiento',
+      equipo: req.equipoIdPermisos,
+      diaSemana,
+      horaInicio,
+      horaFin,
+      ubicacion: typeof lugar === 'string' ? lugar : '',
+      tipoEntrenamiento: tipo || 'general',
+      zonaHoraria: zona,
+      desde: desde || diaEnZona(new Date(), zona),
+      hasta: hasta || null,
+      visibilidadPublica: false,
+      permiteEspectadores: false,
+      creadoPor: req.user.uid,
+    }));
+    const error = nuevos.length ? nuevos.map(errorDeHorario).find(Boolean) : 'Elegí al menos un día de la semana';
+    if (error) return res.status(400).json({ error });
+
+    const repetido = await ActividadRecurrente.findOne({
+      equipo: req.equipoIdPermisos, activa: true, horaInicio, diaSemana: { $in: nuevos.map((n) => n.diaSemana) },
+    }).select('diaSemana').lean();
+    if (repetido) return res.status(409).json({ error: `Ya hay un horario fijo el ${repetido.diaSemana} a las ${horaInicio}` });
+
+    const creados = await ActividadRecurrente.create(nuevos, { ordered: true });
+    const entrenamientos = await generarEntrenamientos({ _id: { $in: creados.map((h) => h._id) } });
+    avisarHorario(req.equipoIdPermisos, req.user.uid, { dias: nuevos.map((n) => n.diaSemana), horaInicio, lugar });
+    return res.status(201).json({ horarios: creados.map(vistaHorario), entrenamientos });
+  } catch (error) {
+    if (error.name === 'ValidationError') return res.status(400).json({ error: 'Revisá los datos del horario' });
+    console.error('Error creando horario de entrenamiento:', error);
+    return res.status(500).json({ error: 'Error al crear el horario' });
+  }
+});
+
+router.put('/horarios/:id', validarObjectId, verificarToken, cargarRolDesdeBD, permisoPorHorario, async (req, res) => {
+  try {
+    const { horario } = req;
+    const antes = { diaSemana: horario.diaSemana, horaInicio: horario.horaInicio, ubicacion: horario.ubicacion };
+    const { diaSemana, horaInicio, horaFin, lugar, tipo, hasta } = req.body ?? {};
+    if (diaSemana !== undefined) horario.diaSemana = diaSemana;
+    if (horaInicio !== undefined) horario.horaInicio = horaInicio;
+    if (horaFin !== undefined) horario.horaFin = horaFin;
+    if (lugar !== undefined) horario.ubicacion = lugar;
+    if (tipo !== undefined) horario.tipoEntrenamiento = tipo;
+    if (hasta !== undefined) horario.hasta = hasta || null;
+    const error = errorDeHorario(horario);
+    if (error) return res.status(400).json({ error });
+
+    const repetido = await ActividadRecurrente.exists({
+      _id: { $ne: horario._id }, equipo: horario.equipo, activa: true, horaInicio: horario.horaInicio, diaSemana: horario.diaSemana,
+    });
+    if (repetido) return res.status(409).json({ error: 'Ya hay otro horario fijo ese día a esa hora' });
+
+    await horario.save();
+    await aplicarCambioDeHorario(horario, { cambioDia: antes.diaSemana !== horario.diaSemana });
+    if (Object.entries(antes).some(([campo, valor]) => horario[campo] !== valor)) {
+      avisarHorario(horario.equipo, req.user.uid, { dias: [horario.diaSemana], horaInicio: horario.horaInicio, lugar: horario.ubicacion, cambio: true });
+    }
+    return res.json(vistaHorario(horario));
+  } catch (error) {
+    if (error.name === 'ValidationError') return res.status(400).json({ error: 'Revisá los datos del horario' });
+    console.error('Error editando horario de entrenamiento:', error);
+    return res.status(500).json({ error: 'Error al cambiar el horario' });
+  }
+});
+
+router.delete('/horarios/:id', validarObjectId, verificarToken, cargarRolDesdeBD, permisoPorHorario, async (req, res) => {
+  try {
+    await terminarHorario(req.horario);
+    avisarHorario(req.horario.equipo, req.user.uid, { dias: [req.horario.diaSemana], horaInicio: req.horario.horaInicio, termino: true });
+    return res.status(204).send();
+  } catch (error) {
+    console.error('Error terminando horario de entrenamiento:', error);
+    return res.status(500).json({ error: 'Error al terminar el horario' });
+  }
+});
+
+/**
+ * @swagger
  * /api/entrenamientos/mios:
  *   get:
  *     summary: Entrenamientos de los equipos del jugador logueado, con su respuesta y asistencia
@@ -255,6 +396,7 @@ router.get('/mios', verificarToken, async (req, res) => {
     const desde = Number.isNaN(d.getTime()) ? new Date(Date.now() - 30 * 24 * 3600 * 1000) : d;
 
     const equipoIds = [...new Set(contratos.map((c) => String(c.equipo)))];
+    await generarSinFallar({ equipo: { $in: equipoIds } });
     const candidatos = await Entrenamiento.find({ equipo: { $in: equipoIds }, fecha: { $gte: desde } })
       .populate('equipo', 'nombre escudo')
       .sort({ fecha: 1 })
@@ -282,6 +424,7 @@ router.get('/mios', verificarToken, async (req, res) => {
           tipo: e.tipo,
           titulo: e.titulo,
           estado: e.estado,
+          semanal: !!e.origenRecurrente,
           equipo: e.equipo ? { _id: String(e.equipo._id), nombre: e.equipo.nombre, escudo: e.equipo.escudo } : null,
           respuesta: f?.respuesta ?? 'sin_respuesta',
           respuestaMotivo: f?.respuestaMotivo ?? '',
@@ -553,7 +696,7 @@ router.post(
   permisoPorEntrenamiento('trainings.manage'),
   async (req, res) => {
     try {
-      const entrenamiento = await Entrenamiento.findById(req.params.id).select('fecha estado').lean();
+      const entrenamiento = await Entrenamiento.findById(req.params.id).select('equipo fecha estado').lean();
       if (!entrenamiento) return res.status(404).json({ error: 'Entrenamiento no encontrado' });
       if (entrenamiento.estado === 'cancelado' || new Date(entrenamiento.fecha) < new Date()) {
         return res.status(400).json({ error: 'Solo se puede recordar un entrenamiento pendiente' });
@@ -574,11 +717,12 @@ router.post(
         });
       }
 
-      const sinResponder = await AsistenciaEntrenamiento.find({
+      // El plantel de ese día menos quien ya respondió: así también le llega a quien se sumó después.
+      const respondieron = new Set((await AsistenciaEntrenamiento.find({
         entrenamiento: entrenamiento._id,
-        respuesta: 'sin_respuesta',
-      }).select('jugador').lean();
-      const jugadorIds = sinResponder.map((a) => a.jugador);
+        respuesta: { $in: ['voy', 'no_voy'] },
+      }).select('jugador').lean()).map((a) => String(a.jugador)));
+      const jugadorIds = (await plantelVigenteEn(entrenamiento.equipo, entrenamiento.fecha)).filter((id) => !respondieron.has(id));
 
       if (jugadorIds.length === 0) return res.json({ ok: true, enviados: 0 });
 
@@ -621,7 +765,8 @@ router.put(
         cambios.fecha = cuando;
       }
 
-      const previo = await Entrenamiento.findById(req.params.id).select('fecha estado').lean();
+      const previo = await Entrenamiento.findById(req.params.id).select('fecha estado origenRecurrente').lean();
+      if (previo?.origenRecurrente && Object.keys(cambios).some((c) => c !== 'estado' && c !== 'notas')) cambios.modificado = true;
 
       const actualizado = await Entrenamiento.findByIdAndUpdate(req.params.id, { $set: cambios }, {
         new: true,
@@ -756,8 +901,13 @@ router.delete(
   permisoPorEntrenamiento('trainings.manage'),
   async (req, res) => {
     try {
-      const existe = await Entrenamiento.findById(req.params.id).select('_id').lean();
+      const existe = await Entrenamiento.findById(req.params.id).select('origenRecurrente diaOriginal').lean();
       if (!existe) return res.status(404).json({ error: 'Entrenamiento no encontrado' });
+
+      // Si salió de un horario fijo, ese día queda anotado: si no, se volvería a generar solo.
+      if (existe.origenRecurrente) {
+        await ActividadRecurrente.updateOne({ _id: existe.origenRecurrente }, { $addToSet: { excepciones: existe.diaOriginal } });
+      }
 
       // En cascada: dejar asistencias huérfanas apuntando a un entrenamiento borrado ensucia
       // el resumen para siempre y nadie las volvería a encontrar para limpiarlas.

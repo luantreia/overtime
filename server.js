@@ -376,6 +376,8 @@ setInterval(async () => {
   });
   // Reclamos de jugadores que nadie respondió a tiempo: pasan a los admins de Overtime.
   await escalarSinRespuesta();
+  // Horarios fijos de entrenamiento: siempre hay cuatro semanas a la vista.
+  await generarSinFallar();
   try { await TimerManager.descargarInactivos(io); } catch (e) { logger.error(`descargarInactivos: ${e.message}`); }
 }, 60 * 60 * 1000).unref();
 
@@ -448,6 +450,7 @@ import { registerPlanillaSockets } from './src/sockets/planillaSockets.js';
 import { verifyAccessToken } from './src/utils/jwt.js';
 import Usuario from './src/models/Usuario.js';
 import { hasMatchPermission } from './src/services/matchPermissionService.js';
+import { generarSinFallar } from './src/services/horariosEntrenamientoService.js';
 import { escalarSinRespuesta } from './src/services/reclamosJugadorService.js';
 import verificarTokenRest from './src/middleware/authMiddleware.js';
 import { cargarRolDesdeBD as cargarRolDesdeBDRest } from './src/middleware/cargarRolDesdeBD.js';

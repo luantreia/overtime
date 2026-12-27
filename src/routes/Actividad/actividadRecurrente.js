@@ -6,6 +6,13 @@ import { validarObjectId } from '../../middleware/validacionObjectId.js';
 
 const router = express.Router();
 
+// Los horarios de entrenamiento de un equipo van por /api/entrenamientos/horarios, nunca por acá.
+// Lo oculto lo ve sólo quien lo administra.
+const visiblePara = (user) => ({
+  equipo: null,
+  ...(user.rol === 'admin' ? {} : { $or: [{ visibilidadPublica: { $ne: false } }, { creadoPor: user.uid }, { administradores: user.uid }] }),
+});
+
 /**
  * @swagger
  * tags:
@@ -36,7 +43,7 @@ const router = express.Router();
  */
 router.get('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
-    const filtro = {};
+    const filtro = visiblePara(req.user);
     if (req.query.sede) filtro.sede = req.query.sede;
     const plantillas = await ActividadRecurrente.find(filtro).lean();
     res.json(plantillas);
@@ -52,7 +59,7 @@ router.get('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
  */
 router.get('/publicas', async (req, res) => {
   try {
-    const filtro = { visibilidadPublica: { $ne: false } };
+    const filtro = { equipo: null, visibilidadPublica: { $ne: false } };
     if (req.query.sede) filtro.sede = req.query.sede;
     if (req.query.organizacion) filtro.organizacion = req.query.organizacion;
     const plantillas = await ActividadRecurrente.find(filtro)
@@ -91,7 +98,7 @@ router.get('/publicas', async (req, res) => {
  */
 router.get('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
-    const plantilla = await ActividadRecurrente.findById(req.params.id).lean();
+    const plantilla = await ActividadRecurrente.findOne({ _id: req.params.id, ...visiblePara(req.user) }).lean();
     if (!plantilla) return res.status(404).json({ error: 'Plantilla no encontrada' });
     res.json(plantilla);
   } catch (error) {
@@ -228,7 +235,7 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req
       return res.status(403).json({ error: 'No tenés permisos para modificar plantillas recurrentes' });
     }
 
-    const plantilla = await ActividadRecurrente.findById(req.params.id);
+    const plantilla = await ActividadRecurrente.findOne({ _id: req.params.id, equipo: null });
     if (!plantilla) return res.status(404).json({ error: 'Plantilla no encontrada' });
 
     Object.assign(plantilla, req.body);
@@ -269,7 +276,7 @@ router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (
       return res.status(403).json({ error: 'No tenés permisos para eliminar plantillas recurrentes' });
     }
 
-    const plantilla = await ActividadRecurrente.findByIdAndDelete(req.params.id);
+    const plantilla = await ActividadRecurrente.findOneAndDelete({ _id: req.params.id, equipo: null });
     if (!plantilla) return res.status(404).json({ error: 'Plantilla no encontrada' });
     res.json({ mensaje: 'Plantilla eliminada' });
   } catch (error) {

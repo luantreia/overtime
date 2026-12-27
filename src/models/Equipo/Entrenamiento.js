@@ -48,6 +48,12 @@ const entrenamientoSchema = new Schema(
     titulo: { type: String, trim: true, default: '' },
     notas: { type: String, trim: true, default: '' },
 
+    /** Horario fijo del que salió, y el día que le tocaba aunque después se lo haya movido. */
+    origenRecurrente: { type: Schema.Types.ObjectId, ref: 'ActividadRecurrente', default: null },
+    diaOriginal: { type: String, default: null },
+    /** Se cambió sólo este día: los cambios del horario fijo ya no lo tocan. */
+    modificado: { type: Boolean, default: false },
+
     creadoPor: { type: String, ref: 'Usuario', required: true },
   },
   { timestamps: true }
@@ -55,5 +61,10 @@ const entrenamientoSchema = new Schema(
 
 // La consulta natural es "los entrenamientos de mi equipo, del más reciente al más viejo".
 entrenamientoSchema.index({ equipo: 1, fecha: -1 });
+// Un horario genera a lo sumo un entrenamiento por día, aunque se generen dos veces a la vez.
+entrenamientoSchema.index(
+  { origenRecurrente: 1, diaOriginal: 1 },
+  { unique: true, partialFilterExpression: { origenRecurrente: { $type: 'objectId' } } }
+);
 
 export default model('Entrenamiento', entrenamientoSchema);

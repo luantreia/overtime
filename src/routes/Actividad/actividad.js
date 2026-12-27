@@ -6,6 +6,10 @@ import { validarObjectId } from '../../middleware/validacionObjectId.js';
 
 const router = express.Router();
 
+// Lo oculto lo ve sólo quien lo administra.
+const visiblePara = (user) =>
+  user.rol === 'admin' ? {} : { $or: [{ visibilidadPublica: { $ne: false } }, { creadoPor: user.uid }, { administradores: user.uid }] };
+
 /**
  * @swagger
  * tags:
@@ -56,7 +60,7 @@ const router = express.Router();
 router.get('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
     const { sede, organizacion, tipo, desde, hasta } = req.query;
-    const filtro = {};
+    const filtro = visiblePara(req.user);
     if (sede) filtro.sede = sede;
     if (organizacion) filtro.organizacion = organizacion;
     if (tipo) filtro.tipo = tipo;
@@ -127,7 +131,7 @@ router.get('/publicas', async (req, res) => {
  */
 router.get('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
-    const actividad = await Actividad.findById(req.params.id).lean();
+    const actividad = await Actividad.findOne({ _id: req.params.id, ...visiblePara(req.user) }).lean();
     if (!actividad) return res.status(404).json({ error: 'Actividad no encontrada' });
     res.json(actividad);
   } catch (error) {

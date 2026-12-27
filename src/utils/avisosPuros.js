@@ -55,6 +55,18 @@ export function textoNuevoEntrenamiento(fecha) {
   return { titulo: 'Nuevo entrenamiento', mensaje: `Te convocaron: ${formatoFecha(fecha)}.` };
 }
 
+const DIA_EN_PLURAL = { lunes: 'los lunes', martes: 'los martes', miercoles: 'los miércoles', jueves: 'los jueves', viernes: 'los viernes', sabado: 'los sábados', domingo: 'los domingos' };
+const listar = (xs) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} y ${xs.at(-1)}` : xs[0] ?? '');
+
+export function textoHorarioEntrenamiento({ dias, horaInicio, lugar, cambio = false, termino = false }) {
+  const cuando = `${listar(dias.map((d) => DIA_EN_PLURAL[d] ?? d))} a las ${horaInicio}`;
+  if (termino) return { titulo: 'Terminó un horario de entrenamiento', mensaje: `Ya no se entrena ${cuando}.` };
+  return {
+    titulo: cambio ? 'Cambió el horario de entrenamiento' : 'Nuevo horario de entrenamiento',
+    mensaje: `Se entrena ${cuando}${lugar ? `, en ${lugar}` : ''}.`,
+  };
+}
+
 export function textoRecordatorioEntrenamiento({ fecha }) {
   return { titulo: 'Confirmá tu asistencia', mensaje: `Todavía no respondiste para el entrenamiento del ${formatoFecha(fecha)}.` };
 }
