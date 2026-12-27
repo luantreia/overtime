@@ -5,7 +5,8 @@ import RatingPeriodo from '../models/Jugador/RatingPeriodo.js';
 import MatchPlayer from '../models/Partido/MatchPlayer.js';
 import '../models/Plaza/Lobby.js';
 import { applyRankedPeriodo, applyRankedResult, normalizeEnum, resultadoDePartido } from './ratingService.js';
-import { rangoDePeriodo } from '../utils/periodoRanked.js';
+import { temporadaPreviaDe } from './temporadasPrevias.js';
+import { periodoActual, periodoDeFecha, rangoDePeriodo } from '../utils/periodoRanked.js';
 import { competenciaDePartido, multiplicadorGlobal } from './rankedPartidoService.js';
 
 const partidosRanked = (filtro) => Partido.find({
@@ -100,14 +101,21 @@ export const recalculateGlobalRanking = deAUno('global', async () => {
   });
 });
 
-/** Rehace todas las temporadas del ranking (cuartos), global y de cada competencia. */
+/**
+ * Rehace la temporada en curso (cuarto), global y de cada competencia. Las terminadas no se tocan, ni
+ * las competencias que en este cuarto siguen con la tabla de su Temporada.
+ */
 export const recalcularPeriodos = deAUno('temporadas', async () => {
-  await RatingPeriodo.deleteMany({});
+  const actual = periodoActual();
+  await RatingPeriodo.deleteMany({ periodo: { $gte: actual } });
   return reproducir(async (partido, { base, competenciaId, global }) => {
-    if (global !== null) await applyRankedPeriodo({ ...base, fecha: partido.fecha, multiplier: global });
-    if (competenciaId) await applyRankedPeriodo({ ...base, competenciaId, fecha: partido.fecha });
+    const { fecha } = partido;
+    if (global !== null) await applyRankedPeriodo({ ...base, fecha, multiplier: global });
+    if (competenciaId && !(await temporadaPreviaDe(competenciaId, periodoDeFecha(fecha)))) {
+      await applyRankedPeriodo({ ...base, competenciaId, fecha });
+    }
     return true;
-  });
+  }, { fecha: { $gte: rangoDePeriodo(actual).desde } });
 });
 
 /** Rehace una sola temporada (cuarto) de una competencia. */

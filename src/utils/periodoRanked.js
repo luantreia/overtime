@@ -2,6 +2,8 @@
 // ranked. Sale de la fecha del partido en hora argentina. No es el modelo Temporada, que es la
 // edición de un torneo (fases, equipos, ganador).
 
+// Primera temporada por cuartos. Las anteriores conservan la tabla que tenían (ver temporadasPrevias).
+export const PRIMER_PERIODO = '2027-Q1';
 export const RATING_INICIAL = 1500;
 // Reinicio parcial: cuánto de la distancia a 1500 se conserva al empezar un cuarto.
 export const ARRASTRE_PERIODO = 0.5;
@@ -17,6 +19,8 @@ export function periodoDeFecha(fecha) {
   const partes = Object.fromEntries(formato.formatToParts(d).map((p) => [p.type, p.value]));
   return `${partes.year}-Q${Math.ceil(Number(partes.month) / 3)}`;
 }
+
+export const periodoActual = () => periodoDeFecha(Date.now());
 
 export const esPeriodoValido = (p) => typeof p === 'string' && /^\d{4}-Q[1-4]$/.test(p);
 

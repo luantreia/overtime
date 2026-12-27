@@ -8,6 +8,7 @@ import JugadorEquipo from '../../models/Jugador/JugadorEquipo.js';
 import JugadorCompetencia from '../../models/Jugador/JugadorCompetencia.js';
 import PlayerRating from '../../models/Jugador/PlayerRating.js';
 import RatingPeriodo from '../../models/Jugador/RatingPeriodo.js';
+import { temporadasPrevias } from '../../services/temporadasPrevias.js';
 import { temporadaDePeriodo } from '../../utils/periodoRanked.js';
 import EquipoCompetencia from '../../models/Equipo/EquipoCompetencia.js';
 import MatchPlayer from '../../models/Partido/MatchPlayer.js';
@@ -890,15 +891,31 @@ router.get('/:id/competencias', validarObjectId, async (req, res) => {
       });
     }
 
-    // En una competencia ranked la temporada es el cuarto: se muestran los que jugó.
+    // En una competencia ranked la temporada es el cuarto: se muestran los que jugó. Antes de 2027
+    // manda la tabla de cada Temporada, que puede no tener su cuarto en RatingPeriodo.
     const periodos = await RatingPeriodo.find({ playerId: jugadorId, competenciaId: { $ne: null }, matchesPlayed: { $gt: 0 } })
-      .select('competenciaId periodo').sort({ periodo: 1 }).lean();
+      .select('competenciaId periodo').lean();
+    const conTemporada = await PlayerRating.find({ playerId: jugadorId, competenciaId: { $ne: null }, temporadaId: { $ne: null }, matchesPlayed: { $gt: 0 } })
+      .select('competenciaId temporadaId').lean();
+    const previasDe = new Map();
+    for (const cid of new Set([...periodos, ...conTemporada].map((r) => r.competenciaId.toString()))) {
+      previasDe.set(cid, await temporadasPrevias(cid));
+    }
+    for (const { competenciaId, temporadaId } of conTemporada) {
+      for (const [periodo, previa] of previasDe.get(competenciaId.toString())) {
+        const repetido = periodos.some((r) => r.periodo === periodo && r.competenciaId.equals(competenciaId));
+        if (previa._id.equals(temporadaId) && !repetido) periodos.push({ competenciaId, periodo });
+      }
+    }
+    periodos.sort((a, b) => a.periodo.localeCompare(b.periodo));
     const conPeriodos = new Set();
     for (const { competenciaId, periodo } of periodos) {
       const cid = competenciaId.toString();
       if (!conPeriodos.has(cid)) compPlayedSeasons.set(cid, new Map());
       conPeriodos.add(cid);
-      addPlayedSeason(cid, temporadaDePeriodo(periodo));
+      const temporada = temporadaDePeriodo(periodo);
+      const previa = previasDe.get(cid).get(periodo);
+      addPlayedSeason(cid, previa ? { ...temporada, nombre: `${previa.nombre} · ${temporada.nombre}` } : temporada);
       compBestSeason.set(cid, periodo);
     }
 

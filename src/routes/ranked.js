@@ -13,7 +13,8 @@ import Temporada from '../models/Competencia/Temporada.js';
 import { normalizeEnum, reconstruirRating, reconstruirRatingPeriodo, resolveSnapshotOutcome, revertRankedResult } from '../services/ratingService.js';
 import { competenciaDePartido } from '../services/rankedPartidoService.js';
 import { marcadorDeSets } from '../utils/marcadorDeSets.js';
-import { esPeriodoValido, periodoDeFecha, rangoDePeriodo, temporadaDePeriodo } from '../utils/periodoRanked.js';
+import { exigirTemporadaAbierta, temporadaPreviaDe, temporadasPrevias } from '../services/temporadasPrevias.js';
+import { esPeriodoValido, periodoActual, rangoDePeriodo, temporadaDePeriodo } from '../utils/periodoRanked.js';
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import MatchPlayer from '../models/Partido/MatchPlayer.js';
 import TimerManager from '../services/TimerManager.js';
@@ -65,13 +66,22 @@ const idONull = (v) => (!v || v === 'null' || v === 'global' ? null : v);
 
 /**
  * Dónde vive el ranking que se pide. `season` es la temporada del ranking, un cuarto ('2027-Q1'); sin
- * ella es el histórico. También acepta el id de una Temporada de torneo, para leer los rankings por
- * temporada que se guardaban antes de los cuartos: ya no suman partidos.
+ * ella es el histórico. Los cuartos anteriores a 2027 devuelven la tabla que la competencia tenía por
+ * Temporada de torneo; también se acepta el id de esa Temporada.
  */
-function nivelDe(season) {
-  return esPeriodoValido(season)
-    ? { Modelo: RatingPeriodo, filtro: { periodo: season }, periodo: season }
-    : { Modelo: PlayerRating, filtro: { temporadaId: idONull(season) }, periodo: null };
+async function nivelDe(season, competenciaId) {
+  if (!esPeriodoValido(season)) return { Modelo: PlayerRating, filtro: { temporadaId: idONull(season) }, periodo: null };
+  const previa = await temporadaPreviaDe(idONull(competenciaId), season);
+  return previa
+    ? { Modelo: PlayerRating, filtro: { temporadaId: previa._id }, periodo: null }
+    : { Modelo: RatingPeriodo, filtro: { periodo: season }, periodo: season };
+}
+
+/** Lo mismo para modificarla: rechaza (409) las temporadas terminadas. */
+async function nivelEditable(season, competenciaId) {
+  const nivel = await nivelDe(season, competenciaId);
+  await exigirTemporadaAbierta(nivel.filtro);
+  return nivel;
 }
 
 // Un partido rankea sólo si su competencia tiene activado el ranking.
@@ -789,7 +799,7 @@ router.get('/players/:playerId/detail', async (req, res) => {
     const { playerId } = req.params;
     const { competition: competenciaId, season: temporadaId, modalidad, categoria } = req.query;
     
-    const { Modelo, filtro, periodo } = nivelDe(temporadaId);
+    const { Modelo, filtro, periodo } = await nivelDe(temporadaId, competenciaId);
     const base = { playerId, competenciaId: idONull(competenciaId) };
     if (idONull(modalidad)) base.modalidad = normalizeEnum(modalidad);
     if (idONull(categoria)) base.categoria = normalizeEnum(categoria);
@@ -909,7 +919,7 @@ router.get('/players/:playerId/rank-context', async (req, res) => {
       q.competenciaId = null;
     }
 
-    const { Modelo, filtro } = nivelDe(temporadaId);
+    const { Modelo, filtro } = await nivelDe(temporadaId, competenciaId);
     Object.assign(q, filtro);
     if (modalidad) q.modalidad = normalizeEnum(modalidad);
     if (categoria) q.categoria = normalizeEnum(categoria);
@@ -996,7 +1006,7 @@ router.post('/players/:playerId/recalculate', permisoRatingsBody, async (req, re
     if (!modalidad || !categoria) {
       return res.status(400).json({ ok: false, error: 'Se requiere modalidad y categoria' });
     }
-    const { filtro, periodo } = nivelDe(req.body.season || req.body.temporadaId);
+    const { filtro, periodo } = await nivelEditable(req.body.season || req.body.temporadaId, req.competenciaRanked);
     const pr = await (periodo ? reconstruirRatingPeriodo : reconstruirRating)({
       playerId: req.params.playerId,
       competenciaId: req.competenciaRanked,
@@ -1006,7 +1016,7 @@ router.post('/players/:playerId/recalculate', permisoRatingsBody, async (req, re
     });
     res.json({ ok: true, pr });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    responderErrorRecalculo(res, err);
   }
 });
 
@@ -1025,7 +1035,7 @@ router.delete('/players/:playerId/rating', permisoRatingsQuery, async (req, res)
       query.competenciaId = null;
     }
 
-    const { Modelo, filtro, periodo } = nivelDe(temporadaId);
+    const { Modelo, filtro, periodo } = await nivelEditable(temporadaId, competenciaId);
     Object.assign(query, filtro);
 
     if (modalidad && modalidad !== 'null' && modalidad !== '') {
@@ -1046,7 +1056,7 @@ router.delete('/players/:playerId/rating', permisoRatingsQuery, async (req, res)
 
     res.json({ ok: true, deletedRating: prResult.deletedCount, deletedHistory: mpResult.deletedCount });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    responderErrorRecalculo(res, err);
   }
 });
 
@@ -1133,13 +1143,19 @@ router.get('/periods', async (req, res) => {
     if (competenciaId && !mongoose.isValidObjectId(competenciaId)) {
       return res.status(400).json({ ok: false, error: 'competition inválida' });
     }
-    const actual = periodoDeFecha(new Date());
+    const actual = periodoActual();
+    const previas = await temporadasPrevias(competenciaId);
     const periodos = new Set(await RatingPeriodo.distinct('periodo', { competenciaId, matchesPlayed: { $gt: 0 } }));
     if (competenciaId && !periodos.has(actual)) {
       const { desde, hasta } = rangoDePeriodo(actual);
       if (await Partido.exists({ competencia: competenciaId, isRanked: true, fecha: { $gte: desde, $lt: hasta } })) periodos.add(actual);
     }
-    res.json({ ok: true, actual: temporadaDePeriodo(actual), items: [...periodos].sort().map(temporadaDePeriodo) });
+    const comoTemporada = (p) => {
+      const temporada = temporadaDePeriodo(p);
+      return previas.has(p) ? { ...temporada, nombre: `${previas.get(p).nombre} · ${temporada.nombre}` } : temporada;
+    };
+    const items = [...new Set([...periodos, ...previas.keys()])].sort().map(comoTemporada);
+    res.json({ ok: true, actual: comoTemporada(actual), items });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
@@ -1149,7 +1165,7 @@ router.get('/periods', async (req, res) => {
 router.get('/leaderboard', async (req, res) => {
   try {
     const { competition: competenciaId, season: temporadaId, modalidad, categoria, limit = 50, minMatches = 0 } = req.query;
-    const { Modelo, filtro } = nivelDe(temporadaId);
+    const { Modelo, filtro } = await nivelDe(temporadaId, competenciaId);
     if (filtro.temporadaId && !mongoose.isValidObjectId(filtro.temporadaId)) {
       return res.status(400).json({ ok: false, error: 'season inválida: se espera AAAA-Q1 a AAAA-Q4' });
     }
@@ -1205,7 +1221,7 @@ router.get('/synergy', async (req, res) => {
     if (modalidad) q.modalidad = normalizeEnum(modalidad);
     if (categoria) q.categoria = normalizeEnum(categoria);
 
-    const { filtro, periodo } = nivelDe(temporadaId);
+    const { filtro, periodo } = await nivelDe(temporadaId, competenciaId);
     if (periodo) q.partidoId = { $in: await RatingPeriodo.distinct('partidos.partidoId', { ...q, periodo }) };
     q.temporadaId = periodo ? null : filtro.temporadaId;
 
@@ -1482,7 +1498,7 @@ router.post('/reset-scope', permisoRatingsBody, async (req, res) => {
   try {
     const competenciaId = req.competenciaRanked;
     const { modalidad: rawMod, categoria: rawCat } = req.body;
-    const { Modelo, filtro, periodo } = nivelDe(req.body.temporadaId);
+    const { Modelo, filtro, periodo } = await nivelEditable(req.body.temporadaId, competenciaId);
     if (!competenciaId || !rawMod || !rawCat) {
       return res.status(400).json({ ok: false, error: 'Se requiere competenciaId, modalidad y categoria' });
     }
@@ -1506,7 +1522,7 @@ router.post('/reset-scope', permisoRatingsBody, async (req, res) => {
       updated: { matches: partidoResult.modifiedCount }
     });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    responderErrorRecalculo(res, err);
   }
 });
 
@@ -1518,7 +1534,7 @@ router.post('/recalculate-scope', permisoRatingsBody, async (req, res) => {
     if (!competenciaId || !modalidad || !categoria) {
       return res.status(400).json({ ok: false, error: 'Se requiere competenciaId, modalidad y categoria' });
     }
-    const { filtro, periodo } = nivelDe(req.body.temporadaId);
+    const { filtro, periodo } = await nivelEditable(req.body.temporadaId, competenciaId);
     const query = { competenciaId, ...filtro, modalidad: normalizeEnum(modalidad), categoria: normalizeEnum(categoria) };
     if (periodo) {
       await recalcularPeriodoDeCompetencia(query);
@@ -1583,7 +1599,7 @@ router.post('/players/bulk-delete-rating', permisoRatingsBody, async (req, res) 
       return res.status(400).json({ ok: false, error: 'Lista de IDs de jugadores requerida' });
     }
 
-    const { Modelo, filtro, periodo } = nivelDe(rawSeason);
+    const { Modelo, filtro, periodo } = await nivelEditable(rawSeason, rawComp);
 
     // Explicitly convert IDs to ObjectIds if they are valid strings
     const validPlayerIds = playerIds
@@ -1611,7 +1627,7 @@ router.post('/players/bulk-delete-rating', permisoRatingsBody, async (req, res) 
       queryUsed: query // Para debugging si fuera necesario
     });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    responderErrorRecalculo(res, err);
   }
 });
 
@@ -1630,7 +1646,7 @@ router.post('/cleanup-ghosts', permisoRatingsBody, async (req, res) => {
       query.competenciaId = null;
     }
 
-    const { Modelo, filtro } = nivelDe(rawSeason);
+    const { Modelo, filtro } = await nivelEditable(rawSeason, rawComp);
     Object.assign(query, filtro);
 
     if (modalidad) query.modalidad = normalizeEnum(modalidad);
@@ -1639,7 +1655,7 @@ router.post('/cleanup-ghosts', permisoRatingsBody, async (req, res) => {
     const result = await Modelo.deleteMany(query);
     res.json({ ok: true, deletedCount: result.deletedCount });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    responderErrorRecalculo(res, err);
   }
 });
 

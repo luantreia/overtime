@@ -1,6 +1,8 @@
 // Lleva el resultado de un Partido ranked a todos los rankings que le corresponden.
 import mongoose from 'mongoose';
 import { applyRankedPeriodo, applyRankedResult, normalizeEnum, resultadoDePartido } from './ratingService.js';
+import { temporadaPreviaDe } from './temporadasPrevias.js';
+import { periodoDeFecha } from '../utils/periodoRanked.js';
 
 export const MULTIPLICADOR_SIN_COMPETENCIA = 0.3;
 
@@ -30,6 +32,12 @@ export async function competenciaDePartido(partido) {
   return temporada?.competencia || null;
 }
 
+/** Aplica el partido a la tabla de su temporada: el cuarto o, antes de 2027, la de la Temporada. */
+export async function aplicarATemporada({ fecha, ...datos }) {
+  const previa = await temporadaPreviaDe(datos.competenciaId, periodoDeFecha(fecha));
+  return previa ? applyRankedResult({ ...datos, temporadaId: previa._id }) : applyRankedPeriodo({ ...datos, fecha });
+}
+
 /**
  * Aplica el partido al histórico y a la temporada (cuarto), del global y de su competencia.
  * Repetirlo no suma dos veces.
@@ -54,7 +62,7 @@ export async function aplicarRankedDePartido(partido) {
   }
   if (competenciaId) {
     niveles.push(applyRankedResult({ ...base, competenciaId }));
-    periodos.push(applyRankedPeriodo({ ...base, competenciaId, fecha }));
+    periodos.push(aplicarATemporada({ ...base, competenciaId, fecha }));
   }
   const [resultados] = await Promise.all([Promise.all(niveles), Promise.all(periodos)]);
   // El detalle que guarda el partido es el de su competencia o, si no tiene, el del global.

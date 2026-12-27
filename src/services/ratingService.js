@@ -3,6 +3,7 @@ import PlayerRating from '../models/Jugador/PlayerRating.js';
 import RatingPeriodo from '../models/Jugador/RatingPeriodo.js';
 import MatchPlayer from '../models/Partido/MatchPlayer.js';
 import MatchTeam from '../models/Partido/MatchTeam.js';
+import { ratingDeTemporadaAnterior } from './temporadasPrevias.js';
 import { periodoDeFecha, ratingInicialDePeriodo } from '../utils/periodoRanked.js';
 
 const redondear = (n) => Math.round(n * 10) / 10;
@@ -196,13 +197,12 @@ export async function applyRankedResult({
   return { teamAverages, players };
 }
 
-/** Rating con el que arranca un cuarto: reinicio parcial sobre el último cuarto jugado. */
+/** Rating con el que arranca un cuarto: reinicio parcial sobre la última temporada jugada. */
 async function getOrCreateRatingPeriodo({ playerId, competenciaId, periodo, modalidad, categoria }) {
   const clave = { playerId, competenciaId, modalidad, categoria };
   const actual = await RatingPeriodo.findOne({ ...clave, periodo }).lean();
   if (actual) return actual;
-  const anterior = await RatingPeriodo.findOne({ ...clave, periodo: { $lt: periodo } }).sort({ periodo: -1 }).lean();
-  const inicial = ratingInicialDePeriodo(anterior?.rating);
+  const inicial = ratingInicialDePeriodo(await ratingDeTemporadaAnterior(clave, periodo));
   const guardar = () => RatingPeriodo.findOneAndUpdate(
     { ...clave, periodo },
     { $setOnInsert: { ratingInicial: inicial, rating: inicial } },

@@ -51,6 +51,15 @@ beforeEach(async () => {
   await Promise.all(Object.values(mongoose.connection.collections).map((c) => c.deleteMany({})));
 });
 
+// Los partidos de prueba son de 2027. Donde importa qué temporada está en curso, el reloj arranca en
+// febrero de ese año, sin importar cuándo se corran los tests.
+const relojReal = Date.now;
+const arranque = relojReal();
+const enFebreroDe2027 = () => {
+  beforeAll(() => { Date.now = () => Date.UTC(2027, 1, 15) + (relojReal() - arranque); });
+  afterAll(() => { Date.now = relojReal; });
+};
+
 const ADMIN = 'root:admin';
 const SCOPE = { modalidad: 'Foam', categoria: 'Libre' };
 const pedir = (metodo, ruta, user, body) => {
@@ -245,6 +254,7 @@ describe('permisos', () => {
 });
 
 describe('herramientas de ranking', () => {
+  enFebreroDe2027();
   const deCuarto = (playerId, competenciaId) => M.RatingPeriodo.findOne({ playerId, competenciaId }).lean();
 
   test('resetear el histórico no toca la temporada ni al revés, y guardar un partido no lo revive', async () => {
@@ -303,6 +313,7 @@ describe('herramientas de ranking', () => {
 });
 
 describe('cuartos', () => {
+  enFebreroDe2027();
   test('cada cuarto arranca a mitad de camino hacia 1500 y se puede consultar', async () => {
     const comp = await crearCompetencia();
     const [rojo, azul] = [[oid()], [oid()]];
@@ -367,6 +378,66 @@ describe('cuartos', () => {
     falla.mockRestore();
     consola.mockRestore();
     expect((await pedir('post', '/ranked/recalculate-periods', ADMIN)).status).toBe(200);
+  });
+});
+
+describe('temporadas anteriores a los cuartos', () => {
+  enFebreroDe2027();
+  const Q4 = 'season=2026-Q4&modalidad=Foam&categoria=Libre';
+  const cerrar = async (comp, extra = {}) => {
+    const temporadaId = (await M.Temporada.create({ competencia: comp.id, nombre: 'Temporada 4', fechaInicio: '2026-10-02T03:00:00Z', creadoPor: 'org' }))._id;
+    const [rojo, azul] = [[oid()], [oid()]];
+    const scope = { competenciaId: comp.id, temporadaId, matchesPlayed: 9, ...SCOPE };
+    await M.PlayerRating.create([{ playerId: rojo[0], rating: 1700, wins: 9, ...scope }, { playerId: azul[0], rating: 1400, losses: 9, ...scope }]);
+    return { temporadaId, rojo, azul, ...extra };
+  };
+  const tabla = async (comp) => (await request(app).get(`/ranked/leaderboard?competition=${comp.id}&${Q4}`)).body.items.map((i) => [String(i._id), i.rating]);
+
+  test('se ve la tabla original aunque haya otra recalculada, y el cuarto siguiente arranca desde ella', async () => {
+    const comp = await crearCompetencia();
+    const { rojo, azul } = await cerrar(comp);
+    await M.RatingPeriodo.create({ playerId: azul[0], competenciaId: comp.id, periodo: '2026-Q4', rating: 1900, matchesPlayed: 9, ...SCOPE });
+    const antes = await tabla(comp);
+    expect(antes.map(([, r]) => r)).toEqual([1700, 1400]);
+    const { items } = (await request(app).get(`/ranked/periods?competition=${comp.id}`)).body;
+    expect(items.map((p) => [p._id, p.nombre])).toEqual([['2026-Q4', 'Temporada 4 · Q4 2026']]);
+    expect((await request(app).get(`/ranked/players/${rojo[0]}/detail?competition=${comp.id}&${Q4}`)).body.rating.rating).toBe(1700);
+
+    await jugar(comp, { rojo, azul, fecha: '2027-01-10T18:00:00Z' });
+    const inicial = async (p) => (await M.RatingPeriodo.findOne({ playerId: p, competenciaId: comp.id, periodo: '2027-Q1' }).lean()).ratingInicial;
+    expect([await inicial(rojo[0]), await inicial(azul[0])]).toEqual([1600, 1450]);
+    expect(await tabla(comp)).toEqual(antes);
+  });
+
+  test('ningún recálculo ni herramienta cambia una tabla terminada', async () => {
+    const comp = await crearCompetencia();
+    const { temporadaId, rojo, azul } = await cerrar(comp);
+    await jugar(comp, { rojo, azul, fecha: '2027-01-10T18:00:00Z' });
+    const global = { playerId: rojo[0], competenciaId: null, periodo: '2026-Q3' };
+    await M.RatingPeriodo.create({ ...global, rating: 1777, matchesPlayed: 3, ...SCOPE });
+    const antes = await tabla(comp);
+    expect((await pedir('post', '/ranked/recalculate-periods', ADMIN)).status).toBe(200);
+    expect((await M.RatingPeriodo.findOne(global).lean()).rating).toBe(1777);
+    for (const temporada of ['2026-Q4', String(temporadaId)]) {
+      const cuerpo = { competenciaId: comp.id, temporadaId: temporada, ...SCOPE };
+      for (const ruta of ['reset-scope', 'recalculate-scope', 'cleanup-ghosts', `players/${rojo[0]}/recalculate`]) {
+        expect([ruta, (await pedir('post', `/ranked/${ruta}`, 'org', cuerpo)).status]).toEqual([ruta, 409]);
+      }
+      expect((await pedir('post', '/ranked/players/bulk-delete-rating', 'org', { ...cuerpo, playerIds: rojo })).status).toBe(409);
+      expect((await pedir('delete', `/ranked/players/${rojo[0]}/rating?competenciaId=${comp.id}&season=${temporada}&modalidad=Foam&categoria=Libre`, 'org')).status).toBe(409);
+    }
+    expect(await tabla(comp)).toEqual(antes);
+  });
+
+  test('un partido de 2026 suma a la tabla de su Temporada, y revertirlo la deja como estaba', async () => {
+    const comp = await crearCompetencia();
+    const { rojo, azul } = await cerrar(comp);
+    const antes = await tabla(comp);
+    const { id } = await jugar(comp, { rojo, azul, fecha: '2026-12-29T18:00:00Z' });
+    expect((await tabla(comp))[0][1]).toBeGreaterThan(1700);
+    expect(await M.RatingPeriodo.countDocuments({ competenciaId: comp.id })).toBe(0);
+    await (await import('../../src/services/ratingService.js')).revertRankedResult(id);
+    expect(await tabla(comp)).toEqual(antes);
   });
 });
 
