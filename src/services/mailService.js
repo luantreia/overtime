@@ -91,8 +91,18 @@ export async function enviarMailResetPassword({ to, nombre, token, origen }) {
   });
 }
 
+/**
+ * El email se confirma siempre en Public, se haya creado la cuenta donde se haya creado: las demás
+ * apps no tienen esa pantalla. En desarrollo se respeta el localhost que hizo el pedido.
+ */
+export function urlVerificarEmail(token, origenPedido) {
+  const pedido = String(origenPedido || '').replace(/\/+$/, '');
+  const base = pedido.startsWith('http://localhost:') ? pedido : 'https://overtimedodgeball.com';
+  return `${base}/verificar-email/${token}`;
+}
+
 export async function enviarMailVerificacion({ to, nombre, token, origen }) {
-  const link = `${baseUrlApp(origen)}/verificar-email/${token}`;
+  const link = urlVerificarEmail(token, origen);
   return enviarMail({
     to,
     subject: 'Confirmá tu email en Overtime',

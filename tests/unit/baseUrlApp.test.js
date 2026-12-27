@@ -1,4 +1,4 @@
-import { baseUrlApp } from '../../src/services/mailService.js';
+import { baseUrlApp, urlVerificarEmail } from '../../src/services/mailService.js';
 
 describe('baseUrlApp: a qué app vuelven los links de los mails', () => {
   const previo = process.env.CLIENT_ORIGIN;
@@ -29,5 +29,18 @@ describe('baseUrlApp: a qué app vuelven los links de los mails', () => {
   test('el backend no es destino válido y sin origen cae en CLIENT_ORIGIN', () => {
     expect(baseUrlApp('https://overtime-ddyl.onrender.com')).toBe('https://overtime-dt.vercel.app');
     expect(baseUrlApp(undefined)).toBe('https://overtime-dt.vercel.app');
+  });
+});
+
+describe('urlVerificarEmail: dónde se confirma el email', () => {
+  test('siempre en Public, sea cual sea la app donde se creó la cuenta', () => {
+    const esperado = 'https://overtimedodgeball.com/verificar-email/abc';
+    expect(urlVerificarEmail('abc', 'https://manager.overtimedodgeball.com')).toBe(esperado);
+    expect(urlVerificarEmail('abc', 'https://evil.com')).toBe(esperado);
+    expect(urlVerificarEmail('abc', undefined)).toBe(esperado);
+  });
+
+  test('en desarrollo respeta el localhost', () => {
+    expect(urlVerificarEmail('abc', 'http://localhost:3000')).toBe('http://localhost:3000/verificar-email/abc');
   });
 });
