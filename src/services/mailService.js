@@ -105,7 +105,7 @@ export async function enviarMailVerificacion({ to, nombre, token, origen }) {
 
 /** Panel de organizaciones: es otra app, y el creador no tiene forma de adivinar la URL. */
 export function urlPanelOrganizaciones() {
-  return (process.env.ORGANIZACIONES_URL || 'https://overtime-organizaciones.vercel.app').replace(/\/+$/, '');
+  return (process.env.ORGANIZACIONES_URL || 'https://organizaciones.overtimedodgeball.com').replace(/\/+$/, '');
 }
 
 export async function enviarMailOrganizacionAprobada({ to, nombre, organizacion }) {
