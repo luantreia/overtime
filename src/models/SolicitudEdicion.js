@@ -47,6 +47,12 @@ const SolicitudEdicionSchema = new Schema({
     // { incorporado: {...}, descartado: {...} }; null si se aprobó todo.
     aprobacionParcial: { type: Schema.Types.Mixed, default: null },
 
+    // Reclamos de fichas de jugador (utils/reclamosJugador.js): cuándo y por qué pasó a los admins de
+    // Overtime, y qué contestó el dueño si no estuvo de acuerdo.
+    escaladaEn: { type: Date, default: null },
+    escaladaPor: { type: String, enum: ['sin_respuesta', 'desacuerdo', null], default: null },
+    respuestaDuenio: { type: String, default: null },
+
 }, { timestamps: true });
 
 export default model('SolicitudEdicion', SolicitudEdicionSchema);

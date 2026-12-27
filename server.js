@@ -184,6 +184,7 @@ mongoose.connect(process.env.MONGO_URI, {
 // Ensure MatchPlayer index matches triple-scope uniqueness
 // Videos viejos embebidos en Partido → catálogo (models/Video/Video.js). Idempotente.
 mongoose.connection.once('open', () => {
+  escalarSinRespuesta();
   migrarTodoAlCatalogo()
     .then((r) => { if (r.partidos) console.log(`[DB] Catálogo de videos: migrados ${r.videos} videos de ${r.partidos} partidos`); })
     .catch((err) => console.error('[DB] Migración al catálogo de videos falló:', err?.message || err));
@@ -371,6 +372,8 @@ setInterval(async () => {
   limpiarRegistros({
     salaTieneSockets: (roomId) => !!(io.sockets.adapter.rooms.get(`room:${roomId}`)?.size),
   });
+  // Reclamos de jugadores que nadie respondió a tiempo: pasan a los admins de Overtime.
+  await escalarSinRespuesta();
   try { await TimerManager.descargarInactivos(io); } catch (e) { logger.error(`descargarInactivos: ${e.message}`); }
 }, 60 * 60 * 1000).unref();
 
@@ -439,6 +442,7 @@ import { registerPlanillaSockets } from './src/sockets/planillaSockets.js';
 import { verifyAccessToken } from './src/utils/jwt.js';
 import Usuario from './src/models/Usuario.js';
 import { hasMatchPermission } from './src/services/matchPermissionService.js';
+import { escalarSinRespuesta } from './src/services/reclamosJugadorService.js';
 import verificarTokenRest from './src/middleware/authMiddleware.js';
 import { cargarRolDesdeBD as cargarRolDesdeBDRest } from './src/middleware/cargarRolDesdeBD.js';
 

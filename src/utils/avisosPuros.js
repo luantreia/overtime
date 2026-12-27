@@ -80,11 +80,41 @@ export function textoRespuestaEntrenamiento({ jugador, respuesta, fecha, motivo 
 
 /** App donde se resuelve cada tipo de solicitud: lo de jugadores en Manager, el resto en DT. */
 export function appParaSolicitud(tipo) {
-  return String(tipo ?? '').startsWith('jugador-') ? 'manager' : 'dt';
+  const t = String(tipo ?? '');
+  return t.startsWith('jugador-') || t === 'usuario-solicitar-admin-jugador' ? 'manager' : 'dt';
 }
 
 export function textoSolicitudPendiente(tipo) {
   return { titulo: 'Solicitud pendiente de aprobación', mensaje: `Hay una solicitud de ${String(tipo).replace(/-/g, ' ')} esperando tu revisión.` };
+}
+
+const deJugador = (nombre) => (nombre ? `el perfil de ${nombre}` : 'un perfil de jugador');
+
+export function textoReclamoNuevo({ tipo, jugador, disputa, dias }) {
+  if (tipo === 'usuario-solicitar-admin-jugador') {
+    return { titulo: 'Piden administrar un jugador', mensaje: `Alguien quiere administrar ${deJugador(jugador)}. Tenés ${dias} días para responder.` };
+  }
+  if (disputa) {
+    return { titulo: 'Reclaman tu jugador', mensaje: `Otra persona dice que ${deJugador(jugador)} es suyo. Tenés ${dias} días para responder; si no, lo decide Overtime.` };
+  }
+  return { titulo: 'Reclaman un jugador', mensaje: `Alguien dice que ${deJugador(jugador)} es suyo. Tenés ${dias} días para responder.` };
+}
+
+/** Para los admins de Overtime. */
+export function textoReclamoEscalado({ jugador, motivo }) {
+  const porque = motivo === 'desacuerdo' ? 'El dueño actual no está de acuerdo.' : 'Nadie respondió a tiempo.';
+  return { titulo: 'Reclamo para resolver', mensaje: `Reclamo sobre ${deJugador(jugador)}. ${porque}` };
+}
+
+/** Para quien reclamó. */
+export function textoReclamoEnRevision({ jugador, motivo }) {
+  const porque = motivo === 'desacuerdo' ? 'El dueño actual no está de acuerdo' : 'Nadie respondió a tiempo';
+  return { titulo: 'Tu reclamo lo revisa Overtime', mensaje: `${porque} con tu pedido sobre ${deJugador(jugador)}. Lo decide un administrador de Overtime.` };
+}
+
+/** Para el dueño anterior, cuando lo resolvió otra persona. */
+export function textoFichaTransferida(jugador) {
+  return { titulo: 'Tu jugador pasó a otra cuenta', mensaje: `Un administrador de Overtime aprobó el reclamo sobre ${deJugador(jugador)}.` };
 }
 
 export function textoSolicitudResuelta(estado, motivo) {

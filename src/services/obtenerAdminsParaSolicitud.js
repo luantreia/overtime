@@ -24,6 +24,7 @@ import SetPartido from '../models/Partido/SetPartido.js';
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import PlanillaEquipo from '../models/Equipo/PlanillaEquipo.js';
 import Sede from '../models/Sede/Sede.js';
+import { respondenPrimero } from '../utils/reclamosJugador.js';
 
 function extraerIds(doc, campos = []) {
   const ids = new Set();
@@ -58,9 +59,10 @@ async function getAdminSistemaIds() {
  * @param {string} tipo 
  * @param {string} entidadId 
  * @param {object} datosPropuestos 
+ * @param {{creadoPor?: any, escaladaEn?: Date}} solicitud la solicitud (sólo la usan los reclamos de jugador)
  * @returns {Promise<{ all: string[], grupos: Record<string, string[]> }>}
  */
-export async function obtenerAdminsParaSolicitud(tipo, entidadId, datosPropuestos = {}) {
+export async function obtenerAdminsParaSolicitud(tipo, entidadId, datosPropuestos = {}, solicitud = {}) {
   const grupos = {};
 
   // Helper para normalizar arrays de IDs
@@ -250,11 +252,11 @@ export async function obtenerAdminsParaSolicitud(tipo, entidadId, datosPropuesto
       case 'usuario-solicitar-admin-jugador':
       case 'jugador-claim': {
         const id = entidadId || datosPropuestos.jugadorId;
-        const jugador = await Jugador.findById(id).select('administradores creadoPor');
-        if (jugador) {
-          grupos.jugador = extraerIds(jugador);
-        }
-        if (!grupos.jugador?.length) {
+        const jugador = await Jugador.findById(id).select('administradores creadoPor userId').lean();
+        // creadoPor puede venir populado (GET /solicitudes-edicion).
+        const reclamante = solicitud?.creadoPor?._id ?? solicitud?.creadoPor;
+        grupos.jugador = respondenPrimero(tipo, jugador, reclamante);
+        if (!grupos.jugador.length || solicitud?.escaladaEn) {
           grupos.global = await getAdminSistemaIds();
         }
         break;

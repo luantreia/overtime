@@ -12,9 +12,11 @@ import { agregarContexto } from '../services/contextoSolicitudes.js';
 import { explicarAprobacion } from '../utils/explicarAprobacion.js';
 import { construirJugadorDesdeSolicitud, hayDuplicadoPendiente } from '../utils/vinculoJugadorCreacion.js';
 import { avisarSinBloquear, crear as crearAviso } from '../services/notificacionService.js';
-import { appParaSolicitud, textoSolicitudPendiente, textoSolicitudResuelta } from '../utils/avisosPuros.js';
+import { appParaSolicitud, textoFichaTransferida, textoSolicitudPendiente, textoSolicitudResuelta } from '../utils/avisosPuros.js';
 import { seleccionLote, seleccionCamposContrato, seleccionSegunAlcance } from '../utils/seleccionAprobacion.js';
 import { obtenerAdminsParaSolicitud } from '../services/obtenerAdminsParaSolicitud.js';
+import { esReclamo, limpiarMotivo, pasarFicha, tieneOtroDuenio } from '../utils/reclamosJugador.js';
+import { avisarReclamoNuevo, escalarPorDesacuerdo, reclamosEnManosDeLaComunidad } from '../services/reclamosJugadorService.js';
 import JugadorEquipo from '../models/Jugador/JugadorEquipo.js';
 import Jugador from '../models/Jugador/Jugador.js';
 import EquipoCompetencia from '../models/Equipo/EquipoCompetencia.js';
@@ -259,6 +261,12 @@ router.get('/', verificarToken, async (req, res) => {
       }
     }
 
+    // A la bandeja de Overtime llegan sólo los reclamos de jugador que la comunidad no resolvió.
+    if (esAdminGlobal && scope === 'aprobables' && (!tipo || esReclamo(tipo))) {
+      const ajenos = await reclamosEnManosDeLaComunidad(uid);
+      if (ajenos.length) filtro._id = { $nin: ajenos };
+    }
+
     const pageNum = parseInt(page, 10) || 1;
     const limitNum = parseInt(limit, 10) || 10;
     const skip = (pageNum - 1) * limitNum;
@@ -276,7 +284,7 @@ router.get('/', verificarToken, async (req, res) => {
     // arrays: tiraba siempre, el catch descartaba la fila y ningún aprobador que no fuera
     // admin global veía nada en scope=aprobables.
     const esAprobador = async (s) => {
-      const { all } = await obtenerAdminsParaSolicitud(s.tipo, s.entidad, s.datosPropuestos || {});
+      const { all } = await obtenerAdminsParaSolicitud(s.tipo, s.entidad, s.datosPropuestos || {}, s);
       return all.some((adminId) => String(adminId) === String(uid));
     };
 
@@ -305,6 +313,16 @@ router.get('/', verificarToken, async (req, res) => {
       solicitudes = filtradas;
     }
 
+    // Los reclamos traen el motivo que escribió una persona: sólo los ven las partes.
+    if (!esAdminGlobal && scope !== 'related' && scope !== 'aprobables') {
+      const visibles = [];
+      for (const s of solicitudes) {
+        const ajeno = esReclamo(s.tipo) && String(s.creadoPor?._id ?? s.creadoPor) !== String(uid);
+        if (!ajeno || (await esAprobador(s).catch(() => false))) visibles.push(s);
+      }
+      solicitudes = visibles;
+    }
+
     // Recalcular total considerando post-filtrado (cuando scope related/aprobables)
     let total;
     if (!esAdminGlobal && (scope === 'related' || scope === 'aprobables')) {
@@ -312,7 +330,13 @@ router.get('/', verificarToken, async (req, res) => {
     } else {
       total = await SolicitudEdicion.countDocuments(filtro);
     }
-    const totalPages = Math.ceil(total / limitNum);
+    // El filtro por permiso se hace después de paginar: las páginas se cuentan sobre lo consultado,
+    // o quien aprueba algo que cayó en la página 2 no se entera nunca.
+    const totalPages = Math.ceil(
+      (!esAdminGlobal && (scope === 'related' || scope === 'aprobables')
+        ? await SolicitudEdicion.countDocuments(filtro)
+        : total) / limitNum
+    );
 
     // Nombres de partido/set/equipo/jugador para que el detalle se entienda sin IDs. Es ayuda
     // para leer: si falla, la lista sale igual, sin contexto.
@@ -576,7 +600,7 @@ router.get('/:id/aprobadores', verificarToken, cargarRolDesdeBD, validarObjectId
     if (!solicitud) return res.status(404).json({ message: 'Solicitud no encontrada' });
 
     // Obtener los administradores que pueden aprobar esta solicitud
-    const aprobadoresResult = await obtenerAdminsParaSolicitud(solicitud.tipo, solicitud.entidad, solicitud.datosPropuestos);
+    const aprobadoresResult = await obtenerAdminsParaSolicitud(solicitud.tipo, solicitud.entidad, solicitud.datosPropuestos, solicitud);
     const aprobadores = aprobadoresResult.grupos || {};
 
     // Misma regla que el PUT de aprobación: el admin global siempre puede.
@@ -649,7 +673,8 @@ router.get('/:id/aprobadores', verificarToken, cargarRolDesdeBD, validarObjectId
  */
 router.post('/', verificarToken, async (req, res) => {
   try {
-    const { tipo, entidad, datosPropuestos } = req.body;
+    const { tipo, datosPropuestos } = req.body;
+    let { entidad } = req.body;
     const creadoPor = req.user.uid;
 
     console.log('POST /solicitudes-edicion - Datos recibidos:', { tipo, entidad, creadoPor } /* sin datosPropuestos: puede traer mails y teléfonos */);
@@ -708,6 +733,22 @@ router.post('/', verificarToken, async (req, res) => {
       if (!datosPropuestos.videoUrl || !datosPropuestos.videoUrl.trim()) {
         return res.status(400).json({ message: 'videoUrl requerido para solicitudes de video' });
       }
+    }
+
+    // Reclamar una ficha tiene su propia ruta, con sus validaciones.
+    if (tipo === 'jugador-claim') {
+      return res.status(400).json({ message: 'Para reclamar un jugador usá POST /api/jugadores/:id/claim' });
+    }
+    if (tipo === 'usuario-solicitar-admin-jugador') {
+      entidad = entidad || datosPropuestos.jugadorId;
+      const ficha = mongoose.isValidObjectId(entidad)
+        ? await Jugador.findById(entidad).select('administradores creadoPor userId').lean()
+        : null;
+      if (!ficha) return res.status(404).json({ message: 'Jugador no encontrado' });
+      const yaAdministra = [ficha.userId, ficha.creadoPor, ...(ficha.administradores ?? [])]
+        .some((id) => String(id ?? '') === String(creadoPor));
+      if (yaAdministra) return res.status(400).json({ message: 'Ya administrás este jugador' });
+      datosPropuestos.motivo = limpiarMotivo(datosPropuestos.motivo);
     }
 
     // Evitar solicitudes duplicadas pendientes del mismo usuario para la misma entidad y tipo
@@ -915,7 +956,8 @@ router.post('/', verificarToken, async (req, res) => {
     console.log('Solicitud guardada exitosamente:', savedSolicitud);
 
     // Avisa a quienes tienen que aprobarla. Va en segundo plano: no demora ni rompe la respuesta.
-    avisarSinBloquear(async () => {
+    if (esReclamo(tipo)) avisarReclamoNuevo(savedSolicitud);
+    else avisarSinBloquear(async () => {
       const { all } = await obtenerAdminsParaSolicitud(tipo, entidad, datosPropuestos);
       await crearAviso(all, {
         tipo: 'solicitud-pendiente',
@@ -1073,7 +1115,7 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
     // Obtener admins responsables usando el servicio centralizado
     console.log('Determinando admins para solicitud tipo:', solicitud.tipo);
 
-    const { grupos, all: allAdmins } = await obtenerAdminsParaSolicitud(solicitud.tipo, solicitud.entidad, solicitud.datosPropuestos);
+    const { grupos, all: allAdmins } = await obtenerAdminsParaSolicitud(solicitud.tipo, solicitud.entidad, solicitud.datosPropuestos, solicitud);
     let admins = allAdmins; // Por defecto, todos los involucrados
 
     const resolverAprobadores = (creador, adminsA, adminsB) => {
@@ -1140,6 +1182,21 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
     }
 
     console.log('Usuario autorizado, procesando solicitud con estado:', estado);
+
+    // Disputa de una ficha: el "no" del dueño actual no la cierra, la pasa a los admins de Overtime.
+    if (estado === 'rechazado' && solicitud.tipo === 'jugador-claim' && req.user.rol !== 'admin') {
+      const ficha = await Jugador.findById(solicitud.entidad).select('userId').lean();
+      if (tieneOtroDuenio(ficha, solicitud.creadoPor)) {
+        const escalada = await escalarPorDesacuerdo(solicitud, limpiarMotivo(motivoRechazo), uid);
+        if (!escalada) {
+          return res.status(409).json({ message: 'Ya respondiste. Ahora lo decide un administrador de Overtime.' });
+        }
+        // Mismo formato que la lista, para que la pantalla muestre enseguida que quedó en revisión.
+        const paraVer = escalada.toObject();
+        await agregarContexto([paraVer]).catch(() => {});
+        return res.status(200).json(paraVer);
+      }
+    }
 
     const esSolicitudPublicacionStats = [
       'estadisticasJugadorSet',
@@ -1286,6 +1343,8 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
       const partidosConSetsNuevos = new Set();
       // Qué se incorporó y qué se descartó, si se aprobó sólo una parte.
       let resumenParcial = null;
+      // Ficha que cambió de dueño, para avisarle al anterior.
+      let fichaTransferida = null;
 
       // Aplicar cambios a la entidad si corresponde. Hacemos las operaciones que modifican datos
       // dentro de una transacción para asegurar atomicidad entre la solicitud y las entidades.
@@ -1766,8 +1825,9 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
           } else if (solicitud.tipo === 'jugador-claim') {
             const jugador = await Jugador.findById(solicitud.entidad).session(session);
             if (jugador) {
-              // Seguridad extra: Validar que no haya sido reclamado por otro en el interín
-              if (jugador.perfilReclamado && jugador.userId?.toString() !== solicitud.creadoPor?.toString()) {
+              // La ficha pudo cambiar de manos entre la autorización y acá (dos reclamos aprobados a la
+              // vez): si ahora es de otro, sólo decide ese dueño o un admin de Overtime.
+              if (tieneOtroDuenio(jugador, solicitud.creadoPor) && String(jugador.userId) !== uid && req.user.rol !== 'admin') {
                 throw new Error('Este perfil ya fue reclamado por otro usuario.');
               }
 
@@ -1781,14 +1841,10 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
                 throw new Error(`El usuario ya tiene vinculado el perfil de ${yaTienePerfil.nombre}. No se puede vincular un segundo perfil.`);
               }
 
-              jugador.userId = solicitud.creadoPor;
-              jugador.perfilReclamado = true;
-              
-              const yaEsAdmin = jugador.administradores.some(id => id.toString() === solicitud.creadoPor.toString());
-              if (!yaEsAdmin) {
-                jugador.administradores.push(solicitud.creadoPor);
-              }
+              // Si la ficha era de otro (disputa), sólo llega acá con el sí de ese dueño o de un admin.
+              const { duenioAnterior } = pasarFicha(jugador, solicitud.creadoPor);
               await jugador.save({ session });
+              fichaTransferida = duenioAnterior ? { duenioAnterior, nombre: jugador.nombre } : null;
             }
           } else if (solicitud.tipo === 'sede-reclamar') {
             // El reclamante pasa a ser el dueño (organización O equipo: el otro se limpia) y quien
@@ -1881,6 +1937,14 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
       // En segundo plano: un mail que no sale no tiene que tirar abajo una aprobación ya hecha.
       if (solicitud.tipo === 'usuario-crear-organizacion' && solicitud.estado === 'aceptado') {
         avisarOrganizacionAprobada(solicitud);
+      }
+
+      if (fichaTransferida) {
+        const { duenioAnterior, nombre } = fichaTransferida;
+        avisarSinBloquear(() => crearAviso([duenioAnterior], {
+          tipo: 'solicitud-resuelta', ...textoFichaTransferida(nombre), link: '/dashboard',
+          app: 'manager', entidad: 'solicitud', entidadId: solicitud._id, excluir: [uid],
+        }));
       }
 
       for (const partidoId of partidosARecargarEnTimer) {

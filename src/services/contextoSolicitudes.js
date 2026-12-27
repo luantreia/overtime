@@ -12,6 +12,7 @@ import EstadisticasJugadorPartido from '../models/Jugador/EstadisticasJugadorPar
 import EstadisticasEquipoPartido from '../models/Equipo/EstadisticasEquipoPartido.js';
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import Sede from '../models/Sede/Sede.js';
+import { esReclamo, tieneOtroDuenio, venceRespuesta } from '../utils/reclamosJugador.js';
 
 /**
  * Contexto legible de una solicitud: de qué partido, set, equipo, jugador o temporada habla, con
@@ -133,7 +134,7 @@ export async function agregarContexto(solicitudes) {
           .lean()
       : [],
     buscar(Equipo, unicos(refs.map(equipoDe)), 'nombre'),
-    buscar(Jugador, unicos(refs.map(jugadorDe)), 'nombre tag alias'),
+    buscar(Jugador, unicos(refs.map(jugadorDe)), 'nombre tag alias userId'),
     buscar(Organizacion, juntar('organizacion'), 'nombre'),
     unicos(refs.map(temporadaDe)).length
       ? Temporada.find({ _id: { $in: unicos(refs.map(temporadaDe)) } }).select('nombre competencia').populate('competencia', 'nombre').lean()
@@ -156,6 +157,15 @@ export async function agregarContexto(solicitudes) {
     const org = orgMap.get(r.organizacion);
     const temp = temporadaMap.get(temporadaDe(r));
     s.contexto = {
+      // Reclamo de una ficha: si es una disputa, hasta cuándo se espera respuesta y si ya la tiene Overtime.
+      reclamo: esReclamo(s.tipo)
+        ? {
+            disputa: tieneOtroDuenio(jugador, s.creadoPor?._id ?? s.creadoPor),
+            venceEl: s.createdAt ? venceRespuesta(s.createdAt) : null,
+            escaladaPor: s.escaladaPor ?? null,
+            respuestaDuenio: s.respuestaDuenio ?? null,
+          }
+        : null,
       partido: p
         ? {
             id: String(p._id),

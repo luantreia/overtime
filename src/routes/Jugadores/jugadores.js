@@ -28,6 +28,8 @@ import { getPaginationParams } from '../../utils/pagination.js';
 import { tagValido, normalizarTag, tagEnUso } from '../../utils/tagJugador.js';
 import { signAccessToken, signRefreshToken, verifyAccessToken } from '../../utils/jwt.js';
 import { AuditoriaService } from '../../services/auditoriaService.js';
+import { limpiarMotivo, tieneOtroDuenio } from '../../utils/reclamosJugador.js';
+import { avisarReclamoNuevo } from '../../services/reclamosJugadorService.js';
 
 /**
  * @swagger
@@ -201,6 +203,16 @@ router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
  *         schema:
  *           type: string
  *         description: ID del jugador a reclamar
+ *     requestBody:
+ *       required: false
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               motivo:
+ *                 type: string
+ *                 description: Por qué es suyo. Obligatorio si la ficha ya tiene dueño.
  *     responses:
  *       201:
  *         description: Solicitud de reclamo creada
@@ -219,12 +231,18 @@ router.post('/:id/claim', verificarToken, validarObjectId, async (req, res) => {
       return res.status(404).json({ message: 'Jugador no encontrado' });
     }
 
-    if (jugador.perfilReclamado) {
-      return res.status(400).json({ message: 'Este perfil ya ha sido reclamado por otro usuario' });
-    }
-
     if (jugador.userId && jugador.userId.toString() === uid) {
       return res.status(400).json({ message: 'Ya eres el dueño de este perfil' });
+    }
+
+    // Ficha con dueño: se puede disputar, contando por qué. Primero responde el dueño actual.
+    const motivo = limpiarMotivo(req.body?.motivo);
+    const disputa = jugador.perfilReclamado || tieneOtroDuenio(jugador, uid);
+    if (disputa && !motivo) {
+      return res.status(400).json({
+        message: 'Este perfil ya ha sido reclamado por otro usuario. Para disputarlo, contá por qué es tuyo.',
+        codigo: 'RECLAMO_REQUIERE_MOTIVO',
+      });
     }
 
     // NUEVO: Validar que el usuario no tenga ya otro perfil reclamado
@@ -253,15 +271,18 @@ router.post('/:id/claim', verificarToken, validarObjectId, async (req, res) => {
       creadoPor: uid,
       datosPropuestos: {
         jugadorId: id,
-        userId: uid
+        userId: uid,
+        ...(motivo ? { motivo } : {}),
       }
     });
 
     await solicitud.save();
+    avisarReclamoNuevo(solicitud);
 
     res.status(201).json({
       message: 'Solicitud de reclamo enviada correctamente',
-      solicitudId: solicitud._id
+      solicitudId: solicitud._id,
+      disputa,
     });
   } catch (error) {
     res.status(500).json({ message: 'Error al procesar la solicitud de reclamo', error: error.message });
