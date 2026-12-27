@@ -76,7 +76,7 @@ export function baseUrlApp(origenPedido) {
   if (pedido && esOrigenPermitido(pedido) && !pedido.includes('onrender.com')) return pedido;
   const origen = process.env.CLIENT_ORIGIN || '';
   // CLIENT_ORIGIN puede traer varias URLs separadas por coma; usamos la primera.
-  return origen.split(',')[0].trim() || 'http://localhost:3000';
+  return origen.split(',')[0].trim() || 'https://dt.overtimedodgeball.com';
 }
 
 export async function enviarMailResetPassword({ to, nombre, token, origen }) {

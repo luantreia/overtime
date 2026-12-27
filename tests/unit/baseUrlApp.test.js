@@ -21,6 +21,11 @@ describe('baseUrlApp: a qué app vuelven los links de los mails', () => {
     expect(baseUrlApp('https://evil.com')).toBe('https://overtime-dt.vercel.app');
   });
 
+  test('sin origen ni CLIENT_ORIGIN usa la app de DT, no localhost', () => {
+    delete process.env.CLIENT_ORIGIN;
+    expect(baseUrlApp(undefined)).toBe('https://dt.overtimedodgeball.com');
+  });
+
   test('el backend no es destino válido y sin origen cae en CLIENT_ORIGIN', () => {
     expect(baseUrlApp('https://overtime-ddyl.onrender.com')).toBe('https://overtime-dt.vercel.app');
     expect(baseUrlApp(undefined)).toBe('https://overtime-dt.vercel.app');
