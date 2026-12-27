@@ -8,7 +8,7 @@ import mongoose from 'mongoose';
 import { getPaginationParams } from '../utils/pagination.js';
 import { requireCompetenciaPermission } from '../middleware/requireCompetenciaPermission.js';
 import { getCompetenciaIdFromFase, hasCompetenciaPermission } from '../services/competenciaPermissionService.js';
-import { hasMatchPermission } from '../services/matchPermissionService.js';
+import { equiposConFormacionPropia, hasMatchPermission } from '../services/matchPermissionService.js';
 import { partidosParaTrabajar } from '../services/partidosAsignadosService.js';
 import { permisosParaEditar } from '../utils/permisosEdicionPartido.js';
 import { hasTeamPermission } from '../services/teamPermissionService.js';
@@ -1322,7 +1322,7 @@ router.get('/:id/mis-permisos', validarObjectId, verificarToken, cargarRolDesdeB
         ? hasTeamPermission({ equipoId: String(equipoId), usuarioId, rolGlobal, permission: 'stats.capture' })
         : Promise.resolve(false);
 
-    const [canManageLineup, canManageSets, canSetResultado, canManageVideo, canBroadcast, canManage, canCaptureLocal, canCaptureVisitante] =
+    const [canManageLineup, canManageSets, canSetResultado, canManageVideo, canBroadcast, canManage, canCaptureLocal, canCaptureVisitante, equiposFormacion] =
       await Promise.all([
         hasMatchPermission({ partidoId, usuarioId, rolGlobal, permission: 'match.lineup' }),
         hasMatchPermission({ partidoId, usuarioId, rolGlobal, permission: 'match.sets' }),
@@ -1332,12 +1332,15 @@ router.get('/:id/mis-permisos', validarObjectId, verificarToken, cargarRolDesdeB
         hasMatchPermission({ partidoId, usuarioId, rolGlobal, permission: 'match.gestion' }),
         puedeCapturarEquipo(partido.equipoLocal),
         puedeCapturarEquipo(partido.equipoVisitante),
+        equiposConFormacionPropia({ partidoId, usuarioId, rolGlobal }),
       ]);
 
     return res.status(200).json({
       partidoId,
       esCompetencia: Boolean(partido.competencia),
       canManageLineup,
+      // En un amistoso cada equipo carga su formación aunque no gestione el partido.
+      equiposFormacion,
       canManageSets,
       canSetResultado,
       canManageVideo,

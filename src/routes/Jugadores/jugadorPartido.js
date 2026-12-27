@@ -7,10 +7,34 @@ import EquipoPartido from '../../models/Equipo/EquipoPartido.js';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
-import { requireMatchPermission } from '../../middleware/requireMatchPermission.js';
-import { getPartidoIdFromJugadorPartido } from '../../services/matchPermissionService.js';
+import { equiposConFormacionPropia, hasMatchPermission } from '../../services/matchPermissionService.js';
 
 const router = express.Router();
+
+// La formación la carga quien tiene `match.lineup` (organizador, creador/admins del partido,
+// planillero asignado) y, en un amistoso, cada equipo la suya. Nadie cambia de partido una fila; de
+// equipo, sólo quien puede con todo el partido.
+const puedeCargarFormacion = async (req, res, next) => {
+  try {
+    const fila = req.params.id
+      ? await JugadorPartido.findById(req.params.id).select('partido equipo').lean()
+      : { partido: req.body?.partido, equipo: req.body?.equipo };
+    if (!fila?.partido) return res.status(400).json({ error: 'Se requiere el partido para validar permisos' });
+    const quien = { partidoId: String(fila.partido), usuarioId: req.user?.uid, rolGlobal: req.user?.rol };
+    if (await hasMatchPermission({ ...quien, permission: 'match.lineup' })) {
+      req.camposFijos = ['partido'];
+      return next();
+    }
+    if ((await equiposConFormacionPropia(quien)).includes(String(fila.equipo || ''))) {
+      req.camposFijos = ['partido', 'equipo', 'equipoPartido'];
+      return next();
+    }
+    return res.status(403).json({ error: 'No tenés permisos suficientes sobre este partido' });
+  } catch (error) {
+    console.error('Error validando permisos de formación:', error);
+    return res.status(500).json({ error: 'Error interno validando permisos de partido' });
+  }
+};
 
 /**
  * @swagger
@@ -411,13 +435,8 @@ router.get('/opciones', verificarToken, cargarRolDesdeBD, async (req, res) => {
  *               $ref: '#/components/schemas/ErrorResponse'
  */
 // Antes estas tres rutas solo pedían estar logueado: cualquier usuario registrado podía sumar o
-// sacar jugadores de la convocatoria de cualquier partido. `match.lineup` lo tienen el
-// organizador, el creador/admins del partido y los planilleros con asignación vigente.
-router.post('/', verificarToken, cargarRolDesdeBD, requireMatchPermission({
-  permission: 'match.lineup',
-  resolvePartidoId: (req) => req.body?.partido,
-  missingMessage: 'Se requiere el partido para validar permisos',
-}), async (req, res) => {
+// sacar jugadores de la convocatoria de cualquier partido.
+router.post('/', verificarToken, cargarRolDesdeBD, puedeCargarFormacion, async (req, res) => {
   try {
     const nuevo = new JugadorPartido({
       ...req.body,
@@ -544,15 +563,12 @@ router.post('/', verificarToken, cargarRolDesdeBD, requireMatchPermission({
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, requireMatchPermission({
-  permission: 'match.lineup',
-  resolvePartidoId: (req) => getPartidoIdFromJugadorPartido(req.params.id),
-}), async (req, res) => {
+router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, puedeCargarFormacion, async (req, res) => {
   try {
     const item = await JugadorPartido.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'No encontrado' });
 
-    Object.assign(item, sinCamposProtegidos(req.body, ['partido']));
+    Object.assign(item, sinCamposProtegidos(req.body, req.camposFijos));
     const actualizado = await item.save();
     res.json(actualizado);
   } catch (err) {
@@ -614,10 +630,7 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, requireMat
  *             schema:
  *               $ref: '#/components/schemas/ErrorResponse'
  */
-router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, requireMatchPermission({
-  permission: 'match.lineup',
-  resolvePartidoId: (req) => getPartidoIdFromJugadorPartido(req.params.id),
-}), async (req, res) => {
+router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, puedeCargarFormacion, async (req, res) => {
   try {
     const item = await JugadorPartido.findById(req.params.id);
     if (!item) return res.status(404).json({ error: 'No encontrado' });

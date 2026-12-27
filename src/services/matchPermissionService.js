@@ -8,6 +8,7 @@ import mongoose from 'mongoose';
 import Partido from '../models/Partido/Partido.js';
 import AsignacionPartido from '../models/Partido/AsignacionPartido.js';
 import { hasCompetenciaPermission } from './competenciaPermissionService.js';
+import { hasTeamPermission } from './teamPermissionService.js';
 import { mergeMatchPermissions, matchPermissionImplies } from '../constants/matchPermissions.js';
 
 const { Types } = mongoose;
@@ -78,6 +79,21 @@ export async function hasMatchPermission({ partidoId, usuarioId, rolGlobal, perm
   }
 
   return false;
+}
+
+/**
+ * De qué equipos de este partido puede cargar la formación alguien que no gestiona el partido.
+ * Sólo en amistosos: en una competencia la carga la organización. Cada equipo, la suya.
+ */
+export async function equiposConFormacionPropia({ partidoId, usuarioId, rolGlobal }) {
+  if (!partidoId || !Types.ObjectId.isValid(partidoId)) return [];
+  const partido = await Partido.findById(partidoId).select('competencia equipoLocal equipoVisitante').lean();
+  if (!partido || partido.competencia) return [];
+  const propios = [];
+  for (const equipo of [partido.equipoLocal, partido.equipoVisitante].filter(Boolean)) {
+    if (await hasTeamPermission({ equipoId: String(equipo), usuarioId, rolGlobal, permission: 'lineup.manage' })) propios.push(String(equipo));
+  }
+  return propios;
 }
 
 /** Resuelve el partido dueño de un JugadorPartido, para validar permisos sobre la convocatoria. */

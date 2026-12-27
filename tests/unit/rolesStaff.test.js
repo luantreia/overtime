@@ -64,6 +64,7 @@ beforeAll(async () => {
   app.use('/fases', await cargar('routes/Competencias/fases.js'));
   app.use('/equipos', await cargar('routes/Equipos/equipos.js'));
   app.use('/partidos', await cargar('routes/partidos.js'));
+  app.use('/jugador-partido', await cargar('routes/Jugadores/jugadorPartido.js'));
   app.use('/asignaciones', await cargar('routes/Partido/asignacionesPartido.js'));
   await Promise.all(Object.values(mongoose.models).map((m) => m.createCollection().catch(() => {})));
 }, 120000);
@@ -259,6 +260,22 @@ describe('equipo', () => {
     expect((await pedir('get', '/equipos/admin', 'jefa')).body[0]).toMatchObject({ esAdmin: true, misPermisos: ['team.*'] });
     expect((await pedir('get', `/equipos/${equipo}/miembros`, 'ana')).status).toBe(403);
     expect((await pedir('get', `/equipos/${equipo}/miembros`, 'jefa')).body.miembros[0]).toMatchObject({ roles: ['entrenador'], usuario: { email: 'ana@x.com' } });
+  });
+  it('en un amistoso cada director técnico carga la formación de su equipo, no la del rival', async () => {
+    const [rival, amistoso] = [oid(), oid()];
+    await M.Equipo.collection.insertOne({ _id: rival, nombre: 'Osos', creadoPor: 'beto', administradores: ['beto'] });
+    await M.Partido.collection.insertOne({ _id: amistoso, equipoLocal: rival, equipoVisitante: equipo, estado: 'programado', fecha: new Date(), creadoPor: 'beto' });
+    await sumar('ana', enEquipo(['entrenador']));
+    await sumar('caro', enEquipo(['video_analista']));
+    const agregar = (user, eq, p = amistoso) => pedir('post', '/jugador-partido', user, { partido: String(p), equipo: String(eq), jugador: String(oid()) });
+    const propio = await agregar('ana', equipo);
+    expect(propio.status).toBe(201);
+    expect([(await agregar('ana', rival)).status, (await agregar('caro', equipo)).status, (await agregar('ana', equipo, partido)).status]).toEqual([403, 403, 403]);
+    const cambio = await pedir('put', `/jugador-partido/${propio.body._id}`, 'ana', { rol: 'entrenador', equipo: String(rival) });
+    expect(cambio.body).toMatchObject({ rol: 'entrenador', equipo: String(equipo) });
+    const delRival = await agregar('beto', rival);
+    expect((await pedir('delete', `/jugador-partido/${delRival.body._id}`, 'ana')).status).toBe(403);
+    expect((await pedir('get', `/partidos/${amistoso}/mis-permisos`, 'ana')).body).toMatchObject({ canManageLineup: false, equiposFormacion: [String(equipo)] });
   });
   it('una pantalla vieja que manda un solo rol sigue andando', async () => {
     const alta = await pedir('post', `/equipos/${equipo}/miembros`, 'jefa', { usuarioId: 'ana', rol: 'video_analista', permisos: ['stats.capture'] });
