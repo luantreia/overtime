@@ -230,6 +230,19 @@ describe('partido', () => {
     expect([await puede('beto', 'match.sets'), await puede('beto', 'match.resultado'), await puede('beto', 'match.broadcast')]).toEqual([true, false, false]);
     expect([await puede('caro', 'match.resultado'), await puede('caro', 'match.broadcast')]).toEqual([true, false]);
   });
+  it('la mesa guarda el marcador y el árbitro cierra el partido', async () => {
+    const nuevo = await M.Partido.create({
+      equipoLocal: new mongoose.Types.ObjectId(), equipoVisitante: new mongoose.Types.ObjectId(),
+      fecha: new Date(), modalidad: 'Foam', categoria: 'Mixto', estado: 'en_juego', creadoPor: 'jefa',
+    });
+    for (const [usuarioId, rol] of [['caro', 'arbitro'], ['beto', 'mesa']]) {
+      await M.Asignacion.create({ usuarioId, rol, partido: nuevo._id, creadoPor: 'jefa' });
+    }
+    const editar = (user, body) => pedir('put', `/partidos/${nuevo._id}`, user, body);
+    expect((await editar('beto', { marcadorLocal: 2, marcadorVisitante: 1 })).status).toBe(200);
+    const cierre = await editar('caro', { estado: 'finalizado', marcadorLocal: 2, marcadorVisitante: 1, marcadorModificadoManualmente: true });
+    expect([cierre.status, cierre.body.estado]).toEqual([200, 'finalizado']);
+  });
   it('quien carga el resultado no mueve la fecha ni la competencia', async () => {
     await asignar('caro', 'arbitro');
     await asignar('beto', 'mesa');
