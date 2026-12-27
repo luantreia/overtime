@@ -14,7 +14,7 @@ import { normalizeEnum, reconstruirRating, reconstruirRatingPeriodo, resolveSnap
 import { competenciaDePartido } from '../services/rankedPartidoService.js';
 import { marcadorDeSets } from '../utils/marcadorDeSets.js';
 import { exigirTemporadaAbierta, temporadaPreviaDe, temporadasPrevias } from '../services/temporadasPrevias.js';
-import { esPeriodoValido, periodoActual, rangoDePeriodo, temporadaDePeriodo } from '../utils/periodoRanked.js';
+import { esPeriodoValido, periodoActual, periodoCerrado, rangoDePeriodo, temporadaDePeriodo } from '../utils/periodoRanked.js';
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import MatchPlayer from '../models/Partido/MatchPlayer.js';
 import TimerManager from '../services/TimerManager.js';
@@ -278,7 +278,7 @@ async function syncMatchPlayersFromTeams(partido) {
     }
   }
 
-  await MatchPlayer.deleteMany({ partidoId, playerId: { $nin: currentPlayers } });
+  await MatchPlayer.deleteMany({ partidoId, temporadaId, playerId: { $nin: currentPlayers } });
 
   if (ops.length) {
     try {
@@ -1111,16 +1111,18 @@ router.delete('/match-player/:id', permisoCompetencia(competenciaDesdeMatchPlaye
     if (!mp) return res.status(404).json({ ok: false, error: 'Snapshot no encontrado' });
 
     const { playerId, competenciaId, temporadaId, modalidad, categoria } = mp;
+    await exigirTemporadaAbierta({ temporadaId });
     await mp.deleteOne();
 
     // Se quita también de la temporada (cuarto) y del detalle que guarda el partido, que son del
     // mismo ámbito. Las filas con temporadaId son de los rankings viejos por temporada de torneo.
     if (!temporadaId) {
-      const periodo = await RatingPeriodo.findOneAndUpdate(
-        { playerId, competenciaId: competenciaId || null, 'partidos.partidoId': mp.partidoId },
-        { $pull: { partidos: { partidoId: mp.partidoId } } },
-      ).lean();
-      if (periodo) await reconstruirRatingPeriodo({ _id: periodo._id });
+      const enTemporada = { playerId, competenciaId: competenciaId || null, 'partidos.partidoId': mp.partidoId };
+      const temporada = await RatingPeriodo.findOne(enTemporada).select('periodo').lean();
+      if (temporada && !periodoCerrado(temporada.periodo)) {
+        await RatingPeriodo.updateOne({ _id: temporada._id }, { $pull: { partidos: { partidoId: mp.partidoId } } });
+        await reconstruirRatingPeriodo({ _id: temporada._id });
+      }
       const partido = await Partido.findById(mp.partidoId).select('competencia').lean();
       if (String(partido?.competencia || null) === String(competenciaId || null)) {
         await Partido.updateOne({ _id: mp.partidoId }, { $pull: { ratingDeltas: { player: playerId } } });
@@ -1131,7 +1133,7 @@ router.delete('/match-player/:id', permisoCompetencia(competenciaDesdeMatchPlaye
 
     res.json({ ok: true, message: 'Snapshot eliminado y ranking recalibrado', pr });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    responderErrorRecalculo(res, err);
   }
 });
 

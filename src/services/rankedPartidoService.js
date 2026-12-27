@@ -2,7 +2,7 @@
 import mongoose from 'mongoose';
 import { applyRankedPeriodo, applyRankedResult, normalizeEnum, resultadoDePartido } from './ratingService.js';
 import { temporadaPreviaDe } from './temporadasPrevias.js';
-import { periodoDeFecha } from '../utils/periodoRanked.js';
+import { periodoCerrado, periodoDeFecha } from '../utils/periodoRanked.js';
 
 export const MULTIPLICADOR_SIN_COMPETENCIA = 0.3;
 
@@ -32,9 +32,14 @@ export async function competenciaDePartido(partido) {
   return temporada?.competencia || null;
 }
 
-/** Aplica el partido a la tabla de su temporada: el cuarto o, antes de 2027, la de la Temporada. */
+/**
+ * Aplica el partido a la tabla de su temporada: el cuarto o, antes de 2027, la de la Temporada. Si la
+ * temporada ya terminó no hace nada: el partido suma sólo al histórico.
+ */
 export async function aplicarATemporada({ fecha, ...datos }) {
-  const previa = await temporadaPreviaDe(datos.competenciaId, periodoDeFecha(fecha));
+  const periodo = periodoDeFecha(fecha);
+  if (periodoCerrado(periodo)) return null;
+  const previa = await temporadaPreviaDe(datos.competenciaId, periodo);
   return previa ? applyRankedResult({ ...datos, temporadaId: previa._id }) : applyRankedPeriodo({ ...datos, fecha });
 }
 
@@ -58,7 +63,7 @@ export async function aplicarRankedDePartido(partido) {
   const periodos = [];
   if (global !== null) {
     niveles.push(applyRankedResult({ ...base, multiplier: global }));
-    periodos.push(applyRankedPeriodo({ ...base, fecha, multiplier: global }));
+    periodos.push(aplicarATemporada({ ...base, fecha, multiplier: global }));
   }
   if (competenciaId) {
     niveles.push(applyRankedResult({ ...base, competenciaId }));

@@ -51,14 +51,20 @@ beforeEach(async () => {
   await Promise.all(Object.values(mongoose.connection.collections).map((c) => c.deleteMany({})));
 });
 
-// Los partidos de prueba son de 2027. Donde importa qué temporada está en curso, el reloj arranca en
-// febrero de ese año, sin importar cuándo se corran los tests.
-const relojReal = Date.now;
-const arranque = relojReal();
-const enFebreroDe2027 = () => {
-  beforeAll(() => { Date.now = () => Date.UTC(2027, 1, 15) + (relojReal() - arranque); });
-  afterAll(() => { Date.now = relojReal; });
+// Los partidos de prueba son de 2027: el reloj arranca en febrero de ese año, sin importar cuándo se
+// corran los tests, para que Q1 sea la temporada en curso. `irA` lo adelanta o lo atrasa.
+const FechaReal = Date;
+const irA = (iso) => {
+  const corrimiento = FechaReal.parse(iso) - FechaReal.now();
+  const ahora = () => FechaReal.now() + corrimiento;
+  // Devuelve fechas reales: Mongoose y BSON las reconocen por su constructor.
+  globalThis.Date = new Proxy(FechaReal, {
+    construct: (D, args) => new D(...(args.length ? args : [ahora()])),
+    get: (D, prop) => (prop === 'now' ? ahora : Reflect.get(D, prop)),
+  });
 };
+beforeEach(() => irA('2027-02-15T12:00:00Z'));
+afterAll(() => { globalThis.Date = FechaReal; });
 
 const ADMIN = 'root:admin';
 const SCOPE = { modalidad: 'Foam', categoria: 'Libre' };
@@ -254,7 +260,6 @@ describe('permisos', () => {
 });
 
 describe('herramientas de ranking', () => {
-  enFebreroDe2027();
   const deCuarto = (playerId, competenciaId) => M.RatingPeriodo.findOne({ playerId, competenciaId }).lean();
 
   test('resetear el histórico no toca la temporada ni al revés, y guardar un partido no lo revive', async () => {
@@ -313,7 +318,6 @@ describe('herramientas de ranking', () => {
 });
 
 describe('cuartos', () => {
-  enFebreroDe2027();
   test('cada cuarto arranca a mitad de camino hacia 1500 y se puede consultar', async () => {
     const comp = await crearCompetencia();
     const [rojo, azul] = [[oid()], [oid()]];
@@ -382,7 +386,6 @@ describe('cuartos', () => {
 });
 
 describe('temporadas anteriores a los cuartos', () => {
-  enFebreroDe2027();
   const Q4 = 'season=2026-Q4&modalidad=Foam&categoria=Libre';
   const cerrar = async (comp, extra = {}) => {
     const temporadaId = (await M.Temporada.create({ competencia: comp.id, nombre: 'Temporada 4', fechaInicio: '2026-10-02T03:00:00Z', creadoPor: 'org' }))._id;
@@ -431,6 +434,7 @@ describe('temporadas anteriores a los cuartos', () => {
 
   test('un partido de 2026 suma a la tabla de su Temporada, y revertirlo la deja como estaba', async () => {
     const comp = await crearCompetencia();
+    irA('2026-12-29T22:00:00Z');
     const { rojo, azul } = await cerrar(comp);
     const antes = await tabla(comp);
     const { id } = await jugar(comp, { rojo, azul, fecha: '2026-12-29T18:00:00Z' });
@@ -438,6 +442,50 @@ describe('temporadas anteriores a los cuartos', () => {
     expect(await M.RatingPeriodo.countDocuments({ competenciaId: comp.id })).toBe(0);
     await (await import('../../src/services/ratingService.js')).revertRankedResult(id);
     expect(await tabla(comp)).toEqual(antes);
+  });
+
+  test('corregir, borrar o cargar tarde un partido viejo cambia el histórico pero no la temporada terminada', async () => {
+    const comp = await crearCompetencia();
+    irA('2026-12-29T22:00:00Z');
+    const { rojo, azul } = await cerrar(comp);
+    const viejo = { rojo, azul, fecha: '2026-12-29T18:00:00Z' };
+    const uno = await jugar(comp, viejo);
+    const dos = await jugar(comp, viejo);
+    const foto = async () => [await tabla(comp), await M.RatingPeriodo.find({ periodo: '2026-Q4', matchesPlayed: { $gt: 0 } }).sort({ _id: 1 }).select('playerId rating matchesPlayed partidos').lean()];
+    const antes = await foto();
+    expect(antes[1]).toHaveLength(2); // el global de ese cuarto
+
+    irA('2027-01-05T12:00:00Z');
+    const historico = async () => (await rating(rojo[0], comp.id)).rating;
+    const conDos = await historico();
+    const correccion = await pedir('put', `/partidos/${uno.id}`, 'org', { marcadorModificadoManualmente: true, marcadorLocal: 0, marcadorVisitante: 3 });
+    expect(correccion.status).toBe(200);
+    const corregido = await historico();
+    expect(corregido).toBeLessThan(conDos);
+    // Volver a guardarlo no lo aplica de nuevo.
+    await (await M.Partido.findById(uno.id)).save();
+    expect(await historico()).toBe(corregido);
+    expect((await rating(rojo[0], comp.id)).matchesPlayed).toBe(2);
+    expect(await foto()).toEqual(antes);
+
+    const fila = await M.MatchPlayer.findOne({ partidoId: uno.id, playerId: rojo[0], temporadaId: { $ne: null } }).lean();
+    expect((await pedir('delete', `/ranked/match-player/${fila._id}`, 'org')).status).toBe(409);
+    const suelta = await M.MatchPlayer.findOne({ partidoId: uno.id, playerId: rojo[0], competenciaId: null }).lean();
+    expect((await pedir('delete', `/ranked/match-player/${suelta._id}`, ADMIN)).status).toBe(200);
+    expect((await pedir('delete', `/partidos/${dos.id}`, ADMIN)).status).toBe(200);
+    expect((await rating(rojo[0], comp.id)).matchesPlayed).toBe(1);
+    await jugar(comp, viejo);
+    expect((await rating(rojo[0], comp.id)).matchesPlayed).toBe(2);
+    expect(await foto()).toEqual(antes);
+  });
+
+  test('un partido de la última noche entra si se carga dentro de las 24 horas', async () => {
+    const comp = await crearCompetencia();
+    const { rojo, azul } = await cerrar(comp);
+    const antes = await tabla(comp);
+    irA('2027-01-01T12:00:00Z');
+    await jugar(comp, { rojo, azul, fecha: '2027-01-01T01:00:00Z' }); // 31 de diciembre a las 22 en Argentina
+    expect((await tabla(comp))[0][1]).toBeGreaterThan(antes[0][1]);
   });
 });
 

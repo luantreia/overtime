@@ -39,6 +39,13 @@ export function temporadaDePeriodo(periodo) {
   };
 }
 
+// Un partido de la última noche se puede terminar de cargar al día siguiente.
+const GRACIA_CIERRE_MS = 24 * 60 * 60 * 1000;
+
+/** Una temporada terminada queda congelada: ningún partido, corrección ni herramienta cambia su tabla. */
+export const periodoCerrado = (periodo) =>
+  Boolean(periodo) && Date.now() >= rangoDePeriodo(periodo).hasta.getTime() + GRACIA_CIERRE_MS;
+
 export function ratingInicialDePeriodo(ratingAnterior) {
   if (typeof ratingAnterior !== 'number') return RATING_INICIAL;
   return Math.round((RATING_INICIAL + (ratingAnterior - RATING_INICIAL) * ARRASTRE_PERIODO) * 10) / 10;

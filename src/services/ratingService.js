@@ -3,8 +3,8 @@ import PlayerRating from '../models/Jugador/PlayerRating.js';
 import RatingPeriodo from '../models/Jugador/RatingPeriodo.js';
 import MatchPlayer from '../models/Partido/MatchPlayer.js';
 import MatchTeam from '../models/Partido/MatchTeam.js';
-import { ratingDeTemporadaAnterior } from './temporadasPrevias.js';
-import { periodoDeFecha, ratingInicialDePeriodo } from '../utils/periodoRanked.js';
+import { ratingDeTemporadaAnterior, temporadasCerradas } from './temporadasPrevias.js';
+import { periodoCerrado, periodoDeFecha, ratingInicialDePeriodo } from '../utils/periodoRanked.js';
 
 const redondear = (n) => Math.round(n * 10) / 10;
 const CONTADOR = { win: 'wins', loss: 'losses', draw: 'draws' };
@@ -246,15 +246,17 @@ export async function applyRankedPeriodo({
 }
 
 /**
- * Saca de todos los niveles y cuartos lo que sumó un partido. Cada fila se borra antes de tocar el
+ * Saca de todos los niveles y cuartos lo que sumó un partido, salvo de las temporadas terminadas, que
+ * conservan su tabla y el detalle con que se armó. Cada fila se borra antes de tocar el
  * rating: dos reversiones simultáneas no restan dos veces, y si una se corta, repetirla termina el
  * trabajo. Los equipos (MatchTeam) se conservan: revertir el rating no cambia quién jugó.
  */
 export async function revertRankedResult(partidoId) {
   const id = typeof partidoId === 'object' && partidoId.partidoId ? partidoId.partidoId : partidoId;
 
-  const snapshots = await MatchPlayer.find({ partidoId: id }).select('_id').lean();
-  await Promise.all(snapshots.map(async ({ _id }) => {
+  const snapshots = await MatchPlayer.find({ partidoId: id }).select('_id temporadaId').lean();
+  const cerradas = await temporadasCerradas(snapshots.map((s) => s.temporadaId));
+  await Promise.all(snapshots.filter((s) => !cerradas.has(String(s.temporadaId))).map(async ({ _id }) => {
     const snap = await MatchPlayer.findOneAndDelete({ _id }).lean();
     if (typeof snap?.delta !== 'number') return;
     try {
@@ -276,7 +278,7 @@ export async function revertRankedResult(partidoId) {
 
   const objectId = new mongoose.Types.ObjectId(String(id));
   const periodos = await RatingPeriodo.find({ 'partidos.partidoId': objectId }).lean();
-  await Promise.all(periodos.map((doc) => {
+  await Promise.all(periodos.filter((doc) => !periodoCerrado(doc.periodo)).map((doc) => {
     const p = doc.partidos.find((x) => String(x.partidoId) === String(objectId));
     return RatingPeriodo.updateOne(
       { _id: doc._id, 'partidos.partidoId': objectId },
@@ -295,7 +297,8 @@ export async function revertRankedResult(partidoId) {
  * hay deltas. Se deduce de las filas aplicadas; los AFK no sirven porque pierden siempre.
  */
 export async function resultadoAplicado(partidoId) {
-  const fila = await MatchPlayer.findOne({ partidoId, delta: { $ne: null }, isAFK: { $ne: true } }).lean();
+  // Las filas de una temporada terminada no se corrigen: el resultado vigente es el del histórico.
+  const fila = await MatchPlayer.findOne({ partidoId, temporadaId: null, delta: { $ne: null }, isAFK: { $ne: true } }).lean();
   if (!fila?.teamColor) return null;
   const outcome = resolveSnapshotOutcome(fila);
   if (outcome === 'draw') return 'empate';

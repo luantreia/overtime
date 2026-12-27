@@ -4,7 +4,7 @@
 import Temporada from '../models/Competencia/Temporada.js';
 import PlayerRating from '../models/Jugador/PlayerRating.js';
 import RatingPeriodo from '../models/Jugador/RatingPeriodo.js';
-import { PRIMER_PERIODO, periodoActual, periodoDeFecha, rangoDePeriodo } from '../utils/periodoRanked.js';
+import { PRIMER_PERIODO, periodoCerrado, periodoDeFecha, rangoDePeriodo } from '../utils/periodoRanked.js';
 
 /** Map de cuarto → { _id, nombre } de la Temporada cuya tabla vale en ese cuarto. */
 export async function temporadasPrevias(competenciaId) {
@@ -42,14 +42,17 @@ export async function ratingDeTemporadaAnterior({ playerId, competenciaId, modal
   return propio?.rating;
 }
 
-/** Las tablas de temporadas terminadas no se tocan con las herramientas de ranking. */
+/** De estas Temporadas, los ids (string) de las que ya terminaron. */
+export async function temporadasCerradas(ids) {
+  const unicos = [...new Set(ids.filter(Boolean).map(String))];
+  if (!unicos.length) return new Set();
+  const temporadas = await Temporada.find({ _id: { $in: unicos } }).select('fechaInicio').lean();
+  return new Set(temporadas.filter((t) => periodoCerrado(periodoDeFecha(t.fechaInicio))).map((t) => String(t._id)));
+}
+
+/** Las herramientas de ranking no tocan las tablas de temporadas terminadas. */
 export async function exigirTemporadaAbierta({ periodo, temporadaId }) {
-  let cuarto = periodo;
-  if (!cuarto && temporadaId) {
-    const temporada = await Temporada.findById(temporadaId).select('fechaInicio').lean();
-    cuarto = periodoDeFecha(temporada?.fechaInicio);
-  }
-  if (cuarto && cuarto < periodoActual()) {
+  if (periodoCerrado(periodo) || (await temporadasCerradas([temporadaId])).size) {
     throw Object.assign(new Error('Esa temporada ya terminó y su tabla está cerrada.'), { status: 409 });
   }
 }
