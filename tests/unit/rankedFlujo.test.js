@@ -34,6 +34,8 @@ beforeAll(async () => {
     Pf: 'Equipo/ParticipacionFase', Pt: 'Equipo/ParticipacionTemporada', EquipoPartido: 'Equipo/EquipoPartido', JugadorPartido: 'Jugador/JugadorPartido', Equipo: 'Equipo/Equipo',
   };
   for (const [nombre, ruta] of Object.entries(modelos)) M[nombre] = await cargar(`models/${ruta}.js`);
+  await cargar('models/Sede/Sede.js');
+  await cargar('models/Usuario.js');
   app = express();
   app.use(express.json());
   app.use('/ranked', await cargar('routes/ranked.js'));
@@ -84,10 +86,11 @@ const rating = async (playerId, competenciaId = null, temporadaId = null) =>
   M.PlayerRating.findOne({ playerId, competenciaId, temporadaId }).lean();
 
 describe('aplicar y revertir', () => {
-  test('suma en los tres niveles y en el cuarto, una sola vez', async () => {
+  test('suma en el global, la competencia y sus cuartos, una sola vez', async () => {
     const comp = await crearCompetencia();
     const { id, rojo, azul } = await jugar(comp);
-    for (const nivel of [[], [comp.id], [comp.id, comp.temporadaId]]) {
+    expect(await rating(rojo[0], comp.id, comp.temporadaId)).toBeNull(); // la temporada del torneo no rankea
+    for (const nivel of [[], [comp.id]]) {
       expect(await rating(rojo[0], ...nivel)).toMatchObject({ rating: 1516, matchesPlayed: 1, wins: 1 });
       expect(await rating(azul[0], ...nivel)).toMatchObject({ rating: 1484, matchesPlayed: 1, losses: 1 });
     }
@@ -146,7 +149,7 @@ describe('aplicar y revertir', () => {
     const { id, rojo, azul } = await jugar(comp);
     const r = await pedir('put', `/partidos/${id}`, 'org', { marcadorModificadoManualmente: true, marcadorLocal: 0, marcadorVisitante: 3 });
     expect(r.status).toBe(200);
-    expect(await rating(rojo[0], comp.id, comp.temporadaId)).toMatchObject({ rating: 1484, matchesPlayed: 1, wins: 0, losses: 1 });
+    expect(await rating(rojo[0], comp.id)).toMatchObject({ rating: 1484, matchesPlayed: 1, wins: 0, losses: 1 });
     expect(await rating(azul[0])).toMatchObject({ rating: 1516, matchesPlayed: 1 });
     expect(await M.RatingPeriodo.findOne({ playerId: azul[0], competenciaId: null }).lean()).toMatchObject({ rating: 1516, matchesPlayed: 1 });
   });
@@ -242,24 +245,45 @@ describe('permisos', () => {
 });
 
 describe('herramientas de ranking', () => {
-  test('resetear el histórico no toca las temporadas, y guardar un partido no lo revive', async () => {
+  const deCuarto = (playerId, competenciaId) => M.RatingPeriodo.findOne({ playerId, competenciaId }).lean();
+
+  test('resetear el histórico no toca la temporada ni al revés, y guardar un partido no lo revive', async () => {
     const comp = await crearCompetencia();
     const { id, rojo } = await jugar(comp);
     expect((await pedir('post', '/ranked/reset-scope', 'org', { competenciaId: comp.id, ...SCOPE })).status).toBe(200);
     expect(await rating(rojo[0], comp.id)).toBeNull();
-    expect((await rating(rojo[0], comp.id, comp.temporadaId)).rating).toBe(1516);
+    expect((await deCuarto(rojo[0], comp.id)).rating).toBe(1516);
+    expect((await pedir('post', '/ranked/reset-scope', 'org', { competenciaId: comp.id, temporadaId: '2027-Q1', ...SCOPE })).status).toBe(200);
+    expect(await deCuarto(rojo[0], comp.id)).toBeNull();
+    expect((await rating(rojo[0])).rating).toBe(1516);
     await (await M.Partido.findById(id)).save();
     expect(await rating(rojo[0], comp.id)).toBeNull();
   });
 
-  test('recalcular un nivel no crea jugadores sin partidos', async () => {
+  test('recalcular el histórico o una temporada no crea jugadores sin partidos', async () => {
     const comp = await crearCompetencia();
     const { rojo } = await jugar(comp);
-    await pedir('post', '/ranked/match', 'org', { competenciaId: comp.id, temporadaId: comp.temporadaId, ...SCOPE, rojoPlayers: [oid()], azulPlayers: [oid()] });
+    await pedir('post', '/ranked/match', 'org', { competenciaId: comp.id, ...SCOPE, rojoPlayers: [oid()], azulPlayers: [oid()] });
     await M.PlayerRating.updateMany({}, { $set: { rating: 9999 } });
-    const r = await pedir('post', '/ranked/recalculate-scope', 'org', { competenciaId: comp.id, temporadaId: comp.temporadaId, ...SCOPE });
-    expect(r.body.updatedCount).toBe(4);
-    expect((await rating(rojo[0], comp.id, comp.temporadaId)).rating).toBe(1516);
+    await M.RatingPeriodo.updateMany({}, { $set: { rating: 9999 } });
+    for (const temporadaId of [undefined, '2027-Q1']) {
+      const r = await pedir('post', '/ranked/recalculate-scope', 'org', { competenciaId: comp.id, temporadaId, ...SCOPE });
+      expect(r.body.updatedCount).toBe(4);
+    }
+    expect((await rating(rojo[0], comp.id)).rating).toBe(1516);
+    expect((await deCuarto(rojo[0], comp.id)).rating).toBe(1516);
+    expect((await deCuarto(rojo[0], null)).rating).toBe(9999);
+  });
+
+  test('sacar a un jugador de un partido lo descuenta del histórico y de la temporada', async () => {
+    const comp = await crearCompetencia();
+    const { id, rojo } = await jugar(comp);
+    const fila = await M.MatchPlayer.findOne({ partidoId: id, playerId: rojo[0], competenciaId: comp.id });
+    expect((await pedir('delete', `/ranked/match-player/${fila._id}`, 'org')).status).toBe(200);
+    expect(await rating(rojo[0], comp.id)).toBeNull();
+    expect(await deCuarto(rojo[0], comp.id)).toBeNull();
+    expect((await deCuarto(rojo[0], null)).rating).toBe(1516);
+    expect((await M.Partido.findById(id).lean()).ratingDeltas).toHaveLength(3);
   });
 
   test('mark-ranked aplica un partido ya finalizado', async () => {
@@ -292,10 +316,22 @@ describe('cuartos', () => {
     expect(q2.matchesPlayed).toBe(1);
 
     const periodos = await request(app).get(`/ranked/periods?competition=${comp.id}`);
-    expect(periodos.body.items).toEqual(['2027-Q2', '2027-Q1']);
-    const tabla = await request(app).get('/ranked/leaderboard?period=2027-Q1&modalidad=Foam&categoria=Libre&minMatches=1');
+    expect(periodos.body.items.map((p) => [p._id, p.nombre])).toEqual([['2027-Q1', 'Q1 2027'], ['2027-Q2', 'Q2 2027']]);
+    expect(periodos.body.items[0]).toMatchObject({ fechaInicio: '2027-01-01T03:00:00.000Z', fechaFin: '2027-04-01T02:59:59.999Z' });
+
+    const enQ1 = `competition=${comp.id}&season=2027-Q1&modalidad=Foam&categoria=Libre`;
+    const detalle = (await request(app).get(`/ranked/players/${rojo[0]}/detail?${enQ1}`)).body;
+    expect(detalle.rating.rating).toBe(q1.rating);
+    expect(detalle.history).toHaveLength(2);
+    expect(detalle.history[0].postRating).toBe(q1.rating);
+    expect(detalle.history[1].preRating).toBe(1500);
+    expect((await request(app).get(`/ranked/players/${azul[0]}/rank-context?${enQ1}`)).body.rank).toBe(2);
+    const partidos = await request(app).get(`/partidos?competencia=${comp.id}&temporadaId=2027-Q1`);
+    expect(partidos.body).toMatchObject({ total: 2 });
+
+    const tabla = await request(app).get('/ranked/leaderboard?season=2027-Q1&modalidad=Foam&categoria=Libre&minMatches=1');
     expect(tabla.body.items.map((i) => i.rating)).toEqual([q1.rating, 3000 - q1.rating]);
-    expect((await request(app).get('/ranked/leaderboard?period=2027-Q5')).status).toBe(400);
+    expect((await request(app).get('/ranked/leaderboard?season=2027-Q5')).status).toBe(400);
 
     const foto = () => M.RatingPeriodo.find({}).sort({ playerId: 1, competenciaId: 1, periodo: 1 }).select('-_id -createdAt -updatedAt').lean();
     const antes = await foto();

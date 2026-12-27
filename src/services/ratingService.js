@@ -303,6 +303,24 @@ export async function resultadoAplicado(partidoId) {
   return outcome === 'win' ? fila.teamColor : rival;
 }
 
+/** Rehace el rating de un jugador en un cuarto sumando sus partidos. Sin partidos, borra la fila. */
+export async function reconstruirRatingPeriodo(query) {
+  const doc = await RatingPeriodo.findOne(query);
+  if (!doc) return null;
+  if (!doc.partidos.length) {
+    await doc.deleteOne();
+    return null;
+  }
+  Object.assign(doc, { rating: doc.ratingInicial, matchesPlayed: doc.partidos.length, wins: 0, losses: 0, draws: 0 });
+  for (const p of doc.partidos) {
+    doc.rating += p.delta;
+    doc[CONTADOR[p.outcome]]++;
+    doc.lastDelta = p.delta;
+  }
+  doc.rating = redondear(doc.rating);
+  return doc.save();
+}
+
 /** Rehace el rating de un jugador en un nivel sumando sus partidos. Sin partidos, borra la fila. */
 export async function reconstruirRating({ playerId, competenciaId, temporadaId, modalidad, categoria }) {
   const query = { playerId, competenciaId: competenciaId || null, temporadaId: temporadaId || null, modalidad, categoria };

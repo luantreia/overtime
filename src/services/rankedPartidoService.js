@@ -16,25 +16,26 @@ export async function multiplicadorGlobal({ competenciaId, multiplicador }) {
   return comp?.organizacion?.verificada ? 1 : null;
 }
 
-/** Competencia y temporada del partido, completadas desde la fase o la temporada si faltan. */
-export async function contextoRanked(partido) {
-  let competenciaId = partido.competencia?._id || partido.competencia || null;
-  let temporadaId = partido.temporada?._id || partido.temporada || partido.rankedMeta?.temporadaId || null;
-  if ((!temporadaId || !competenciaId) && partido.fase) {
-    const fase = await mongoose.model('Fase').findById(partido.fase?._id || partido.fase).populate('temporada').lean();
-    temporadaId = temporadaId || fase?.temporada?._id || null;
-    competenciaId = competenciaId || fase?.temporada?.competencia || null;
+/** Competencia del partido, deducida de la fase o la temporada si falta. */
+export async function competenciaDePartido(partido) {
+  const directa = partido.competencia?._id || partido.competencia;
+  if (directa) return directa;
+  let temporadaId = partido.temporada?._id || partido.temporada || partido.rankedMeta?.temporadaId;
+  if (partido.fase) {
+    const fase = await mongoose.model('Fase').findById(partido.fase?._id || partido.fase).select('temporada').lean();
+    temporadaId = fase?.temporada || temporadaId;
   }
-  if (!competenciaId && temporadaId) {
-    const temporada = await mongoose.model('Temporada').findById(temporadaId).lean();
-    competenciaId = temporada?.competencia || null;
-  }
-  return { competenciaId, temporadaId };
+  if (!temporadaId) return null;
+  const temporada = await mongoose.model('Temporada').findById(temporadaId).select('competencia').lean();
+  return temporada?.competencia || null;
 }
 
-/** Aplica el partido a global, competencia, temporada y cuartos. Repetirlo no suma dos veces. */
+/**
+ * Aplica el partido al histórico y a la temporada (cuarto), del global y de su competencia.
+ * Repetirlo no suma dos veces.
+ */
 export async function aplicarRankedDePartido(partido) {
-  const { competenciaId, temporadaId } = await contextoRanked(partido);
+  const competenciaId = await competenciaDePartido(partido);
   const global = await multiplicadorGlobal({ competenciaId, multiplicador: partido.rankedMeta?.multiplicador });
   const base = {
     partidoId: partido._id,
@@ -54,10 +55,9 @@ export async function aplicarRankedDePartido(partido) {
   if (competenciaId) {
     niveles.push(applyRankedResult({ ...base, competenciaId }));
     periodos.push(applyRankedPeriodo({ ...base, competenciaId, fecha }));
-    if (temporadaId) niveles.push(applyRankedResult({ ...base, competenciaId, temporadaId }));
   }
   const [resultados] = await Promise.all([Promise.all(niveles), Promise.all(periodos)]);
-  // El detalle que guarda el partido es el del nivel más específico.
+  // El detalle que guarda el partido es el de su competencia o, si no tiene, el del global.
   const ultimo = resultados[resultados.length - 1];
   return {
     teamAverages: ultimo.teamAverages ?? undefined,

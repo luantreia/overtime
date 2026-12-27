@@ -25,6 +25,7 @@ import { fijarVideoPrincipal } from '../services/videoCatalogoService.js';
 import { cerrarVentanaEnVivo } from '../services/relojEnVivoService.js';
 import { enumInvalido, valoresEnum } from '../validators/queryEnums.js';
 import { validarTransicionPartido } from '../utils/transicionesPartido.js';
+import { esPeriodoValido, rangoDePeriodo } from '../utils/periodoRanked.js';
 
 
 const router = express.Router();
@@ -450,6 +451,10 @@ router.get('/', async (req, res) => {
         } else {
           return res.json({ items: [], total: 0, page, limit, pages: 0 });
         }
+      } else if (esPeriodoValido(temporadaId)) {
+        // Temporada del ranking: el cuarto en que se jugó.
+        const { desde, hasta } = rangoDePeriodo(temporadaId);
+        andConditions.push({ isRanked: true, fecha: { $gte: desde, $lt: hasta } });
       } else if (temporadaId) {
         if (mongoose.Types.ObjectId.isValid(temporadaId)) {
           const Fase = (await import('../models/Competencia/Fase.js')).default;

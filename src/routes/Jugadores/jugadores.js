@@ -7,6 +7,8 @@ import InvitacionJugador from '../../models/Jugador/InvitacionJugador.js';
 import JugadorEquipo from '../../models/Jugador/JugadorEquipo.js';
 import JugadorCompetencia from '../../models/Jugador/JugadorCompetencia.js';
 import PlayerRating from '../../models/Jugador/PlayerRating.js';
+import RatingPeriodo from '../../models/Jugador/RatingPeriodo.js';
+import { temporadaDePeriodo } from '../../utils/periodoRanked.js';
 import EquipoCompetencia from '../../models/Equipo/EquipoCompetencia.js';
 import MatchPlayer from '../../models/Partido/MatchPlayer.js';
 import JugadorPartido from '../../models/Jugador/JugadorPartido.js';
@@ -791,9 +793,10 @@ router.get('/:id/competencias', validarObjectId, async (req, res) => {
     
     // 4. Determinar la temporada más "atractiva" (donde más jugó o la más reciente)
     const matchStats = await MatchPlayer.aggregate([
-      { $match: { playerId: new mongoose.Types.ObjectId(jugadorId) } },
+      // Sólo el histórico de cada competencia: los otros niveles repiten los mismos partidos.
+      { $match: { playerId: new mongoose.Types.ObjectId(jugadorId), temporadaId: null, delta: { $ne: null } } },
       { $group: { 
-          _id: { comp: '$competenciaId', temp: '$temporadaId' }, 
+          _id: { comp: '$competenciaId' }, 
           count: { $sum: 1 } 
       }},
       { $sort: { count: -1 } }
@@ -804,9 +807,7 @@ router.get('/:id/competencias', validarObjectId, async (req, res) => {
 
     matchStats.forEach(stat => {
       const cid = stat._id.comp?.toString();
-      const tid = stat._id.temp?.toString();
       if (cid) {
-        if (!compBestSeason.has(cid)) compBestSeason.set(cid, tid);
         compTotalMatches.set(cid, (compTotalMatches.get(cid) || 0) + stat.count);
       }
     });
@@ -889,22 +890,16 @@ router.get('/:id/competencias', validarObjectId, async (req, res) => {
       });
     }
 
-    // Para competencias ranked no está confirmado que el jugador quede registrado en
-    // JugadorTemporada, así que derivamos sus temporadas jugadas directamente de
-    // MatchPlayer (prueba real de que jugó esa temporada).
-    const rankedCompIds = Array.from(new Set(ratings.map(r => r.competenciaId?._id?.toString()).filter(Boolean)));
-    if (rankedCompIds.length > 0) {
-      const Temporada = mongoose.model('Temporada');
-      await Promise.all(rankedCompIds.map(async (cid) => {
-        const seasonIds = await MatchPlayer.distinct('temporadaId', {
-          playerId: jugadorId,
-          competenciaId: new mongoose.Types.ObjectId(cid),
-          temporadaId: { $ne: null }
-        });
-        if (seasonIds.length === 0) return;
-        const temporadas = await Temporada.find({ _id: { $in: seasonIds } }).select('nombre').lean();
-        temporadas.forEach(t => addPlayedSeason(cid, t));
-      }));
+    // En una competencia ranked la temporada es el cuarto: se muestran los que jugó.
+    const periodos = await RatingPeriodo.find({ playerId: jugadorId, competenciaId: { $ne: null }, matchesPlayed: { $gt: 0 } })
+      .select('competenciaId periodo').sort({ periodo: 1 }).lean();
+    const conPeriodos = new Set();
+    for (const { competenciaId, periodo } of periodos) {
+      const cid = competenciaId.toString();
+      if (!conPeriodos.has(cid)) compPlayedSeasons.set(cid, new Map());
+      conPeriodos.add(cid);
+      addPlayedSeason(cid, temporadaDePeriodo(periodo));
+      compBestSeason.set(cid, periodo);
     }
 
     // Unificar y quitar duplicados por ID de competencia

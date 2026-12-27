@@ -1,6 +1,6 @@
-// Períodos del ranking: cuartos del calendario ('2027-Q1'), iguales para todas las competencias.
-// El período sale de la fecha del partido en hora argentina, no de la Temporada: la Temporada es
-// la edición del torneo (fases, equipos, ganador) y puede cruzar dos cuartos.
+// La temporada del ranking es el cuarto del calendario ('2027-Q1'), igual para todas las competencias
+// ranked. Sale de la fecha del partido en hora argentina. No es el modelo Temporada, que es la
+// edición de un torneo (fases, equipos, ganador).
 
 export const RATING_INICIAL = 1500;
 // Reinicio parcial: cuánto de la distancia a 1500 se conserva al empezar un cuarto.
@@ -19,6 +19,21 @@ export function periodoDeFecha(fecha) {
 }
 
 export const esPeriodoValido = (p) => typeof p === 'string' && /^\d{4}-Q[1-4]$/.test(p);
+
+/** Límites del cuarto en hora argentina (UTC-3): desde inclusive, hasta exclusivo. */
+export function rangoDePeriodo(periodo) {
+  const anio = Number(periodo.slice(0, 4));
+  const mes = (Number(periodo.slice(6)) - 1) * 3;
+  return { desde: new Date(Date.UTC(anio, mes, 1, 3)), hasta: new Date(Date.UTC(anio, mes + 3, 1, 3)) };
+}
+
+/** El cuarto con la forma de una temporada, para que las pantallas lo listen igual. */
+export function temporadaDePeriodo(periodo) {
+  const { desde, hasta } = rangoDePeriodo(periodo);
+  return {
+    _id: periodo, nombre: `${periodo.slice(5)} ${periodo.slice(0, 4)}`, fechaInicio: desde, fechaFin: new Date(hasta - 1),
+  };
+}
 
 export function ratingInicialDePeriodo(ratingAnterior) {
   if (typeof ratingAnterior !== 'number') return RATING_INICIAL;

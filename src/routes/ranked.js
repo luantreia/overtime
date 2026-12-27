@@ -10,14 +10,14 @@ import Sede from '../models/Sede/Sede.js';
 import RatingPeriodo from '../models/Jugador/RatingPeriodo.js';
 import Competencia from '../models/Competencia/Competencia.js';
 import Temporada from '../models/Competencia/Temporada.js';
-import { normalizeEnum, reconstruirRating, resolveSnapshotOutcome, revertRankedResult } from '../services/ratingService.js';
-import { contextoRanked } from '../services/rankedPartidoService.js';
+import { normalizeEnum, reconstruirRating, reconstruirRatingPeriodo, resolveSnapshotOutcome, revertRankedResult } from '../services/ratingService.js';
+import { competenciaDePartido } from '../services/rankedPartidoService.js';
 import { marcadorDeSets } from '../utils/marcadorDeSets.js';
-import { esPeriodoValido, periodoDeFecha } from '../utils/periodoRanked.js';
+import { esPeriodoValido, periodoDeFecha, rangoDePeriodo, temporadaDePeriodo } from '../utils/periodoRanked.js';
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import MatchPlayer from '../models/Partido/MatchPlayer.js';
 import TimerManager from '../services/TimerManager.js';
-import { recalculateGlobalRanking, recalcularPeriodos } from '../services/maintenanceService.js';
+import { recalculateGlobalRanking, recalcularPeriodoDeCompetencia, recalcularPeriodos } from '../services/maintenanceService.js';
 import verificarToken from '../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
 import { hasCompetenciaPermission } from '../services/competenciaPermissionService.js';
@@ -62,6 +62,17 @@ const competenciaDesde = (fuente) => (req) => {
 const competenciaDesdeBody = competenciaDesde('body');
 
 const idONull = (v) => (!v || v === 'null' || v === 'global' ? null : v);
+
+/**
+ * Dónde vive el ranking que se pide. `season` es la temporada del ranking, un cuarto ('2027-Q1'); sin
+ * ella es el histórico. También acepta el id de una Temporada de torneo, para leer los rankings por
+ * temporada que se guardaban antes de los cuartos: ya no suman partidos.
+ */
+function nivelDe(season) {
+  return esPeriodoValido(season)
+    ? { Modelo: RatingPeriodo, filtro: { periodo: season }, periodo: season }
+    : { Modelo: PlayerRating, filtro: { temporadaId: idONull(season) }, periodo: null };
+}
 
 // Un partido rankea sólo si su competencia tiene activado el ranking.
 async function errorSiRankedDesactivado(competenciaId) {
@@ -220,7 +231,7 @@ async function syncMatchPlayersFromTeams(partido) {
   const modalidad = normalizeEnum(partido.rankedMeta?.modalidad || partido.modalidad);
   const categoria = normalizeEnum(partido.rankedMeta?.categoria || partido.categoria);
   const competenciaId = partido.competencia?._id || partido.competencia || null;
-  const temporadaId = partido.temporada?._id || partido.temporada || partido.rankedMeta?.temporadaId || null;
+  const temporadaId = null;
   const currentPlayers = [];
   const ops = [];
 
@@ -764,43 +775,29 @@ router.get('/players/:playerId/detail', async (req, res) => {
     const { playerId } = req.params;
     const { competition: competenciaId, season: temporadaId, modalidad, categoria } = req.query;
     
-    const query = { playerId };
-    
-    if (competenciaId && competenciaId !== 'null') {
-      query.competenciaId = competenciaId;
-    } else {
-      query.competenciaId = null;
+    const { Modelo, filtro, periodo } = nivelDe(temporadaId);
+    const base = { playerId, competenciaId: idONull(competenciaId) };
+    if (idONull(modalidad)) base.modalidad = normalizeEnum(modalidad);
+    if (idONull(categoria)) base.categoria = normalizeEnum(categoria);
+
+    const rating = await Modelo.findOne({ ...base, ...filtro }).populate('playerId', 'nombre').lean();
+
+    // Las filas de MatchPlayer se guardan por nivel. Las de un cuarto son las del histórico de esos
+    // partidos, con el rating que el jugador llevaba en el cuarto.
+    const historyQuery = { ...base, temporadaId: periodo ? null : filtro.temporadaId };
+    const enPeriodo = new Map();
+    if (periodo) {
+      let actual = rating?.ratingInicial;
+      for (const p of rating?.partidos || []) {
+        const post = Math.round((actual + p.delta) * 10) / 10;
+        enPeriodo.set(String(p.partidoId), { preRating: actual, postRating: post, delta: p.delta, outcome: p.outcome });
+        actual = post;
+      }
+      historyQuery.partidoId = { $in: [...enPeriodo.keys()] };
+      if (rating) delete rating.partidos;
     }
-
-    if (temporadaId && temporadaId !== 'null' && temporadaId !== 'global') {
-      query.temporadaId = temporadaId;
-    } else {
-      query.temporadaId = null;
-    }
-
-    if (modalidad && modalidad !== 'null' && modalidad !== '') {
-      query.modalidad = normalizeEnum(modalidad);
-    }
-    
-    if (categoria && categoria !== 'null' && categoria !== '') {
-      query.categoria = normalizeEnum(categoria);
-    }
-
-    const rating = await PlayerRating.findOne(query).populate('playerId', 'nombre').lean();
-    
-    // History logic: 
-    // We must be specific about the temporadaId to avoid duplicate records per match 
-    // (since we save at Master, Competition Global, and Season levels).
-    const historyQuery = { 
-      playerId, 
-      competenciaId: (competenciaId === 'null' || !competenciaId) ? null : competenciaId,
-      temporadaId: (temporadaId === 'null' || !temporadaId || temporadaId === 'global') ? null : temporadaId
-    };
-
-    if (modalidad && modalidad !== 'null') historyQuery.modalidad = normalizeEnum(modalidad);
-    if (categoria && categoria !== 'null') historyQuery.categoria = normalizeEnum(categoria);
-
-    const history = await MatchPlayer.find(historyQuery).populate('partidoId').sort({ createdAt: -1 }).lean();
+    const filas = await MatchPlayer.find(historyQuery).populate('partidoId').sort({ createdAt: -1 }).lean();
+    const history = filas.map((h) => ({ ...h, ...enPeriodo.get(String(h.partidoId?._id)) }));
 
     // Calculate teammate synergies and rivalries
     const teammateStats = {};
@@ -898,16 +895,14 @@ router.get('/players/:playerId/rank-context', async (req, res) => {
       q.competenciaId = null;
     }
 
-    if (!temporadaId || temporadaId === 'null' || temporadaId === 'global') {
-      q.temporadaId = null;
-    } else {
-      q.temporadaId = temporadaId;
-    }
+    const { Modelo, filtro } = nivelDe(temporadaId);
+    Object.assign(q, filtro);
     if (modalidad) q.modalidad = normalizeEnum(modalidad);
     if (categoria) q.categoria = normalizeEnum(categoria);
 
     // Get the player's rating first
-    const playerRating = await PlayerRating.findOne({ ...q, playerId })
+    const playerRating = await Modelo.findOne({ ...q, playerId })
+      .select('-partidos')
       .populate('playerId', 'nombre foto')
       .lean();
     if (!playerRating) {
@@ -915,14 +910,14 @@ router.get('/players/:playerId/rank-context', async (req, res) => {
     }
 
     // Get the rank (count how many have higher rating)
-    const rank = await PlayerRating.countDocuments({
+    const rank = await Modelo.countDocuments({
       ...q,
       rating: { $gt: playerRating.rating }
     }) + 1;
 
     // Get 3 above and 3 below using stable sort (rating DESC, _id ASC)
     // To get above: (rating > current) OR (rating == current AND _id < current)
-    const above = await PlayerRating.find({
+    const above = await Modelo.find({
       ...q,
       $or: [
         { rating: { $gt: playerRating.rating } },
@@ -931,11 +926,12 @@ router.get('/players/:playerId/rank-context', async (req, res) => {
     })
     .sort({ rating: 1, _id: -1 }) // Closest first
     .limit(3)
+    .select('-partidos')
     .populate('playerId', 'nombre foto')
     .lean();
 
     // To get below: (rating < current) OR (rating == current AND _id > current)
-    const below = await PlayerRating.find({
+    const below = await Modelo.find({
       ...q,
       $or: [
         { rating: { $lt: playerRating.rating } },
@@ -944,6 +940,7 @@ router.get('/players/:playerId/rank-context', async (req, res) => {
     })
     .sort({ rating: -1, _id: 1 }) // Closest first
     .limit(3)
+    .select('-partidos')
     .populate('playerId', 'nombre foto')
     .lean();
 
@@ -952,7 +949,7 @@ router.get('/players/:playerId/rank-context', async (req, res) => {
     
     // Function to get rank for a specific rating
     const getRankForRating = async (r) => {
-      return await PlayerRating.countDocuments({
+      return await Modelo.countDocuments({
         ...q,
         rating: { $gt: r }
       }) + 1;
@@ -985,10 +982,11 @@ router.post('/players/:playerId/recalculate', permisoRatingsBody, async (req, re
     if (!modalidad || !categoria) {
       return res.status(400).json({ ok: false, error: 'Se requiere modalidad y categoria' });
     }
-    const pr = await reconstruirRating({
+    const { filtro, periodo } = nivelDe(req.body.season || req.body.temporadaId);
+    const pr = await (periodo ? reconstruirRatingPeriodo : reconstruirRating)({
       playerId: req.params.playerId,
       competenciaId: req.competenciaRanked,
-      temporadaId: idONull(req.body.season || req.body.temporadaId),
+      ...filtro,
       modalidad: normalizeEnum(modalidad),
       categoria: normalizeEnum(categoria),
     });
@@ -1013,11 +1011,8 @@ router.delete('/players/:playerId/rating', permisoRatingsQuery, async (req, res)
       query.competenciaId = null;
     }
 
-    if (temporadaId && temporadaId !== 'null' && temporadaId !== 'global') {
-      query.temporadaId = temporadaId;
-    } else {
-      query.temporadaId = null;
-    }
+    const { Modelo, filtro, periodo } = nivelDe(temporadaId);
+    Object.assign(query, filtro);
 
     if (modalidad && modalidad !== 'null' && modalidad !== '') {
       query.modalidad = normalizeEnum(modalidad);
@@ -1027,10 +1022,11 @@ router.delete('/players/:playerId/rating', permisoRatingsQuery, async (req, res)
       query.categoria = normalizeEnum(categoria);
     }
 
-    const prResult = await PlayerRating.deleteMany(query);
+    const prResult = await Modelo.deleteMany(query);
     let mpResult = { deletedCount: 0 };
     
-    if (deleteHistory === 'true') {
+    // El historial de un cuarto va dentro de la misma fila; las de MatchPlayer son del histórico.
+    if (deleteHistory === 'true' && !periodo) {
       mpResult = await MatchPlayer.deleteMany(query);
     }
 
@@ -1093,11 +1089,18 @@ router.delete('/match-player/:id', permisoCompetencia(competenciaDesdeMatchPlaye
     const { playerId, competenciaId, temporadaId, modalidad, categoria } = mp;
     await mp.deleteOne();
 
-    // El historial del partido guarda los deltas del nivel más específico: si se borró ese, sale.
-    const partido = await Partido.findById(mp.partidoId).select('temporada rankedMeta.temporadaId').lean();
-    const temporadaDelPartido = partido?.temporada || partido?.rankedMeta?.temporadaId || null;
-    if (partido && String(temporadaDelPartido) === String(temporadaId || null)) {
-      await Partido.updateOne({ _id: partido._id }, { $pull: { ratingDeltas: { player: playerId } } });
+    // Se quita también de la temporada (cuarto) y del detalle que guarda el partido, que son del
+    // mismo ámbito. Las filas con temporadaId son de los rankings viejos por temporada de torneo.
+    if (!temporadaId) {
+      const periodo = await RatingPeriodo.findOneAndUpdate(
+        { playerId, competenciaId: competenciaId || null, 'partidos.partidoId': mp.partidoId },
+        { $pull: { partidos: { partidoId: mp.partidoId } } },
+      ).lean();
+      if (periodo) await reconstruirRatingPeriodo({ _id: periodo._id });
+      const partido = await Partido.findById(mp.partidoId).select('competencia').lean();
+      if (String(partido?.competencia || null) === String(competenciaId || null)) {
+        await Partido.updateOne({ _id: mp.partidoId }, { $pull: { ratingDeltas: { player: playerId } } });
+      }
     }
 
     const pr = await reconstruirRating({ playerId, competenciaId, temporadaId, modalidad, categoria });
@@ -1108,15 +1111,21 @@ router.delete('/match-player/:id', permisoCompetencia(competenciaDesdeMatchPlaye
   }
 });
 
-// Cuartos con partidos en el ranking global o de una competencia, del más nuevo al más viejo.
+// Temporadas del ranking (cuartos) del global o de una competencia, de la más vieja a la más nueva:
+// las que tienen partidos aplicados y la actual si ya tiene partidos cargados.
 router.get('/periods', async (req, res) => {
   try {
     const competenciaId = idONull(req.query.competition);
     if (competenciaId && !mongoose.isValidObjectId(competenciaId)) {
       return res.status(400).json({ ok: false, error: 'competition inválida' });
     }
-    const periodos = await RatingPeriodo.distinct('periodo', { competenciaId, matchesPlayed: { $gt: 0 } });
-    res.json({ ok: true, actual: periodoDeFecha(new Date()), items: periodos.sort().reverse() });
+    const actual = periodoDeFecha(new Date());
+    const periodos = new Set(await RatingPeriodo.distinct('periodo', { competenciaId, matchesPlayed: { $gt: 0 } }));
+    if (competenciaId && !periodos.has(actual)) {
+      const { desde, hasta } = rangoDePeriodo(actual);
+      if (await Partido.exists({ competencia: competenciaId, isRanked: true, fecha: { $gte: desde, $lt: hasta } })) periodos.add(actual);
+    }
+    res.json({ ok: true, actual: temporadaDePeriodo(actual), items: [...periodos].sort().map(temporadaDePeriodo) });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
@@ -1125,9 +1134,10 @@ router.get('/periods', async (req, res) => {
 // Leaderboard
 router.get('/leaderboard', async (req, res) => {
   try {
-    const { competition: competenciaId, season: temporadaId, period, modalidad, categoria, limit = 50, minMatches = 0 } = req.query;
-    if (period && !esPeriodoValido(period)) {
-      return res.status(400).json({ ok: false, error: 'period inválido: se espera AAAA-Q1 a AAAA-Q4' });
+    const { competition: competenciaId, season: temporadaId, modalidad, categoria, limit = 50, minMatches = 0 } = req.query;
+    const { Modelo, filtro } = nivelDe(temporadaId);
+    if (filtro.temporadaId && !mongoose.isValidObjectId(filtro.temporadaId)) {
+      return res.status(400).json({ ok: false, error: 'season inválida: se espera AAAA-Q1 a AAAA-Q4' });
     }
     const q = {};
     
@@ -1137,19 +1147,12 @@ router.get('/leaderboard', async (req, res) => {
       q.competenciaId = null;
     }
     
-    // Con `period` se lee el ranking del cuarto. Sin él, el histórico o el de la temporada.
-    if (period) {
-      q.periodo = period;
-    } else if (!temporadaId || temporadaId === 'null' || temporadaId === 'global') {
-      q.temporadaId = null;
-    } else {
-      q.temporadaId = temporadaId;
-    }
-    
+    Object.assign(q, filtro);
     if (modalidad) q.modalidad = normalizeEnum(modalidad);
     if (categoria) q.categoria = normalizeEnum(categoria);
 
-    const items = await (period ? RatingPeriodo.find(q).select('-partidos') : PlayerRating.find(q))
+    const items = await Modelo.find(q)
+      .select('-partidos')
       .where('matchesPlayed').gte(Number(minMatches))
       .sort({ rating: -1 })
       .limit(Number(limit))
@@ -1185,14 +1188,12 @@ router.get('/synergy', async (req, res) => {
       q.competenciaId = null;
     }
 
-    if (!temporadaId || temporadaId === 'null' || temporadaId === 'global') {
-      q.temporadaId = null;
-    } else {
-      q.temporadaId = temporadaId;
-    }
-
     if (modalidad) q.modalidad = normalizeEnum(modalidad);
     if (categoria) q.categoria = normalizeEnum(categoria);
+
+    const { filtro, periodo } = nivelDe(temporadaId);
+    if (periodo) q.partidoId = { $in: await RatingPeriodo.distinct('partidos.partidoId', { ...q, periodo }) };
+    q.temporadaId = periodo ? null : filtro.temporadaId;
 
     const records = await MatchPlayer.find(q)
       .where('isAFK').ne(true)
@@ -1321,7 +1322,7 @@ router.post('/match/:id/auto-assign', permisoPartido, async (req, res) => {
     const modalidad = normalizeEnum(partido.rankedMeta?.modalidad || partido.modalidad);
     const categoria = normalizeEnum(partido.rankedMeta?.categoria || partido.categoria);
 
-    const { competenciaId, temporadaId } = await contextoRanked(partido);
+    const competenciaId = await competenciaDePartido(partido);
 
     // Sanitize players
     const unique = Array.from(new Set((Array.isArray(players) ? players : []).filter(p => mongoose.isValidObjectId(p)).map(p => p.toString())));
@@ -1352,7 +1353,7 @@ router.post('/match/:id/auto-assign', permisoPartido, async (req, res) => {
     } else {
       // Load ratings and sort desc
       const rated = await Promise.all(pool.map(async (pid) => {
-        const pr = await PlayerRating.findOne({ playerId: pid, competenciaId, temporadaId, modalidad, categoria }).lean();
+        const pr = await PlayerRating.findOne({ playerId: pid, competenciaId, temporadaId: null, modalidad, categoria }).lean();
         return { playerId: pid, rating: pr?.rating || 1500 };
       }));
       rated.sort((a, b) => (b.rating || 1500) - (a.rating || 1500));
@@ -1460,35 +1461,27 @@ router.post('/match/:id/revert', permisoPartido, async (req, res) => {
   }
 });
 
-// Borra el ranking de UN nivel: el de la temporada si viene temporadaId; si no, el histórico de la
+// Borra el ranking de UN nivel: el de la temporada (cuarto) si viene; si no, el histórico de la
 // competencia (sin tocar sus temporadas). Los partidos siguen figurando como aplicados, porque lo
 // están en los otros niveles; desmarcarlos haría que el próximo guardado rehiciera lo borrado.
 router.post('/reset-scope', permisoRatingsBody, async (req, res) => {
   try {
     const competenciaId = req.competenciaRanked;
     const { modalidad: rawMod, categoria: rawCat } = req.body;
-    const temporadaId = idONull(req.body.temporadaId);
+    const { Modelo, filtro, periodo } = nivelDe(req.body.temporadaId);
     if (!competenciaId || !rawMod || !rawCat) {
       return res.status(400).json({ ok: false, error: 'Se requiere competenciaId, modalidad y categoria' });
     }
     const modalidad = normalizeEnum(rawMod);
     const categoria = normalizeEnum(rawCat);
-    const query = { competenciaId, temporadaId, modalidad, categoria };
+    const query = { competenciaId, ...filtro, modalidad, categoria };
 
-    const prResult = await PlayerRating.deleteMany(query);
-    const mpResult = await MatchPlayer.deleteMany(query);
+    const prResult = await Modelo.deleteMany(query);
+    const mpResult = periodo ? { deletedCount: 0 } : await MatchPlayer.deleteMany(query);
 
-    // ratingDeltas guarda el nivel más específico del partido: se limpia sólo donde era éste.
-    const partidoResult = await Partido.updateMany(
-      {
-        isRanked: true,
-        competencia: competenciaId,
-        'rankedMeta.modalidad': modalidad,
-        'rankedMeta.categoria': categoria,
-        ...(temporadaId
-          ? { $or: [{ temporada: temporadaId }, { temporada: null, 'rankedMeta.temporadaId': temporadaId }] }
-          : { temporada: null, 'rankedMeta.temporadaId': null }),
-      },
+    // ratingDeltas es el detalle del histórico de la competencia: se limpia sólo junto con él.
+    const partidoResult = periodo || filtro.temporadaId ? { modifiedCount: 0 } : await Partido.updateMany(
+      { isRanked: true, competencia: competenciaId, 'rankedMeta.modalidad': modalidad, 'rankedMeta.categoria': categoria },
       { $set: { ratingDeltas: [] } },
     );
 
@@ -1511,12 +1504,12 @@ router.post('/recalculate-scope', permisoRatingsBody, async (req, res) => {
     if (!competenciaId || !modalidad || !categoria) {
       return res.status(400).json({ ok: false, error: 'Se requiere competenciaId, modalidad y categoria' });
     }
-    const query = {
-      competenciaId,
-      temporadaId: idONull(req.body.temporadaId),
-      modalidad: normalizeEnum(modalidad),
-      categoria: normalizeEnum(categoria)
-    };
+    const { filtro, periodo } = nivelDe(req.body.temporadaId);
+    const query = { competenciaId, ...filtro, modalidad: normalizeEnum(modalidad), categoria: normalizeEnum(categoria) };
+    if (periodo) {
+      await recalcularPeriodoDeCompetencia(query);
+      return res.json({ ok: true, updatedCount: await RatingPeriodo.countDocuments(query), scope: query });
+    }
 
     // Los que tienen rating y los que tienen partidos: a quien no le queda ninguno se le borra la fila.
     const conRating = await PlayerRating.distinct('playerId', query);
@@ -1576,6 +1569,8 @@ router.post('/players/bulk-delete-rating', permisoRatingsBody, async (req, res) 
       return res.status(400).json({ ok: false, error: 'Lista de IDs de jugadores requerida' });
     }
 
+    const { Modelo, filtro, periodo } = nivelDe(rawSeason);
+
     // Explicitly convert IDs to ObjectIds if they are valid strings
     const validPlayerIds = playerIds
       .filter(id => mongoose.Types.ObjectId.isValid(id))
@@ -1584,17 +1579,16 @@ router.post('/players/bulk-delete-rating', permisoRatingsBody, async (req, res) 
     const query = { 
       playerId: { $in: validPlayerIds },
       competenciaId: (rawComp === 'null' || !rawComp) ? null : new mongoose.Types.ObjectId(rawComp),
-      temporadaId: (rawSeason === 'null' || !rawSeason) ? null : new mongoose.Types.ObjectId(rawSeason),
+      ...filtro,
       modalidad: normalizeEnum(modalidad),
       categoria: normalizeEnum(categoria)
     };
 
     // If we're in "Global" mode (no comp ID), we MUST ensure the query actually looks for null
     if (!rawComp || rawComp === 'null') query.competenciaId = null;
-    if (!rawSeason || rawSeason === 'null') query.temporadaId = null;
 
-    const prResult = await PlayerRating.deleteMany(query);
-    const mpResult = await MatchPlayer.deleteMany(query);
+    const prResult = await Modelo.deleteMany(query);
+    const mpResult = periodo ? { deletedCount: 0 } : await MatchPlayer.deleteMany(query);
 
     res.json({ 
       ok: true, 
@@ -1622,16 +1616,13 @@ router.post('/cleanup-ghosts', permisoRatingsBody, async (req, res) => {
       query.competenciaId = null;
     }
 
-    if (rawSeason && rawSeason !== 'null' && rawSeason !== 'global') {
-      query.temporadaId = new mongoose.Types.ObjectId(rawSeason);
-    } else {
-      query.temporadaId = null;
-    }
+    const { Modelo, filtro } = nivelDe(rawSeason);
+    Object.assign(query, filtro);
 
     if (modalidad) query.modalidad = normalizeEnum(modalidad);
     if (categoria) query.categoria = normalizeEnum(categoria);
 
-    const result = await PlayerRating.deleteMany(query);
+    const result = await Modelo.deleteMany(query);
     res.json({ ok: true, deletedCount: result.deletedCount });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
