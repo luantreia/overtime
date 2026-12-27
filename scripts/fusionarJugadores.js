@@ -46,6 +46,8 @@ const REFERENCIAS = [
   { modelo: 'Jugador/JugadorPartido.js', campo: 'jugador', unicoCon: 'partido' },
   { modelo: 'Jugador/JugadorTemporada.js', campo: 'jugador' },
   { modelo: 'Jugador/PlayerRating.js', campo: 'playerId' },
+  // Dato derivado con índice único por cuarto: no se repunta, se descarta y se rehace entero.
+  { modelo: 'Jugador/RatingPeriodo.js', campo: 'playerId', derivado: 'POST /api/ranked/recalculate-periods' },
   { modelo: 'Partido/MatchPlayer.js', campo: 'playerId' },
   { modelo: 'Partido/MatchTeam.js', campo: 'players', esArray: true },
   { modelo: 'Plaza/KarmaLog.js', campo: 'targetPlayer' },
@@ -130,6 +132,12 @@ async function main() {
 
       let repuntar = docs;
       let descartar = [];
+
+      if (ref.derivado) {
+        repuntar = [];
+        descartar = docs;
+        avisos.push(`${nombre}: es un dato derivado. Después de fusionar, rehacelo con ${ref.derivado}`);
+      }
 
       if (ref.unicoCon) {
         const delQueSeQueda = await M.find({ [ref.campo]: mantener._id }).select(ref.unicoCon).lean();

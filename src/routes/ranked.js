@@ -7,11 +7,17 @@ import PlayerRating from '../models/Jugador/PlayerRating.js';
 import Equipo from '../models/Equipo/Equipo.js';
 import Jugador from '../models/Jugador/Jugador.js';
 import Sede from '../models/Sede/Sede.js';
-import { getOrCreatePlayerRating } from '../services/ratingService.js';
+import RatingPeriodo from '../models/Jugador/RatingPeriodo.js';
+import Competencia from '../models/Competencia/Competencia.js';
+import Temporada from '../models/Competencia/Temporada.js';
+import { normalizeEnum, reconstruirRating, resolveSnapshotOutcome, revertRankedResult } from '../services/ratingService.js';
+import { contextoRanked } from '../services/rankedPartidoService.js';
+import { marcadorDeSets } from '../utils/marcadorDeSets.js';
+import { esPeriodoValido, periodoDeFecha } from '../utils/periodoRanked.js';
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import MatchPlayer from '../models/Partido/MatchPlayer.js';
 import TimerManager from '../services/TimerManager.js';
-import { recalculateGlobalRanking } from '../services/maintenanceService.js';
+import { recalculateGlobalRanking, recalcularPeriodos } from '../services/maintenanceService.js';
 import verificarToken from '../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
 import { hasCompetenciaPermission } from '../services/competenciaPermissionService.js';
@@ -45,8 +51,24 @@ const soloAdminGlobal = (req, res, next) => {
   return res.status(403).json({ ok: false, error: 'Sólo un administrador global puede hacer esto' });
 };
 
-const competenciaDesdeBody = (req) =>
-  req.body?.competenciaId || req.body?.competition || req.query?.competenciaId || req.query?.competition || null;
+// La competencia sale de un solo lugar del request, el mismo que usa el handler (que la lee de
+// req.competenciaRanked). Mirar body y query a la vez dejaba autorizar sobre una y operar en otra.
+const competenciaDesde = (fuente) => (req) => {
+  const { competenciaId, competition } = req[fuente] || {};
+  const ids = [...new Set([competenciaId, competition].filter((v) => v && v !== 'null').map(String))];
+  if (ids.length > 1) throw Object.assign(new Error('competenciaId y competition no coinciden'), { status: 400 });
+  return ids[0] || null;
+};
+const competenciaDesdeBody = competenciaDesde('body');
+
+const idONull = (v) => (!v || v === 'null' || v === 'global' ? null : v);
+
+// Un partido rankea sólo si su competencia tiene activado el ranking.
+async function errorSiRankedDesactivado(competenciaId) {
+  if (!competenciaId) return null;
+  const comp = await Competencia.findById(competenciaId).select('rankedEnabled').lean();
+  return comp?.rankedEnabled ? null : 'Esta competencia no tiene activado el ranking';
+}
 
 const competenciaDesdePartido = async (req) => {
   if (!mongoose.Types.ObjectId.isValid(req.params.id)) return null;
@@ -67,6 +89,7 @@ const competenciaDesdeMatchPlayer = async (req) => {
 const permisoCompetencia = (resolver, permission) => async (req, res, next) => {
   try {
     const competenciaId = await resolver(req);
+    req.competenciaRanked = competenciaId;
     if (!competenciaId) return soloAdminGlobal(req, res, next);
     const ok = await hasCompetenciaPermission({
       competenciaId,
@@ -77,6 +100,7 @@ const permisoCompetencia = (resolver, permission) => async (req, res, next) => {
     if (!ok) return res.status(403).json({ ok: false, error: 'No tenés permisos sobre esta competencia' });
     return next();
   } catch (error) {
+    if (error.status === 400) return res.status(400).json({ ok: false, error: error.message });
     console.error('Error validando permisos de ranked:', error);
     return res.status(500).json({ ok: false, error: 'Error interno validando permisos' });
   }
@@ -84,6 +108,7 @@ const permisoCompetencia = (resolver, permission) => async (req, res, next) => {
 
 const permisoPartido = permisoCompetencia(competenciaDesdePartido, 'match.resultado');
 const permisoRatingsBody = permisoCompetencia(competenciaDesdeBody, 'stats.edit');
+const permisoRatingsQuery = permisoCompetencia(competenciaDesde('query'), 'stats.edit');
 
 // Si se manda cancha junto con sede, valida que pertenezca a esa sede (misma regla que el pre-save hook de Partido,
 // que no corre en updates vía findByIdAndUpdate).
@@ -122,34 +147,25 @@ router.post('/recalculate-global', soloAdminGlobal, async (req, res) => {
   }
 });
 
+/**
+ * @swagger
+ * /api/ranked/recalculate-periods:
+ *   post:
+ *     summary: Rehace los rankings por cuarto del año (global y de cada competencia) desde los partidos.
+ *     tags: [Ranked]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.post('/recalculate-periods', soloAdminGlobal, async (req, res) => {
+  try {
+    res.json({ message: 'Rankings por cuarto recalculados.', data: await recalcularPeriodos() });
+  } catch (err) {
+    console.error('Error in recalculate-periods:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 function ensureArray(arr) { return Array.isArray(arr) ? arr : []; }
-
-function normalizeEnum(val) {
-  if (!val) return val;
-  const s = val.toLowerCase().trim();
-  if (s === 'foam') return 'Foam';
-  if (s === 'cloth') return 'Cloth';
-  if (s === 'masculino') return 'Masculino';
-  if (s === 'femenino') return 'Femenino';
-  if (s === 'mixto') return 'Mixto';
-  if (s === 'libre') return 'Libre';
-  return val;
-}
-
-function resolveSnapshotOutcome(snapshot) {
-  if (snapshot?.outcome === 'win' || snapshot?.outcome === 'loss' || snapshot?.outcome === 'draw') {
-    return snapshot.outcome;
-  }
-  if (snapshot?.isAFK === true) return 'loss';
-  if (snapshot?.win === true) return 'win';
-  if (snapshot?.win === false) return 'loss';
-  if (typeof snapshot?.delta === 'number') {
-    if (snapshot.delta > 0) return 'win';
-    if (snapshot.delta < 0) return 'loss';
-    return 'draw';
-  }
-  return 'loss';
-}
 
 async function syncJugadorPartidoFromTeams(partido, creadoPor = 'ranked-mvp') {
   if (!partido) return;
@@ -195,7 +211,8 @@ async function syncJugadorPartidoFromTeams(partido, creadoPor = 'ranked-mvp') {
 }
 
 async function syncMatchPlayersFromTeams(partido) {
-  if (!partido) return;
+  // Con el rating aplicado, estas filas son lo que permite revertirlo: no se tocan hasta entonces.
+  if (!partido || partido.rankedMeta?.applied) return;
   const partidoId = (partido._id || partido).toString();
   const teams = await MatchTeam.find({ partidoId }).lean();
   if (!teams || !teams.length) return;
@@ -203,7 +220,7 @@ async function syncMatchPlayersFromTeams(partido) {
   const modalidad = normalizeEnum(partido.rankedMeta?.modalidad || partido.modalidad);
   const categoria = normalizeEnum(partido.rankedMeta?.categoria || partido.categoria);
   const competenciaId = partido.competencia?._id || partido.competencia || null;
-  const temporadaId = partido.rankedMeta?.temporadaId || partido.temporada?._id || partido.temporada || null;
+  const temporadaId = partido.temporada?._id || partido.temporada || partido.rankedMeta?.temporadaId || null;
   const currentPlayers = [];
   const ops = [];
 
@@ -237,10 +254,17 @@ async function syncMatchPlayersFromTeams(partido) {
   }
 }
 
+const CAMPOS_CONFIG = [
+  'matchDuration', 'setDuration', 'suddenDeathLimit', 'useSuddenDeath', 'autoPauseGlobal', 'enableCountdown',
+  'enableWhistle', 'voiceVolume', 'buzzerVolume', 'voiceRate', 'voiceIndex',
+];
+
 // Create ranked match with team assignments (cap 9 per side)
 router.post('/match', permisoCompetencia(competenciaDesdeBody, 'match.resultado'), async (req, res) => {
   try {
-    const { competenciaId, temporadaId, modalidad: rawMod, categoria: rawCat, fecha, equipoLocal, equipoVisitante, creadoPor = 'ranked-mvp', rojoPlayers = [], azulPlayers = [], meta = {}, sede, cancha } = req.body;
+    const competenciaId = req.competenciaRanked;
+    const temporadaId = idONull(req.body.temporadaId) || undefined;
+    const { modalidad: rawMod, categoria: rawCat, fecha, equipoLocal, equipoVisitante, creadoPor = 'ranked-mvp', rojoPlayers = [], azulPlayers = [], meta = {}, sede, cancha } = req.body;
     const rojo = ensureArray(rojoPlayers);
     const azul = ensureArray(azulPlayers);
     const modalidad = normalizeEnum(rawMod);
@@ -249,6 +273,19 @@ router.post('/match', permisoCompetencia(competenciaDesdeBody, 'match.resultado'
     if (rojo.length > 9 || azul.length > 9) {
       return res.status(400).json({ ok: false, error: 'Máximo 9 jugadores por equipo' });
     }
+
+    const desactivado = await errorSiRankedDesactivado(competenciaId);
+    if (desactivado) return res.status(409).json({ ok: false, error: desactivado, codigo: 'RANKED_DESACTIVADO' });
+    if (temporadaId) {
+      const temporada = mongoose.isValidObjectId(temporadaId)
+        ? await Temporada.findById(temporadaId).select('competencia').lean()
+        : null;
+      if (!temporada || String(temporada.competencia) !== String(competenciaId)) {
+        return res.status(400).json({ ok: false, error: 'La temporada no pertenece a la competencia' });
+      }
+    }
+    // De meta sólo se acepta la configuración de la mesa: el resto lo define el servidor.
+    const config = Object.fromEntries(CAMPOS_CONFIG.filter((c) => meta?.[c] !== undefined).map((c) => [c, meta[c]]));
 
     // Ensure placeholder teams if not provided
     let localId = equipoLocal;
@@ -277,7 +314,7 @@ router.post('/match', permisoCompetencia(competenciaDesdeBody, 'match.resultado'
       equipoVisitante: visitanteId,
       creadoPor,
       isRanked: true,
-      rankedMeta: { modalidad, categoria, teamColors: { local: 'rojo', visitante: 'azul' }, temporadaId, ...meta }
+      rankedMeta: { modalidad, categoria, teamColors: { local: 'rojo', visitante: 'azul' }, temporadaId, ...config }
     };
     if (competenciaId && mongoose.isValidObjectId(competenciaId)) {
       partidoPayload.competencia = competenciaId;
@@ -349,8 +386,12 @@ router.post('/match/:id/start-timer', permisoPartido, async (req, res) => {
       'rankedMeta.startTime': startTime ? new Date(startTime) : new Date()
     };
 
+    const previo = await Partido.findById(partidoId).select('estado').lean();
+    if (!previo) return res.status(404).json({ ok: false, error: 'Partido no encontrado' });
+    if (previo.estado === 'finalizado' || previo.estado === 'cancelado') {
+      return res.status(409).json({ ok: false, error: `El partido está ${previo.estado}: no se puede volver a iniciar` });
+    }
     const partido = await Partido.findByIdAndUpdate(partidoId, { $set: update }, { new: true });
-    if (!partido) return res.status(404).json({ ok: false, error: 'Partido no encontrado' });
 
     // Sincronizar con el TimerManager de sockets
     try {
@@ -469,125 +510,132 @@ router.get('/match/:id', async (req, res) => {
   }
 });
 
-// Finalize and apply rating (with playoff tie restriction)
+/**
+ * Guarda los sets que manda la consola sin cambiarles el _id: de ellos cuelgan estadísticas,
+ * eventos y planillas. Se emparejan por _id y, si no lo traen, por número. Los que no vienen se
+ * borran. `time` es el tiempo de partido (ms) en que terminó el set.
+ */
+async function guardarSets({ partidoId, sets, suddenDeathLimit, creadoPor }) {
+  const existentes = await SetPartido.find({ partido: partidoId }).lean();
+  const libres = new Map(existentes.map((s) => [String(s._id), s]));
+  const tomar = (s) => {
+    if (s) libres.delete(String(s._id));
+    return s;
+  };
+  const elegidos = sets.map((s) => tomar(libres.get(String(s._id))));
+  sets.forEach((_, i) => {
+    if (!elegidos[i]) elegidos[i] = tomar([...libres.values()].find((s) => s.numeroSet === i + 1));
+  });
+
+  await SetPartido.deleteMany({ _id: { $in: [...libres.keys()] } });
+  // El número es único por partido: los que cambian se corren primero fuera de rango.
+  const movidos = elegidos.filter((s, i) => s && s.numeroSet !== i + 1).map((s) => s._id);
+  if (movidos.length) await SetPartido.updateMany({ _id: { $in: movidos } }, { $inc: { numeroSet: 1000 } });
+
+  await SetPartido.bulkWrite(sets.map((s, i) => {
+    const datos = { numeroSet: i + 1, ganadorSet: s.winner, estadoSet: 'finalizado', 'meta.matchRelativeTime': s.time };
+    const duracion = Math.round((s.time - (i > 0 ? sets[i - 1].time : 0)) / 1000);
+    // Un tiempo que no avanza es que la consola no lo midió: no se pisa el que ya estaba.
+    if (duracion > 0) Object.assign(datos, { duracionReal: duracion, suddenDeathMode: duracion > suddenDeathLimit });
+    return elegidos[i]
+      ? { updateOne: { filter: { _id: elegidos[i]._id }, update: { $set: datos } } }
+      : { updateOne: { filter: { partido: partidoId, numeroSet: i + 1 }, update: { $set: datos, $setOnInsert: { creadoPor } }, upsert: true } };
+  }));
+}
+
+/** Planteles de un partido desde sus convocados (hasta 9 por lado). */
+async function equiposDesdeConvocados(partido) {
+  const jps = await JugadorPartido.find({ partido: partido._id, estado: 'aceptado', rol: 'jugador' }).lean();
+  const delEquipo = (equipo) => jps
+    .filter((jp) => equipo && String(jp.equipo) === String(equipo))
+    .map((jp) => jp.jugador?.toString()).filter(Boolean).slice(0, 9);
+  return { rojo: delEquipo(partido.equipoLocal), azul: delEquipo(partido.equipoVisitante) };
+}
+
+async function guardarEquipos(partido, { rojo, azul }) {
+  const partidoId = partido._id;
+  await MatchTeam.updateOne({ partidoId, color: 'rojo' }, { $set: { players: rojo } }, { upsert: true });
+  await MatchTeam.updateOne({ partidoId, color: 'azul' }, { $set: { players: azul } }, { upsert: true });
+  try {
+    await syncJugadorPartidoFromTeams(partido, partido.creadoPor);
+    await syncMatchPlayersFromTeams(partido);
+  } catch (e) { console.error('[ranked] espejo MatchTeam -> JugadorPartido/MatchPlayer falló:', e.message); }
+}
+
+// Finaliza (o corrige) un partido y aplica el ranking. Primero se valida todo y recién después se
+// revierte lo anterior: un pedido rechazado no puede dejar el rating a medias.
 router.post('/match/:id/finalize', permisoPartido, async (req, res) => {
   try {
     const partidoId = req.params.id;
     const partido = await Partido.findById(partidoId);
     if (!partido) return res.status(404).json({ ok: false, error: 'Partido no encontrado' });
     if (!partido.isRanked) return res.status(400).json({ ok: false, error: 'Partido no es ranked' });
-    
-    // Al finalizar o corregir, SIEMPRE intentamos revertir cualquier rastro previo para evitar duplicados
-    // Incluso si applied es false, por seguridad si el estado es 'finalizado' previo.
-    if (partido?.rankedMeta?.applied || partido.estado === 'finalizado') {
-      const { revertRankedResult } = await import('../services/ratingService.js');
-      await revertRankedResult({ partidoId });
-      
-      // Limpiamos los campos antes de volver a aplicar
-      if (!partido.rankedMeta) partido.rankedMeta = {};
-      partido.rankedMeta.applied = false;
-      partido.rankedMeta.snapshot = null;
-      partido.ratingDeltas = [];
+
+    // El marcador final NO se toma del cliente: sale siempre de los sets, para que la regla de
+    // puntos por modalidad sea la del backend.
+    const { sets, afkPlayers, creadoPor = 'ranked-mvp', startTime, rojoPlayers, azulPlayers } = req.body || {};
+    const traeSets = Array.isArray(sets) && sets.length > 0;
+
+    // 1. Validar
+    if (traeSets && sets.some((s) => !['local', 'visitante', 'empate'].includes(s?.winner))) {
+      return res.status(400).json({ ok: false, error: 'Hay sets sin ganador' });
     }
-
-    // El marcador final NO se toma del cliente: se recalcula siempre desde los
-    // sets guardados (ver recalcularMarcador más abajo), para que la regla de
-    // puntos por modalidad (Cloth 2/1-1, Foam 1) sea siempre la que aplica el backend.
-    const { sets, afkPlayers = [], creadoPor = 'ranked-mvp', startTime, rojoPlayers, azulPlayers } = req.body || {};
-
-    partido.rankedMeta = partido.rankedMeta || {};
-
-    if (startTime) {
-      partido.rankedMeta.startTime = new Date(startTime);
-    }
-    partido.rankedMeta.endTime = new Date();
-
-    // Optional: if teams are sent on finalize, persist them here to avoid missing rosters
-    if (Array.isArray(rojoPlayers) || Array.isArray(azulPlayers)) {
-      const rojo = ensureArray(rojoPlayers).filter(id => mongoose.isValidObjectId(id));
-      const azul = ensureArray(azulPlayers).filter(id => mongoose.isValidObjectId(id));
-      await MatchTeam.updateOne({ partidoId, color: 'rojo' }, { $set: { players: rojo } }, { upsert: true });
-      await MatchTeam.updateOne({ partidoId, color: 'azul' }, { $set: { players: azul } }, { upsert: true });
-      try {
-        await syncJugadorPartidoFromTeams(partido, partido.creadoPor);
-        await syncMatchPlayersFromTeams(partido);
-      } catch (e) { console.error('[ranked] espejo MatchTeam -> JugadorPartido/MatchPlayer falló:', e.message); }
-    }
-
-    // Save AFK players if provided
-    if (Array.isArray(afkPlayers)) {
-      partido.rankedMeta.afkPlayers = afkPlayers;
-    }
-
-    // Save sets if provided
-    if (Array.isArray(sets) && sets.length > 0) {
-      await SetPartido.deleteMany({ partido: partidoId });
-      
-      const suddenDeathLimit = partido.rankedMeta?.suddenDeathLimit || 180;
-
-      const setDocs = sets.map((s, idx) => {
-        const prevSetTime = idx > 0 ? sets[idx - 1].time : 0;
-        const durationMs = s.time - prevSetTime;
-        const durationSec = Math.round(durationMs / 1000);
-        return {
-          partido: partidoId,
-          numeroSet: idx + 1,
-          ganadorSet: s.winner,
-          estadoSet: 'finalizado',
-          duracionReal: durationSec,
-          suddenDeathMode: durationSec > suddenDeathLimit,
-          meta: { matchRelativeTime: s.time },
-          creadoPor
-        };
-      });
-      await SetPartido.insertMany(setDocs);
-    }
-
-    // El marcador es siempre el que resulta de los sets guardados, no el que
-    // haya calculado el cliente.
-    partido.marcadorModificadoManualmente = false;
-    await partido.recalcularMarcador();
-
-    // Check playoff tie restriction
     if (partido.fase) {
-      const Fase = mongoose.model('Fase');
-      const faseDoc = await Fase.findById(partido.fase).lean();
-      if (faseDoc?.tipo === 'playoff' && partido.marcadorLocal === partido.marcadorVisitante) {
+      const faseDoc = await mongoose.model('Fase').findById(partido.fase).lean();
+      const marcador = marcadorDeSets(
+        traeSets
+          ? sets.map((s) => ({ ganadorSet: s.winner, estadoSet: 'finalizado' }))
+          : await SetPartido.find({ partido: partidoId }).lean(),
+        partido.modalidad,
+      );
+      if (faseDoc?.tipo === 'playoff' && marcador.local === marcador.visitante) {
         return res.status(400).json({ ok: false, error: 'Empates no permitidos en playoff' });
       }
     }
 
-    // Ensure teams exist before finalizing (avoid silent zero-player rankings)
-    let teams = await MatchTeam.find({ partidoId }).lean();
-    let totalPlayers = (teams || []).reduce((sum, t) => sum + (Array.isArray(t.players) ? t.players.length : 0), 0);
-
-    // Fallback: try to rebuild rosters from JugadorPartido if teams are missing
-    if (totalPlayers === 0) {
-      const jps = await JugadorPartido.find({ partido: partidoId, estado: 'aceptado', rol: 'jugador' }).lean();
-      const localId = partido.equipoLocal?.toString();
-      const visitId = partido.equipoVisitante?.toString();
-      const rojoPlayers = jps.filter(jp => jp.equipo?.toString() === localId).map(jp => jp.jugador?.toString()).filter(Boolean).slice(0, 9);
-      const azulPlayers = jps.filter(jp => jp.equipo?.toString() === visitId).map(jp => jp.jugador?.toString()).filter(Boolean).slice(0, 9);
-
-      if (rojoPlayers.length || azulPlayers.length) {
-        await MatchTeam.updateOne({ partidoId, color: 'rojo' }, { $set: { players: rojoPlayers } }, { upsert: true });
-        await MatchTeam.updateOne({ partidoId, color: 'azul' }, { $set: { players: azulPlayers } }, { upsert: true });
-        try {
-          await syncJugadorPartidoFromTeams(partido, partido.creadoPor);
-          await syncMatchPlayersFromTeams(partido);
-        } catch (e) { console.error('[ranked] espejo MatchTeam -> JugadorPartido/MatchPlayer falló:', e.message); }
-        teams = await MatchTeam.find({ partidoId }).lean();
-        totalPlayers = (teams || []).reduce((sum, t) => sum + (Array.isArray(t.players) ? t.players.length : 0), 0);
-      }
+    const validos = (ids) => ensureArray(ids).filter((id) => mongoose.isValidObjectId(id));
+    const hayJugadores = (e) => e.rojo.length + e.azul.length > 0;
+    let equipos = { rojo: validos(rojoPlayers), azul: validos(azulPlayers) };
+    let equiposNuevos = true;
+    if (!hayJugadores(equipos)) {
+      const guardados = await MatchTeam.find({ partidoId }).lean();
+      const de = (color) => (guardados.find((e) => e.color === color)?.players || []).map(String);
+      equipos = { rojo: de('rojo'), azul: de('azul') };
+      equiposNuevos = !hayJugadores(equipos);
+      if (equiposNuevos) equipos = await equiposDesdeConvocados(partido);
     }
-
-    if (totalPlayers === 0) {
+    if (!hayJugadores(equipos)) {
       return res.status(400).json({ ok: false, error: 'No hay jugadores asignados. Guardá equipos antes de finalizar.' });
     }
+    if (equipos.rojo.length > 9 || equipos.azul.length > 9) {
+      return res.status(400).json({ ok: false, error: 'Máximo 9 jugadores por equipo' });
+    }
 
-    // Mark as finalizado if not already (optional)
+    // 2. Revertir lo que ya hubiera sumado
+    await revertRankedResult(partidoId);
+    partido.rankedMeta = partido.rankedMeta || {};
+    partido.rankedMeta.applied = false;
+    partido.rankedMeta.snapshot = undefined;
+    partido.ratingDeltas = [];
+    // Se guarda ya: si algo falla más abajo, el partido tiene que figurar como no aplicado.
+    await Partido.updateOne(
+      { _id: partidoId },
+      { $set: { 'rankedMeta.applied': false, ratingDeltas: [] }, $unset: { 'rankedMeta.snapshot': 1 } },
+    );
+
+    // 3. Guardar lo nuevo
+    if (equiposNuevos) await guardarEquipos(partido, equipos);
+    if (traeSets) {
+      await guardarSets({ partidoId, sets, suddenDeathLimit: partido.rankedMeta.suddenDeathLimit || 180, creadoPor });
+    }
+    if (startTime) partido.rankedMeta.startTime = new Date(startTime);
+    partido.rankedMeta.endTime = new Date();
+    if (Array.isArray(afkPlayers)) partido.rankedMeta.afkPlayers = validos(afkPlayers);
+
+    // 4. Finalizar: guarda el marcador de los sets y el hook de Partido aplica el ranking.
+    partido.marcadorModificadoManualmente = false;
     partido.estado = 'finalizado';
-    await partido.save();
+    await partido.recalcularMarcador();
 
     // Post-save hook will apply ranking and snapshot to MatchPlayer; reload for response
     const updated = await Partido.findById(partidoId).lean();
@@ -933,68 +981,17 @@ router.get('/players/:playerId/rank-context', async (req, res) => {
 // Force recalculate a single player's rating based on their MatchPlayer history
 router.post('/players/:playerId/recalculate', permisoRatingsBody, async (req, res) => {
   try {
-    const { playerId } = req.params;
-    const { competition: competenciaId, season: temporadaId, modalidad, categoria } = req.body;
-    
-    const query = { playerId };
-
-    if (competenciaId && competenciaId !== 'null') {
-      query.competenciaId = competenciaId;
-    } else {
-      query.competenciaId = null;
+    const { modalidad, categoria } = req.body;
+    if (!modalidad || !categoria) {
+      return res.status(400).json({ ok: false, error: 'Se requiere modalidad y categoria' });
     }
-
-    if (temporadaId && temporadaId !== 'null' && temporadaId !== 'global') {
-      query.temporadaId = temporadaId;
-    } else {
-      query.temporadaId = null;
-    }
-
-    if (modalidad && modalidad !== 'null' && modalidad !== '') {
-      query.modalidad = normalizeEnum(modalidad);
-    }
-    
-    if (categoria && categoria !== 'null' && categoria !== '') {
-      query.categoria = normalizeEnum(categoria);
-    }
-
-    const history = await MatchPlayer.find(query).sort({ createdAt: 1 }).lean();
-    
-    let currentRating = 1500;
-    let matchesCount = 0;
-    let winsCount = 0;
-    let lossesCount = 0;
-    let drawsCount = 0;
-    let lastDelta = 0;
-
-    for (const match of history) {
-      if (typeof match.delta === 'number') {
-        currentRating += match.delta;
-        matchesCount++;
-        const outcome = resolveSnapshotOutcome(match);
-        if (outcome === 'win') winsCount++;
-        if (outcome === 'loss') lossesCount++;
-        if (outcome === 'draw') drawsCount++;
-        lastDelta = match.delta;
-      }
-    }
-
-    const pr = await PlayerRating.findOneAndUpdate(
-      query,
-      {
-        $set: {
-          rating: currentRating,
-          matchesPlayed: matchesCount,
-          wins: winsCount,
-          losses: lossesCount,
-          draws: drawsCount,
-          lastDelta,
-          updatedAt: new Date()
-        }
-      },
-      { upsert: true, new: true }
-    );
-
+    const pr = await reconstruirRating({
+      playerId: req.params.playerId,
+      competenciaId: req.competenciaRanked,
+      temporadaId: idONull(req.body.season || req.body.temporadaId),
+      modalidad: normalizeEnum(modalidad),
+      categoria: normalizeEnum(categoria),
+    });
     res.json({ ok: true, pr });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
@@ -1002,10 +999,11 @@ router.post('/players/:playerId/recalculate', permisoRatingsBody, async (req, re
 });
 
 // Delete a player's rating record (removes them from leaderboard)
-router.delete('/players/:playerId/rating', permisoRatingsBody, async (req, res) => {
+router.delete('/players/:playerId/rating', permisoRatingsQuery, async (req, res) => {
   try {
     const { playerId } = req.params;
-    const { competition: competenciaId, season: temporadaId, modalidad, categoria, deleteHistory = 'true' } = req.query;
+    const { season: temporadaId, modalidad, categoria, deleteHistory = 'true' } = req.query;
+    const competenciaId = req.competenciaRanked;
     
     const query = { playerId };
 
@@ -1029,7 +1027,7 @@ router.delete('/players/:playerId/rating', permisoRatingsBody, async (req, res) 
       query.categoria = normalizeEnum(categoria);
     }
 
-    const prResult = await PlayerRating.deleteOne(query);
+    const prResult = await PlayerRating.deleteMany(query);
     let mpResult = { deletedCount: 0 };
     
     if (deleteHistory === 'true') {
@@ -1095,45 +1093,30 @@ router.delete('/match-player/:id', permisoCompetencia(competenciaDesdeMatchPlaye
     const { playerId, competenciaId, temporadaId, modalidad, categoria } = mp;
     await mp.deleteOne();
 
-    // Trigger recalculate for this player in this specific context
-    const history = await MatchPlayer.find({ playerId, competenciaId, temporadaId, modalidad, categoria }).sort({ createdAt: 1 }).lean();
-    
-    let currentRating = 1500;
-    let matchesCount = 0;
-    let winsCount = 0;
-    let lossesCount = 0;
-    let drawsCount = 0;
-    let lastDelta = 0;
-
-    for (const match of history) {
-      if (typeof match.delta === 'number') {
-        currentRating += match.delta;
-        matchesCount++;
-        const outcome = resolveSnapshotOutcome(match);
-        if (outcome === 'win') winsCount++;
-        if (outcome === 'loss') lossesCount++;
-        if (outcome === 'draw') drawsCount++;
-        lastDelta = match.delta;
-      }
+    // El historial del partido guarda los deltas del nivel más específico: si se borró ese, sale.
+    const partido = await Partido.findById(mp.partidoId).select('temporada rankedMeta.temporadaId').lean();
+    const temporadaDelPartido = partido?.temporada || partido?.rankedMeta?.temporadaId || null;
+    if (partido && String(temporadaDelPartido) === String(temporadaId || null)) {
+      await Partido.updateOne({ _id: partido._id }, { $pull: { ratingDeltas: { player: playerId } } });
     }
 
-    const pr = await PlayerRating.findOneAndUpdate(
-      { playerId, competenciaId, temporadaId, modalidad, categoria },
-      {
-        $set: {
-          rating: currentRating,
-          matchesPlayed: matchesCount,
-          wins: winsCount,
-          losses: lossesCount,
-          draws: drawsCount,
-          lastDelta,
-          updatedAt: new Date()
-        }
-      },
-      { upsert: true, new: true }
-    );
+    const pr = await reconstruirRating({ playerId, competenciaId, temporadaId, modalidad, categoria });
 
     res.json({ ok: true, message: 'Snapshot eliminado y ranking recalibrado', pr });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Cuartos con partidos en el ranking global o de una competencia, del más nuevo al más viejo.
+router.get('/periods', async (req, res) => {
+  try {
+    const competenciaId = idONull(req.query.competition);
+    if (competenciaId && !mongoose.isValidObjectId(competenciaId)) {
+      return res.status(400).json({ ok: false, error: 'competition inválida' });
+    }
+    const periodos = await RatingPeriodo.distinct('periodo', { competenciaId, matchesPlayed: { $gt: 0 } });
+    res.json({ ok: true, actual: periodoDeFecha(new Date()), items: periodos.sort().reverse() });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
@@ -1142,7 +1125,10 @@ router.delete('/match-player/:id', permisoCompetencia(competenciaDesdeMatchPlaye
 // Leaderboard
 router.get('/leaderboard', async (req, res) => {
   try {
-    const { competition: competenciaId, season: temporadaId, modalidad, categoria, limit = 50, minMatches = 0 } = req.query;
+    const { competition: competenciaId, season: temporadaId, period, modalidad, categoria, limit = 50, minMatches = 0 } = req.query;
+    if (period && !esPeriodoValido(period)) {
+      return res.status(400).json({ ok: false, error: 'period inválido: se espera AAAA-Q1 a AAAA-Q4' });
+    }
     const q = {};
     
     if (competenciaId && competenciaId !== 'null' && competenciaId !== '') {
@@ -1151,8 +1137,10 @@ router.get('/leaderboard', async (req, res) => {
       q.competenciaId = null;
     }
     
-    // Default to Global (temporadaId: null) if season is not specified or explicit 'global'
-    if (!temporadaId || temporadaId === 'null' || temporadaId === 'global') {
+    // Con `period` se lee el ranking del cuarto. Sin él, el histórico o el de la temporada.
+    if (period) {
+      q.periodo = period;
+    } else if (!temporadaId || temporadaId === 'null' || temporadaId === 'global') {
       q.temporadaId = null;
     } else {
       q.temporadaId = temporadaId;
@@ -1161,7 +1149,7 @@ router.get('/leaderboard', async (req, res) => {
     if (modalidad) q.modalidad = normalizeEnum(modalidad);
     if (categoria) q.categoria = normalizeEnum(categoria);
 
-    const items = await PlayerRating.find(q)
+    const items = await (period ? RatingPeriodo.find(q).select('-partidos') : PlayerRating.find(q))
       .where('matchesPlayed').gte(Number(minMatches))
       .sort({ rating: -1 })
       .limit(Number(limit))
@@ -1333,13 +1321,7 @@ router.post('/match/:id/auto-assign', permisoPartido, async (req, res) => {
     const modalidad = normalizeEnum(partido.rankedMeta?.modalidad || partido.modalidad);
     const categoria = normalizeEnum(partido.rankedMeta?.categoria || partido.categoria);
 
-    // Optional temporada from fase
-    let temporadaId = undefined;
-    if (partido.fase) {
-      const Fase = mongoose.model('Fase');
-      const faseDoc = await Fase.findById(partido.fase).populate('temporada');
-      temporadaId = faseDoc?.temporada?._id;
-    }
+    const { competenciaId, temporadaId } = await contextoRanked(partido);
 
     // Sanitize players
     const unique = Array.from(new Set((Array.isArray(players) ? players : []).filter(p => mongoose.isValidObjectId(p)).map(p => p.toString())));
@@ -1370,8 +1352,8 @@ router.post('/match/:id/auto-assign', permisoPartido, async (req, res) => {
     } else {
       // Load ratings and sort desc
       const rated = await Promise.all(pool.map(async (pid) => {
-        const pr = await getOrCreatePlayerRating({ playerId: pid, competenciaId: partido.competencia, temporadaId, modalidad, categoria });
-        return { playerId: pid, rating: pr.rating || 1500 };
+        const pr = await PlayerRating.findOne({ playerId: pid, competenciaId, temporadaId, modalidad, categoria }).lean();
+        return { playerId: pid, rating: pr?.rating || 1500 };
       }));
       rated.sort((a, b) => (b.rating || 1500) - (a.rating || 1500));
 
@@ -1416,27 +1398,22 @@ router.post('/match/:id/mark-ranked', permisoPartido, async (req, res) => {
     const partido = await Partido.findById(partidoId);
     if (!partido) return res.status(404).json({ ok: false, error: 'Partido no encontrado' });
 
-    // Set ranked flags and defaults
+    const desactivado = await errorSiRankedDesactivado(partido.competencia);
+    if (desactivado) return res.status(409).json({ ok: false, error: desactivado, codigo: 'RANKED_DESACTIVADO' });
+
+    // Los equipos van antes que el save: si el partido ya está finalizado, el hook aplica ahí mismo.
+    const { rojo: rojoPlayers, azul: azulPlayers } = await equiposDesdeConvocados(partido);
+    if (partido.estado === 'finalizado' && !rojoPlayers.length && !azulPlayers.length) {
+      return res.status(400).json({ ok: false, error: 'El partido no tiene jugadores convocados para rankear' });
+    }
+
     partido.isRanked = true;
     partido.rankedMeta = partido.rankedMeta || {};
     if (!partido.rankedMeta.modalidad) partido.rankedMeta.modalidad = normalizeEnum(partido.modalidad);
     if (!partido.rankedMeta.categoria) partido.rankedMeta.categoria = normalizeEnum(partido.categoria);
-    partido.rankedMeta.teamColors = partido.rankedMeta.teamColors || { local: 'rojo', visitante: 'azul' };
+    if (!partido.rankedMeta.teamColors?.local) partido.rankedMeta.teamColors = { local: 'rojo', visitante: 'azul' };
+    await guardarEquipos(partido, { rojo: rojoPlayers, azul: azulPlayers });
     await partido.save();
-
-    // Load JugadorPartido and split by equipoLocal/Visitante
-    const jps = await JugadorPartido.find({ partido: partido._id, estado: 'aceptado', rol: 'jugador' }).lean();
-    const localId = partido.equipoLocal?.toString();
-    const visitId = partido.equipoVisitante?.toString();
-    const rojoPlayers = jps.filter(jp => jp.equipo?.toString() === localId).map(jp => jp.jugador?.toString()).filter(Boolean).slice(0, 9);
-    const azulPlayers = jps.filter(jp => jp.equipo?.toString() === visitId).map(jp => jp.jugador?.toString()).filter(Boolean).slice(0, 9);
-
-    await MatchTeam.updateOne({ partidoId, color: 'rojo' }, { $set: { players: rojoPlayers } }, { upsert: true });
-    await MatchTeam.updateOne({ partidoId, color: 'azul' }, { $set: { players: azulPlayers } }, { upsert: true });
-    try {
-      await syncJugadorPartidoFromTeams(partido);
-      await syncMatchPlayersFromTeams(partido);
-    } catch (e) { console.error('[ranked] espejo MatchTeam -> JugadorPartido/MatchPlayer falló:', e.message); }
     res.json({ ok: true, rojoPlayers, azulPlayers });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
@@ -1447,7 +1424,6 @@ router.post('/match/:id/mark-ranked', permisoPartido, async (req, res) => {
 router.post('/match/:id/revert', permisoPartido, async (req, res) => {
   try {
     const partidoId = req.params.id;
-    const { revertRankedResult } = await import('../services/ratingService.js');
 
     // Ventana de 5 minutos (DECISIONES.md): pasado ese plazo, el resultado ya no se revierte.
     const VENTANA_REVERT_MS = 5 * 60 * 1000;
@@ -1469,7 +1445,7 @@ router.post('/match/:id/revert', permisoPartido, async (req, res) => {
       partido.estado = 'en_juego'; // Allow re-editing in tools
       if (partido.rankedMeta) {
         partido.rankedMeta.applied = false;
-        partido.rankedMeta.snapshot = null;
+        partido.rankedMeta.snapshot = undefined;
       }
       partido.ratingDeltas = [];
       await partido.save();
@@ -1484,60 +1460,41 @@ router.post('/match/:id/revert', permisoPartido, async (req, res) => {
   }
 });
 
-// Reset rankings for a specific competition/season/modality/category
+// Borra el ranking de UN nivel: el de la temporada si viene temporadaId; si no, el histórico de la
+// competencia (sin tocar sus temporadas). Los partidos siguen figurando como aplicados, porque lo
+// están en los otros niveles; desmarcarlos haría que el próximo guardado rehiciera lo borrado.
 router.post('/reset-scope', permisoRatingsBody, async (req, res) => {
   try {
-    const { competenciaId, temporadaId, modalidad, categoria } = req.body;
-    
-    // Optional: check if user is admin of the organization or system admin
-    // For now, at least require authentication to prevent public access.
-    
-    if (!competenciaId || !modalidad || !categoria) {
+    const competenciaId = req.competenciaRanked;
+    const { modalidad: rawMod, categoria: rawCat } = req.body;
+    const temporadaId = idONull(req.body.temporadaId);
+    if (!competenciaId || !rawMod || !rawCat) {
       return res.status(400).json({ ok: false, error: 'Se requiere competenciaId, modalidad y categoria' });
     }
+    const modalidad = normalizeEnum(rawMod);
+    const categoria = normalizeEnum(rawCat);
+    const query = { competenciaId, temporadaId, modalidad, categoria };
 
-    const query = {
-      competenciaId,
-      modalidad: normalizeEnum(modalidad),
-      categoria: normalizeEnum(categoria)
-    };
-    
-    // Add temporadaId to query if provided
-    if (temporadaId) {
-      query.temporadaId = temporadaId;
-    }
-
-    // 1. Delete PlayerRating for this scope
     const prResult = await PlayerRating.deleteMany(query);
-
-    // 2. Delete MatchPlayer for this scope
     const mpResult = await MatchPlayer.deleteMany(query);
 
-    // 3. Reset Partidos in this scope to unranked state
-    const partidoQuery = {
-      isRanked: true,
-      competencia: competenciaId,
-      'rankedMeta.modalidad': normalizeEnum(modalidad),
-      'rankedMeta.categoria': normalizeEnum(categoria)
-    };
-    if (temporadaId) {
-      partidoQuery.temporada = temporadaId;
-    }
-
+    // ratingDeltas guarda el nivel más específico del partido: se limpia sólo donde era éste.
     const partidoResult = await Partido.updateMany(
-      partidoQuery,
       {
-        $set: {
-          'rankedMeta.applied': false,
-          'rankedMeta.snapshot': null,
-          ratingDeltas: []
-        }
-      }
+        isRanked: true,
+        competencia: competenciaId,
+        'rankedMeta.modalidad': modalidad,
+        'rankedMeta.categoria': categoria,
+        ...(temporadaId
+          ? { $or: [{ temporada: temporadaId }, { temporada: null, 'rankedMeta.temporadaId': temporadaId }] }
+          : { temporada: null, 'rankedMeta.temporadaId': null }),
+      },
+      { $set: { ratingDeltas: [] } },
     );
 
-    res.json({ 
-      ok: true, 
-      message: `Rankings reset for scope: ${prResult.deletedCount} PlayerRatings, ${mpResult.deletedCount} MatchPlayers, ${partidoResult.modifiedCount} matches unmarked.`,
+    res.json({
+      ok: true,
+      message: `Ranking reseteado: ${prResult.deletedCount} jugadores y ${mpResult.deletedCount} registros de partidos.`,
       deleted: { playerRatings: prResult.deletedCount, matchPlayers: mpResult.deletedCount },
       updated: { matches: partidoResult.modifiedCount }
     });
@@ -1549,66 +1506,24 @@ router.post('/reset-scope', permisoRatingsBody, async (req, res) => {
 // Recalculate rankings for a specific competition/season/modality/category from MatchPlayer snapshots
 router.post('/recalculate-scope', permisoRatingsBody, async (req, res) => {
   try {
-    const { competenciaId, temporadaId, modalidad, categoria } = req.body;
-
+    const competenciaId = req.competenciaRanked;
+    const { modalidad, categoria } = req.body;
     if (!competenciaId || !modalidad || !categoria) {
       return res.status(400).json({ ok: false, error: 'Se requiere competenciaId, modalidad y categoria' });
     }
-
     const query = {
       competenciaId,
+      temporadaId: idONull(req.body.temporadaId),
       modalidad: normalizeEnum(modalidad),
       categoria: normalizeEnum(categoria)
     };
-    if (temporadaId) query.temporadaId = temporadaId;
-    else query.temporadaId = null;
 
-    // Reset PlayerRating for this scope, then rebuild from MatchPlayer history
-    await PlayerRating.deleteMany(query);
-
-    const playerIds = await MatchPlayer.distinct('playerId', query);
+    // Los que tienen rating y los que tienen partidos: a quien no le queda ninguno se le borra la fila.
+    const conRating = await PlayerRating.distinct('playerId', query);
+    const conPartidos = await MatchPlayer.distinct('playerId', { ...query, delta: { $ne: null } });
     let updatedCount = 0;
-
-    for (const playerId of playerIds) {
-      const history = await MatchPlayer.find({ ...query, playerId })
-        .sort({ createdAt: 1 })
-        .lean();
-
-      let currentRating = 1500;
-      let matchesCount = 0;
-      let winsCount = 0;
-      let lossesCount = 0;
-      let drawsCount = 0;
-      let lastDelta = 0;
-
-      for (const match of history) {
-        if (typeof match.delta === 'number') {
-          currentRating += match.delta;
-          matchesCount++;
-          const outcome = resolveSnapshotOutcome(match);
-          if (outcome === 'win') winsCount++;
-          if (outcome === 'loss') lossesCount++;
-          if (outcome === 'draw') drawsCount++;
-          lastDelta = match.delta;
-        }
-      }
-
-      await PlayerRating.findOneAndUpdate(
-        { ...query, playerId },
-        {
-          $set: {
-            rating: currentRating,
-            matchesPlayed: matchesCount,
-            wins: winsCount,
-            losses: lossesCount,
-            draws: drawsCount,
-            lastDelta,
-            updatedAt: new Date()
-          }
-        },
-        { upsert: true, new: true }
-      );
-      updatedCount++;
+    for (const playerId of new Set([...conRating, ...conPartidos].map(String))) {
+      if (await reconstruirRating({ ...query, playerId })) updatedCount++;
     }
 
     res.json({ ok: true, updatedCount, scope: query });
@@ -1629,6 +1544,7 @@ router.post('/dev/reset-all', soloAdminGlobal, async (req, res) => {
 
     // 2. Delete all MatchPlayer
     await MatchPlayer.deleteMany({});
+    await RatingPeriodo.deleteMany({});
 
     // 3. Reset all Partidos to unranked state
     await Partido.updateMany(
@@ -1653,7 +1569,7 @@ router.post('/dev/reset-all', soloAdminGlobal, async (req, res) => {
 router.post('/players/bulk-delete-rating', permisoRatingsBody, async (req, res) => {
   try {
     const { playerIds, modalidad, categoria } = req.body;
-    const rawComp = req.body.competenciaId || req.body.competition;
+    const rawComp = req.competenciaRanked;
     const rawSeason = req.body.temporadaId || req.body.season;
     
     if (!Array.isArray(playerIds) || playerIds.length === 0) {
@@ -1695,7 +1611,7 @@ router.post('/players/bulk-delete-rating', permisoRatingsBody, async (req, res) 
 router.post('/cleanup-ghosts', permisoRatingsBody, async (req, res) => {
   try {
     const { modalidad, categoria } = req.body;
-    const rawComp = req.body.competenciaId || req.body.competition;
+    const rawComp = req.competenciaRanked;
     const rawSeason = req.body.temporadaId || req.body.season;
 
     const query = { matchesPlayed: 0 };

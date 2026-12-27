@@ -1,3 +1,4 @@
+import { marcadorDeSets } from '../../utils/marcadorDeSets.js';
 import mongoose from 'mongoose';
 import { videoPartidoSchema, relojEnVivoSchema, ventanaPartidoSchema } from './tiempoVideo.js';
 const Schema = mongoose.Schema;
@@ -151,6 +152,16 @@ const PartidoSchema = new Schema({
     matchDuration: { type: Number, default: 1200 }, // segundos
     setDuration: { type: Number, default: 180 },    // segundos
     suddenDeathLimit: { type: Number, default: 180 }, // segundos
+    useSuddenDeath: { type: Boolean },
+    autoPauseGlobal: { type: Boolean },
+    enableCountdown: { type: Boolean },
+    enableWhistle: { type: Boolean },
+    voiceVolume: { type: Number },
+    buzzerVolume: { type: Number },
+    voiceRate: { type: Number },
+    voiceIndex: { type: Number },
+    // Peso en el ranking global de un partido sin competencia (La Plaza: 0.3 a 0.7).
+    multiplicador: { type: Number },
     snapshot: {
       players: [
         {
@@ -215,27 +226,9 @@ PartidoSchema.methods.recalcularMarcador = async function () {
   const SetPartido = mongoose.model('SetPartido');
   const sets = await SetPartido.find({ partido: this._id });
 
-  let puntosLocal = 0;
-  let puntosVisitante = 0;
-
-  for (const set of sets) {
-    if (set.estadoSet !== 'finalizado') continue;
-
-    if (this.modalidad === 'Cloth') {
-      if (set.ganadorSet === 'local') puntosLocal += 2;
-      else if (set.ganadorSet === 'visitante') puntosVisitante += 2;
-      else if (set.ganadorSet === 'empate') {
-        puntosLocal += 1;
-        puntosVisitante += 1;
-      }
-    } else if (this.modalidad === 'Foam') {
-      if (set.ganadorSet === 'local') puntosLocal += 1;
-      else if (set.ganadorSet === 'visitante') puntosVisitante += 1;
-    }
-  }
-
-  this.marcadorLocal = puntosLocal;
-  this.marcadorVisitante = puntosVisitante;
+  const { local, visitante } = marcadorDeSets(sets, this.modalidad);
+  this.marcadorLocal = local;
+  this.marcadorVisitante = visitante;
 
   this.$locals.recalculandoMarcador = true;
   try {
@@ -383,149 +376,42 @@ PartidoSchema.post('save', async function () {
     await ep.save();
   }
 
-  // 4. Apply ranked rating updates once per finalized match
+  // 4. Ranking: aplicar el partido finalizado, y rehacerlo si una corrección cambió el ganador.
   try {
-    if (this.isRanked && this.estado === 'finalizado' && !(this.rankedMeta?.applied)) {
-      const normalizeEnum = (val) => {
-        if (!val) return val;
-        const s = val.toLowerCase().trim();
-        if (s === 'foam') return 'Foam';
-        if (s === 'cloth') return 'Cloth';
-        if (s === 'masculino') return 'Masculino';
-        if (s === 'femenino') return 'Femenino';
-        if (s === 'mixto') return 'Mixto';
-        if (s === 'libre') return 'Libre';
-        return val;
-      };
-
-      const modalidad = normalizeEnum(this.rankedMeta?.modalidad || this.modalidad);
-      const categoria = normalizeEnum(this.rankedMeta?.categoria || this.categoria);
-
-      // Determine winner mapped to team colors
-      let winner = 'empate';
-      const localColor = this.rankedMeta?.teamColors?.local || 'rojo';
-      const visitanteColor = this.rankedMeta?.teamColors?.visitante || 'azul';
-      if (this.marcadorLocal > this.marcadorVisitante) winner = localColor;
-      else if (this.marcadorVisitante > this.marcadorLocal) winner = visitanteColor;
-
-      // Try to resolve competenciaId and temporadaId from all possible fields
-      let competenciaId = this.competencia?._id || this.competencia || this.rankedMeta?.competenciaId;
-      let temporadaId = this.temporada?._id || this.temporada || this.rankedMeta?.temporadaId;
-
-      // If we have a phase, we can derive season and possibly competition
-      if ((!temporadaId || !competenciaId) && this.fase) {
-        const Fase = mongoose.model('Fase');
-        const phaseId = this.fase?._id || this.fase;
-        const faseDoc = await Fase.findById(phaseId).populate({
-          path: 'temporada',
-          populate: { path: 'competencia' }
-        });
-        if (faseDoc?.temporada) {
-          if (!temporadaId) temporadaId = faseDoc.temporada._id;
-          if (!competenciaId) competenciaId = faseDoc.temporada.competencia?._id || faseDoc.temporada.competencia;
-        }
+    if (this.isRanked && this.estado === 'finalizado') {
+      if (this.rankedMeta?.applied) {
+        // Los partidos sueltos anteriores a `multiplicador` quedaron con marcador 0-0 (no tienen
+        // sets) aunque se aplicaron con el resultado del lobby: su marcador no sirve para corregir.
+        if (!this.competencia && this.rankedMeta.multiplicador == null) return;
+        const { resultadoAplicado, resultadoDePartido, revertRankedResult } = await import('../../services/ratingService.js');
+        const previo = await resultadoAplicado(this._id);
+        if (!previo || previo === resultadoDePartido(this)) return;
+        await revertRankedResult(this._id.toString());
       }
 
-      // If we still miss competition but have season, try to get it from Season model
-      if (!competenciaId && temporadaId) {
-        const Temporada = mongoose.model('Temporada');
-        const tempDoc = await Temporada.findById(temporadaId);
-        if (tempDoc?.competencia) {
-           competenciaId = tempDoc.competencia;
-        }
+      const { aplicarRankedDePartido, MULTIPLICADOR_SIN_COMPETENCIA } = await import('../../services/rankedPartidoService.js');
+      const snapshot = await aplicarRankedDePartido(this);
+      // Sin planteles no hay nada aplicado: queda pendiente para cuando se carguen.
+      if (!snapshot.players.length) return;
+      if (!this.competencia && this.rankedMeta.multiplicador == null) {
+        this.rankedMeta.multiplicador = MULTIPLICADOR_SIN_COMPETENCIA;
       }
-
-      const { applyRankedResult } = await import('../../services/ratingService.js');
-      const afkPlayerIds = (this.rankedMeta?.afkPlayers || []).map(id => id.toString());
-
-      let finalSnapshot = null;
-
-      // Global Expansion Plan Logic:
-      // Level 1 (Master) Multiplier:
-      // - Verified Org: 1.0x
-      // - Unverified Org: 0x (Skipped)
-      // - No Org (Plaza): 0.3x
-      let globalMultiplier = 0.3;
-      let shouldApplyGlobal = true;
-
-      if (competenciaId) {
-        const Competencia = mongoose.model('Competencia');
-        const compDoc = await Competencia.findById(competenciaId).populate('organizacion').lean();
-
-        if (compDoc?.organizacion && compDoc.organizacion.verificada) {
-          globalMultiplier = 1.0;
-        } else {
-          shouldApplyGlobal = false;
-        }
-      }
-
-      // All 3 scopes write to independent (competenciaId, temporadaId) combos — safe to run in parallel
-      const scopeTasks = [];
-
-      // 1. Apply to Global MASTER (Absolute App Global)
-      if (shouldApplyGlobal) {
-        scopeTasks.push(applyRankedResult({
-          partidoId: this._id,
-          competenciaId: null,
-          temporadaId: null,
-          modalidad,
-          categoria,
-          result: winner,
-          afkPlayerIds,
-          multiplier: globalMultiplier
-        }));
-      }
-
-      // 2. Apply to COMPETITION GLOBAL (Level 2)
-      if (competenciaId) {
-        scopeTasks.push(applyRankedResult({
-          partidoId: this._id,
-          competenciaId,
-          temporadaId: null,
-          modalidad,
-          categoria,
-          result: winner,
-          afkPlayerIds,
-          multiplier: 1.0
-        }));
-      }
-
-      // 3. Apply to SEASON (Level 3)
-      if (temporadaId && competenciaId) {
-        scopeTasks.push(applyRankedResult({
-          partidoId: this._id,
-          competenciaId,
-          temporadaId,
-          modalidad,
-          categoria,
-          result: winner,
-          afkPlayerIds,
-          multiplier: 1.0
-        }));
-      }
-
-      const scopeResults = await Promise.all(scopeTasks);
-      finalSnapshot = scopeResults[scopeResults.length - 1] || null;
-
-      this.rankedMeta = this.rankedMeta || {};
-      this.rankedMeta.snapshot = finalSnapshot;
+      const ratingDeltas = snapshot.players.map(({ player, delta }) => ({ player, delta }));
+      this.rankedMeta.snapshot = snapshot;
       this.rankedMeta.applied = true;
       this.rankedMeta.appliedAt = new Date();
-      const ratingDeltas = (finalSnapshot?.players || []).map(p => ({ 
-        player: p.playerId, 
-        delta: Math.round(p.delta * 10) / 10 
-      }));
-      
-      // Update without re-triggering this hook to avoid recursion
+
+      // updateOne y no save: no tiene que volver a disparar este hook.
       await mongoose.model('Partido').updateOne(
         { _id: this._id },
-        { 
-          $set: { 
+        {
+          $set: {
             'rankedMeta.applied': true,
             'rankedMeta.appliedAt': this.rankedMeta.appliedAt,
-            'rankedMeta.snapshot': finalSnapshot,
-            'ratingDeltas': ratingDeltas
-          } 
+            'rankedMeta.snapshot': snapshot,
+            'rankedMeta.multiplicador': this.rankedMeta.multiplicador,
+            ratingDeltas,
+          }
         }
       );
     } else if (this.isRanked && this.estado !== 'finalizado' && this.rankedMeta?.applied) {

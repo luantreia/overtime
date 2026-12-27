@@ -1,6 +1,12 @@
+import mongoose from 'mongoose';
 import PlayerRating from '../models/Jugador/PlayerRating.js';
+import RatingPeriodo from '../models/Jugador/RatingPeriodo.js';
 import MatchPlayer from '../models/Partido/MatchPlayer.js';
 import MatchTeam from '../models/Partido/MatchTeam.js';
+import { periodoDeFecha, ratingInicialDePeriodo } from '../utils/periodoRanked.js';
+
+const redondear = (n) => Math.round(n * 10) / 10;
+const CONTADOR = { win: 'wins', loss: 'losses', draw: 'draws' };
 
 export function kFactor(matchesPlayed, rating) {
   if ((matchesPlayed || 0) < 30) return 32;
@@ -12,7 +18,7 @@ export function expectedScore(rA, rB) {
   return 1 / (1 + Math.pow(10, (rB - rA) / 400));
 }
 
-function normalizeEnum(val) {
+export function normalizeEnum(val) {
   if (!val) return val;
   const s = val.toLowerCase().trim();
   if (s === 'foam') return 'Foam';
@@ -24,198 +30,303 @@ function normalizeEnum(val) {
   return val;
 }
 
+export function resolveSnapshotOutcome(snapshot) {
+  if (snapshot?.outcome === 'win' || snapshot?.outcome === 'loss' || snapshot?.outcome === 'draw') {
+    return snapshot.outcome;
+  }
+  if (snapshot?.isAFK === true) return 'loss';
+  if (snapshot?.win === true) return 'win';
+  if (snapshot?.win === false) return 'loss';
+  if (typeof snapshot?.delta === 'number') {
+    if (snapshot.delta > 0) return 'win';
+    if (snapshot.delta < 0) return 'loss';
+    return 'draw';
+  }
+  return 'loss';
+}
+
+/** Color ganador según el marcador del partido. */
+export function resultadoDePartido({ marcadorLocal, marcadorVisitante, rankedMeta }) {
+  if (marcadorLocal > marcadorVisitante) return rankedMeta?.teamColors?.local || 'rojo';
+  if (marcadorVisitante > marcadorLocal) return rankedMeta?.teamColors?.visitante || 'azul';
+  return 'empate';
+}
+
 export async function getOrCreatePlayerRating({ playerId, competenciaId: rawCompId, temporadaId: rawTempId, modalidad: rawMod, categoria: rawCat }) {
   const modalidad = normalizeEnum(rawMod);
   const categoria = normalizeEnum(rawCat);
   const competenciaId = rawCompId || null;
   const temporadaId = rawTempId || null;
   const query = { playerId, competenciaId, temporadaId, modalidad, categoria };
-  let pr = await PlayerRating.findOne(query);
-  if (!pr) pr = await PlayerRating.create({ ...query });
-  return pr;
+  const pr = await PlayerRating.findOne(query);
+  if (pr) return pr;
+  try {
+    return await PlayerRating.create(query);
+  } catch (err) {
+    if (err.code === 11000) return PlayerRating.findOne(query); // otra llamada lo creó recién
+    throw err;
+  }
 }
 
-export async function applyRankedResult({ 
-  partidoId, 
-  competenciaId: rawCompId, 
-  temporadaId: rawTempId, 
-  modalidad: rawMod, 
-  categoria: rawCat, 
-  result, 
+/**
+ * Cuánto suma o resta cada jugador. Función pura.
+ * jugadores: [{ playerId, teamColor, rating, matchesPlayed }]
+ * El AFK pierde siempre, aunque su equipo gane (regla de producto confirmada).
+ */
+export function calcularDeltas({ jugadores, result, afkPlayerIds = [], multiplier = 1 }) {
+  const promedio = (color) => {
+    const equipo = jugadores.filter((j) => j.teamColor === color);
+    return equipo.length ? equipo.reduce((s, j) => s + (j.rating || 1500), 0) / equipo.length : 1500;
+  };
+  const teamAverages = { rojo: promedio('rojo'), azul: promedio('azul') };
+  const esperadoRojo = expectedScore(teamAverages.rojo, teamAverages.azul);
+  const esperado = { rojo: esperadoRojo, azul: 1 - esperadoRojo };
+  const puntaje = (color) => (result === 'empate' ? 0.5 : result === color ? 1 : 0);
+
+  const players = jugadores.map((j) => {
+    const { teamColor } = j;
+    const isAFK = afkPlayerIds.includes(String(j.playerId));
+    const S = puntaje(teamColor);
+    let delta = kFactor(j.matchesPlayed, j.rating) * (S - esperado[teamColor]);
+    let outcome = S === 1 ? 'win' : S === 0 ? 'loss' : 'draw';
+    if (isAFK) {
+      // El doble de lo que pierde el equipo perdedor (en empate, de lo que perdería el suyo).
+      const perdedor = result === 'rojo' ? 'azul' : result === 'azul' ? 'rojo' : teamColor;
+      delta = -Math.max(15, 32 * esperado[perdedor]) * 2;
+      outcome = 'loss';
+    }
+    delta = redondear(delta * multiplier);
+    return { playerId: j.playerId, teamColor, isAFK, outcome, pre: j.rating, post: redondear(j.rating + delta), delta };
+  });
+  return { teamAverages, players };
+}
+
+async function cargarEquipos(partidoId) {
+  const teams = await MatchTeam.find({ partidoId }).lean();
+  return ['rojo', 'azul'].flatMap((color) =>
+    (teams.find((t) => t.color === color)?.players || []).map((playerId) => ({ playerId, teamColor: color })));
+}
+
+// Suma (o resta, con signo -1) un partido a un documento de rating en una sola operación atómica.
+const sumarAlRating = (delta, outcome, signo = 1) => ({
+  rating: { $round: [{ $add: ['$rating', signo * delta] }, 1] },
+  matchesPlayed: { $max: [0, { $add: [{ $ifNull: ['$matchesPlayed', 0] }, signo] }] },
+  [CONTADOR[outcome]]: { $max: [0, { $add: [{ $ifNull: [`$${CONTADOR[outcome]}`, 0] }, signo] }] },
+  updatedAt: '$$NOW',
+});
+
+/**
+ * Aplica un partido a un nivel (global, competencia o temporada). Es idempotente por jugador: la
+ * fila de MatchPlayer con delta es la reserva, y sólo quien la escribe toca el rating. Un segundo
+ * finalize, simultáneo o posterior, no suma de nuevo; y si el primero se cortó a la mitad, el
+ * reintento completa a los que faltan. Las filas sin delta que crea /ranked/match no cuentan.
+ */
+export async function applyRankedResult({
+  partidoId,
+  competenciaId: rawCompId,
+  temporadaId: rawTempId,
+  modalidad: rawMod,
+  categoria: rawCat,
+  result,
   afkPlayerIds = [],
-  multiplier = 1
+  multiplier = 1,
 }) {
   const modalidad = normalizeEnum(rawMod);
   const categoria = normalizeEnum(rawCat);
-
-  // Normalize IDs to handle both null and undefined as null
   const competenciaId = rawCompId || null;
   const temporadaId = rawTempId || null;
+  const scope = { competenciaId, temporadaId };
 
-  // Idempotencia: si este partido ya aplicó rating en este scope (hay filas de MatchPlayer con
-  // delta), no se vuelve a aplicar. Antes, un segundo finalize/post-save sumaba otro partido
-  // jugado y otro delta a cada jugador. Las filas que crea /ranked/match al armar equipos no
-  // tienen delta, así que no cuentan. Para re-aplicar a propósito, revertRankedResult (o
-  // recalculate-scope) borra estas filas primero.
-  // Límite conocido: dos llamadas simultáneas pueden pasar las dos este chequeo.
-  const yaAplicado = await MatchPlayer.exists({
-    partidoId, competenciaId, temporadaId, delta: { $ne: null },
-  });
-  if (yaAplicado) {
-    const previos = await MatchPlayer.find({ partidoId, competenciaId, temporadaId }).lean();
+  const equipos = await cargarEquipos(partidoId);
+  const ids = equipos.map((j) => String(j.playerId));
+
+  const aplicadas = await MatchPlayer.find({ partidoId, ...scope, delta: { $ne: null } }).lean();
+  const yaTiene = new Map(aplicadas.map((m) => [String(m.playerId), m]));
+  if (aplicadas.length && ids.every((id) => yaTiene.has(id))) {
     return {
       yaAplicado: true,
       teamAverages: null,
-      players: previos.map((m) => ({
+      players: aplicadas.map((m) => ({
         playerId: m.playerId, pre: m.preRating, post: m.postRating, delta: m.delta, teamColor: m.teamColor, isAFK: m.isAFK,
       })),
     };
   }
 
-  const teams = await MatchTeam.find({ partidoId }).lean();
-  const rojo = teams.find(t => t.color === 'rojo') || { players: [] };
-  const azul = teams.find(t => t.color === 'azul') || { players: [] };
+  // Filas sin aplicar de jugadores que ya no están en los equipos.
+  await MatchPlayer.deleteMany({ partidoId, ...scope, delta: null, playerId: { $nin: ids } });
 
-  const currentPlayers = [...rojo.players, ...azul.players].map(id => id.toString());
-  
-  // Cleanup any "ghost" MatchPlayer records that are not in the final teams for this specific scope
-  await MatchPlayer.deleteMany({ 
-    partidoId, 
-    competenciaId,
-    temporadaId,
-    playerId: { $nin: currentPlayers } 
-  });
+  const jugadores = await Promise.all(equipos.map(async (j) => {
+    const pr = await getOrCreatePlayerRating({ playerId: j.playerId, ...scope, modalidad, categoria });
+    // Si ya se le aplicó (reintento), el esperado se calcula con el rating que tenía antes.
+    const previa = yaTiene.get(String(j.playerId));
+    return { ...j, ratingId: pr._id, rating: previa?.preRating ?? pr.rating, matchesPlayed: pr.matchesPlayed };
+  }));
 
-  const loadPreRatings = async (playerIds) => {
-    return Promise.all((playerIds || []).map(async pid => {
-      const pr = await getOrCreatePlayerRating({ playerId: pid, competenciaId, temporadaId, modalidad, categoria });
-      return { playerId: pid, rating: pr.rating, matchesPlayed: pr.matchesPlayed, doc: pr };
-    }));
-  };
+  const { teamAverages, players } = calcularDeltas({ jugadores, result, afkPlayerIds, multiplier });
 
-  // Load both teams in parallel — no dependency between them
-  const [rojoPre, azulPre] = await Promise.all([
-    loadPreRatings(rojo.players),
-    loadPreRatings(azul.players),
-  ]);
-
-  const avg = arr => (arr.length ? arr.reduce((s, x) => s + (x.rating || 1500), 0) / arr.length : 1500);
-  const R_rojo_avg = avg(rojoPre);
-  const R_azul_avg = avg(azulPre);
-
-  const E_rojo = expectedScore(R_rojo_avg, R_azul_avg);
-  const E_azul = 1 - E_rojo;
-
-  const S_rojo = result === 'rojo' ? 1 : result === 'azul' ? 0 : 0.5;
-  const S_azul = 1 - S_rojo;
-
-  // Penalty calculation: if someone is AFK, they lose double the losers' team expected delta
-  const baseK = 32; // Default for penalty calculation
-  const loserExpectedDelta = Math.abs(baseK * (0 - (result === 'rojo' ? (1-E_rojo) : E_rojo)));
-  const afkPenalty = Math.max(15, loserExpectedDelta) * 2;
-
-  const updatePlayer = async ({ playerId, preRating, preMatches, teamColor, S_team, E_team, doc }) => {
-    const isAFK = afkPlayerIds.includes(playerId.toString());
-    const K = kFactor(preMatches, preRating);
-    let delta = K * (S_team - E_team);
-    const outcome = isAFK ? 'loss' : (S_team === 1 ? 'win' : (S_team === 0 ? 'loss' : 'draw'));
-
-    if (isAFK) {
-      delta = -afkPenalty;
+  await Promise.all(players.map(async (p, i) => {
+    if (yaTiene.has(String(p.playerId))) return;
+    const fila = { partidoId, playerId: p.playerId, ...scope };
+    try {
+      await MatchPlayer.updateOne(
+        { ...fila, delta: null },
+        {
+          $set: {
+            teamColor: p.teamColor, preRating: p.pre, postRating: p.post, delta: p.delta,
+            win: p.outcome === 'win', outcome: p.outcome, isAFK: p.isAFK, modalidad, categoria,
+          },
+        },
+        { upsert: true },
+      );
+    } catch (err) {
+      if (err.code === 11000) return; // otra llamada simultánea ya lo aplicó
+      throw err;
     }
-
-    if (multiplier !== 1) {
-      delta = delta * multiplier;
-    }
-
-    delta = Math.round(delta * 10) / 10;
-
-    const post = preRating + delta;
-
-    // Reuse the pre-loaded document — avoids a redundant findOne per player
-    const pr = doc;
-    pr.rating = Math.round(post * 10) / 10;
-    pr.matchesPlayed = (pr.matchesPlayed || 0) + 1;
-    if (outcome === 'win') pr.wins = (pr.wins || 0) + 1;
-    if (outcome === 'loss') pr.losses = (pr.losses || 0) + 1;
-    if (outcome === 'draw') pr.draws = (pr.draws || 0) + 1;
-    pr.lastDelta = delta;
-    pr.updatedAt = new Date();
-    await pr.save();
-
-    await MatchPlayer.updateOne(
-      { partidoId, playerId, temporadaId, competenciaId },
-      {
-        $set: {
-          partidoId, playerId, teamColor, preRating, postRating: pr.rating, delta,
-          win: isAFK ? false : S_team === 1,
-          outcome,
-          isAFK,
-          competenciaId, temporadaId, modalidad, categoria
-        }
-      },
-      { upsert: true }
-    );
-
-    return { playerId, pre: preRating, post, delta, teamColor, isAFK };
-  };
-
-  // Both teams write to independent player documents — safe to run in parallel
-  const [rojoSnap, azulSnap] = await Promise.all([
-    Promise.all(rojoPre.map(r =>
-      updatePlayer({ playerId: r.playerId, preRating: r.rating, preMatches: r.matchesPlayed, teamColor: 'rojo', S_team: S_rojo, E_team: E_rojo, doc: r.doc })
-    )),
-    Promise.all(azulPre.map(r =>
-      updatePlayer({ playerId: r.playerId, preRating: r.rating, preMatches: r.matchesPlayed, teamColor: 'azul', S_team: S_azul, E_team: E_azul, doc: r.doc })
-    )),
-  ]);
-
-  return {
-    teamAverages: { rojo: R_rojo_avg, azul: R_azul_avg },
-    players: [...rojoSnap, ...azulSnap]
-  };
-}
-
-export async function revertRankedResult(partidoId) {
-  // Si se pasa como objeto { partidoId }, extraemos el ID
-  const id = typeof partidoId === 'object' && partidoId.partidoId ? partidoId.partidoId : partidoId;
-  
-  const snapshots = await MatchPlayer.find({ partidoId: id });
-  
-  // Revertir el rating de cada jugador en paralelo
-  await Promise.all(snapshots.map(async (snap) => {
-    if (typeof snap.delta !== 'number') return;
-
-    const pr = await PlayerRating.findOne({
-      playerId: snap.playerId,
-      competenciaId: snap.competenciaId || null,
-      temporadaId: snap.temporadaId || null,
-      modalidad: snap.modalidad,
-      categoria: snap.categoria
-    });
-
-    if (pr) {
-      // Revertir el rating y redondear para evitar ruidos de coma flotante
-      pr.rating = Math.round((pr.rating - snap.delta) * 10) / 10;
-      pr.matchesPlayed = Math.max(0, (pr.matchesPlayed || 0) - 1);
-
-      const derivedOutcome = snap.outcome || (snap.isAFK ? 'loss' : (snap.win === true ? 'win' : (snap.win === false ? 'loss' : (snap.delta > 0 ? 'win' : (snap.delta < 0 ? 'loss' : 'draw')))));
-
-      if (derivedOutcome === 'win') {
-        pr.wins = Math.max(0, (pr.wins || 0) - 1);
-      }
-      if (derivedOutcome === 'loss') {
-        pr.losses = Math.max(0, (pr.losses || 0) - 1);
-      }
-      if (derivedOutcome === 'draw') {
-        pr.draws = Math.max(0, (pr.draws || 0) - 1);
-      }
-      
-      await pr.save();
+    try {
+      await PlayerRating.updateOne(
+        { _id: jugadores[i].ratingId },
+        [{ $set: { ...sumarAlRating(p.delta, p.outcome), lastDelta: p.delta } }],
+      );
+    } catch (err) {
+      await MatchPlayer.updateOne(fila, { $unset: { delta: 1, outcome: 1, win: 1, preRating: 1, postRating: 1 } });
+      throw err;
     }
   }));
 
-  // Limpiar registros de snapshots y equipos
-  await MatchPlayer.deleteMany({ partidoId: id });
-  await MatchTeam.deleteMany({ partidoId: id });
+  return { teamAverages, players };
+}
+
+/** Rating con el que arranca un cuarto: reinicio parcial sobre el último cuarto jugado. */
+async function getOrCreateRatingPeriodo({ playerId, competenciaId, periodo, modalidad, categoria }) {
+  const clave = { playerId, competenciaId, modalidad, categoria };
+  const actual = await RatingPeriodo.findOne({ ...clave, periodo }).lean();
+  if (actual) return actual;
+  const anterior = await RatingPeriodo.findOne({ ...clave, periodo: { $lt: periodo } }).sort({ periodo: -1 }).lean();
+  const inicial = ratingInicialDePeriodo(anterior?.rating);
+  const guardar = () => RatingPeriodo.findOneAndUpdate(
+    { ...clave, periodo },
+    { $setOnInsert: { ratingInicial: inicial, rating: inicial } },
+    { upsert: true, new: true, setDefaultsOnInsert: true },
+  ).lean();
+  try {
+    return await guardar();
+  } catch (err) {
+    if (err.code === 11000) return guardar(); // otra llamada lo creó recién
+    throw err;
+  }
+}
+
+/** Aplica un partido al ranking del cuarto en que se jugó. Idempotente por jugador. */
+export async function applyRankedPeriodo({
+  partidoId, competenciaId: rawCompId, fecha, modalidad: rawMod, categoria: rawCat, result, afkPlayerIds = [], multiplier = 1,
+}) {
+  const periodo = periodoDeFecha(fecha);
+  if (!periodo) return null;
+  const base = {
+    competenciaId: rawCompId || null, periodo, modalidad: normalizeEnum(rawMod), categoria: normalizeEnum(rawCat),
+  };
+  const equipos = await cargarEquipos(partidoId);
+  const jugadores = await Promise.all(equipos.map(async (j) => {
+    const doc = await getOrCreateRatingPeriodo({ playerId: j.playerId, ...base });
+    return { ...j, docId: doc._id, rating: doc.rating, matchesPlayed: doc.matchesPlayed };
+  }));
+  const { players } = calcularDeltas({ jugadores, result, afkPlayerIds, multiplier });
+  const id = new mongoose.Types.ObjectId(String(partidoId));
+  await Promise.all(players.map((p, i) => RatingPeriodo.updateOne(
+    { _id: jugadores[i].docId, 'partidos.partidoId': { $ne: id } },
+    [{
+      $set: {
+        ...sumarAlRating(p.delta, p.outcome),
+        lastDelta: p.delta,
+        partidos: { $concatArrays: [{ $ifNull: ['$partidos', []] }, [{ partidoId: id, delta: p.delta, outcome: p.outcome }]] },
+      },
+    }],
+  )));
+  return periodo;
+}
+
+/**
+ * Saca de todos los niveles y cuartos lo que sumó un partido. Cada fila se borra antes de tocar el
+ * rating: dos reversiones simultáneas no restan dos veces, y si una se corta, repetirla termina el
+ * trabajo. Los equipos (MatchTeam) se conservan: revertir el rating no cambia quién jugó.
+ */
+export async function revertRankedResult(partidoId) {
+  const id = typeof partidoId === 'object' && partidoId.partidoId ? partidoId.partidoId : partidoId;
+
+  const snapshots = await MatchPlayer.find({ partidoId: id }).select('_id').lean();
+  await Promise.all(snapshots.map(async ({ _id }) => {
+    const snap = await MatchPlayer.findOneAndDelete({ _id }).lean();
+    if (typeof snap?.delta !== 'number') return;
+    try {
+      await PlayerRating.updateOne(
+        {
+          playerId: snap.playerId,
+          competenciaId: snap.competenciaId || null,
+          temporadaId: snap.temporadaId || null,
+          modalidad: snap.modalidad,
+          categoria: snap.categoria,
+        },
+        [{ $set: sumarAlRating(snap.delta, resolveSnapshotOutcome(snap), -1) }],
+      );
+    } catch (err) {
+      await MatchPlayer.create(snap);
+      throw err;
+    }
+  }));
+
+  const objectId = new mongoose.Types.ObjectId(String(id));
+  const periodos = await RatingPeriodo.find({ 'partidos.partidoId': objectId }).lean();
+  await Promise.all(periodos.map((doc) => {
+    const p = doc.partidos.find((x) => String(x.partidoId) === String(objectId));
+    return RatingPeriodo.updateOne(
+      { _id: doc._id, 'partidos.partidoId': objectId },
+      [{
+        $set: {
+          ...sumarAlRating(p.delta, p.outcome, -1),
+          partidos: { $filter: { input: '$partidos', cond: { $ne: ['$$this.partidoId', objectId] } } },
+        },
+      }],
+    );
+  }));
+}
+
+/**
+ * Con qué resultado se aplicó el rating de un partido ('rojo' | 'azul' | 'empate'), o null si no
+ * hay deltas. Se deduce de las filas aplicadas; los AFK no sirven porque pierden siempre.
+ */
+export async function resultadoAplicado(partidoId) {
+  const fila = await MatchPlayer.findOne({ partidoId, delta: { $ne: null }, isAFK: { $ne: true } }).lean();
+  if (!fila?.teamColor) return null;
+  const outcome = resolveSnapshotOutcome(fila);
+  if (outcome === 'draw') return 'empate';
+  const rival = fila.teamColor === 'rojo' ? 'azul' : 'rojo';
+  return outcome === 'win' ? fila.teamColor : rival;
+}
+
+/** Rehace el rating de un jugador en un nivel sumando sus partidos. Sin partidos, borra la fila. */
+export async function reconstruirRating({ playerId, competenciaId, temporadaId, modalidad, categoria }) {
+  const query = { playerId, competenciaId: competenciaId || null, temporadaId: temporadaId || null, modalidad, categoria };
+  const history = await MatchPlayer.find({ ...query, delta: { $ne: null } }).sort({ createdAt: 1 }).lean();
+  if (!history.length) {
+    await PlayerRating.deleteOne(query);
+    return null;
+  }
+  const total = { rating: 1500, wins: 0, losses: 0, draws: 0 };
+  for (const m of history) {
+    total.rating += m.delta;
+    total[CONTADOR[resolveSnapshotOutcome(m)]]++;
+  }
+  return PlayerRating.findOneAndUpdate(
+    query,
+    {
+      $set: {
+        ...total,
+        rating: redondear(total.rating),
+        matchesPlayed: history.length,
+        lastDelta: history[history.length - 1].delta,
+        updatedAt: new Date(),
+      },
+    },
+    { upsert: true, new: true },
+  );
 }

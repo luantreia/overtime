@@ -1,88 +1,81 @@
-
 import mongoose from 'mongoose';
 import Partido from '../models/Partido/Partido.js';
 import PlayerRating from '../models/Jugador/PlayerRating.js';
+import RatingPeriodo from '../models/Jugador/RatingPeriodo.js';
 import MatchPlayer from '../models/Partido/MatchPlayer.js';
-import { applyRankedResult } from './ratingService.js';
+import '../models/Plaza/Lobby.js';
+import { applyRankedPeriodo, applyRankedResult, resultadoDePartido } from './ratingService.js';
+import { contextoRanked, multiplicadorGlobal } from './rankedPartidoService.js';
+
+const partidosRanked = () => Partido.find({
+  estado: 'finalizado',
+  isRanked: true,
+  modalidad: { $exists: true },
+  categoria: { $exists: true },
+}).sort({ fecha: 1, _id: 1 }).lean();
 
 /**
- * Replays all finished matches into the Level 1 (Global Master) Ranking.
- * Only finishes matches from Verified Orgs (1.0x) or No Org (Plazas, 0.3x).
- * Clears existing Level 1 data before starting.
+ * Los datos con que se aplicó un partido en su momento: resultado, AFK y peso en el global. Los de
+ * La Plaza salen del lobby, porque los viejos quedaron guardados con marcador 0-0.
  */
-export async function recalculateGlobalRanking() {
-  console.log('--- Starting Global Ranking Recalculation ---');
-  
-  // 1. Clear Global Data (competenciaId: null)
-  // We keep COMPETITION and SEASON rankings intact as they have their own logic.
-  await PlayerRating.deleteMany({ competenciaId: null });
-  await MatchPlayer.deleteMany({ competenciaId: null });
-  console.log('Cleaned Level 1 (Global) records.');
+async function datosDePartido(partido) {
+  const { competenciaId } = await contextoRanked(partido);
+  const lobby = competenciaId
+    ? null
+    : await mongoose.model('Lobby').findOne({ matchId: partido._id }).select('result appliedMultiplier').lean();
+  const multiplicador = partido.rankedMeta?.multiplicador ?? lobby?.appliedMultiplier;
+  const marcador = lobby?.result
+    ? { marcadorLocal: lobby.result.scoreA, marcadorVisitante: lobby.result.scoreB }
+    : partido;
+  return {
+    competenciaId,
+    global: await multiplicadorGlobal({ competenciaId, multiplicador }),
+    base: {
+      partidoId: partido._id,
+      modalidad: partido.rankedMeta?.modalidad || partido.modalidad,
+      categoria: partido.rankedMeta?.categoria || partido.categoria,
+      result: resultadoDePartido({
+        marcadorLocal: marcador.marcadorLocal,
+        marcadorVisitante: marcador.marcadorVisitante,
+        rankedMeta: partido.rankedMeta,
+      }),
+      afkPlayerIds: (partido.rankedMeta?.afkPlayers || []).map(String),
+    },
+  };
+}
 
-  // 2. Fetch all finished matches sorted by date (important for ELO history)
-  const matches = await Partido.find({ 
-    estado: 'finalizado',
-    isRanked: true,
-    modalidad: { $exists: true },
-    categoria: { $exists: true }
-  })
-    .sort({ fecha: 1 })
-    .populate({
-      path: 'competencia',
-      populate: { path: 'organizacion' }
-    });
-
-  console.log(`Processing ${matches.length} matches...`);
-
-  let count = 0;
-  for (const match of matches) {
-    let globalMultiplier = 0.3; 
-    let shouldApplyGlobal = true;
-
-    if (match.competencia) {
-      const org = match.competencia.organizacion;
-      if (org && org.verificada) {
-        globalMultiplier = 1.0;
-      } else {
-        // If it belongs to an organization but it's not verified, 
-        // by the current plan we might skip it or use a lower multiplier.
-        // User said: "0.3x para Plazas/Pickups". Usually these don't have a formal Org.
-        // For now, if it has an Org and it's not verified, we keep it as 0.3 (Plaza-like) 
-        // to avoid losing data, OR skip it if they want stricter verification.
-        // Based on previous turn: "Verified Org: 1.0x, Unverified Org: 0x (Skipped), No Org: 0.3x"
-        shouldApplyGlobal = false;
-        continue; 
-      }
-    } else {
-      // No competencia = Plaza match
-      globalMultiplier = 0.3;
-    }
-
-    if (shouldApplyGlobal) {
-      const result = match.marcadorLocal > match.marcadorVisitante ? 'rojo' : 
-                     match.marcadorLocal < match.marcadorVisitante ? 'azul' : 'empate';
-      
-      try {
-        await applyRankedResult({
-          partidoId: match._id,
-          competenciaId: null,
-          temporadaId: null,
-          modalidad: match.modalidad,
-          categoria: match.categoria,
-          result: result,
-          afkPlayerIds: [], // AFK data might be lost in history, we reset
-          multiplier: globalMultiplier
-        });
-        count++;
-      } catch (err) {
-        console.error(`Error processing match ${match._id}:`, err.message);
-      }
+async function reproducir(aplicar) {
+  const partidos = await partidosRanked();
+  let totalProcessed = 0;
+  let errores = 0;
+  for (const partido of partidos) {
+    try {
+      if (await aplicar(partido, await datosDePartido(partido))) totalProcessed++;
+    } catch (err) {
+      errores++;
+      console.error(`[ranked] error reproduciendo el partido ${partido._id}:`, err.message);
     }
   }
+  return { totalProcessed, totalMatches: partidos.length, errores };
+}
 
-  console.log(`--- Finished! Recalculated ${count} matches into Global Ranking (Level 1) ---`);
-  return { 
-    totalProcessed: count,
-    totalMatches: matches.length 
-  };
+/** Borra el ranking global y lo rehace, en orden de fecha. No toca competencias ni temporadas. */
+export async function recalculateGlobalRanking() {
+  await PlayerRating.deleteMany({ competenciaId: null });
+  await MatchPlayer.deleteMany({ competenciaId: null });
+  return reproducir(async (_partido, { base, global }) => {
+    if (global === null) return false;
+    await applyRankedResult({ ...base, multiplier: global });
+    return true;
+  });
+}
+
+/** Rehace los rankings por cuarto (global y de cada competencia) desde los partidos. */
+export async function recalcularPeriodos() {
+  await RatingPeriodo.deleteMany({});
+  return reproducir(async (partido, { base, competenciaId, global }) => {
+    if (global !== null) await applyRankedPeriodo({ ...base, fecha: partido.fecha, multiplier: global });
+    if (competenciaId) await applyRankedPeriodo({ ...base, competenciaId, fecha: partido.fecha });
+    return true;
+  });
 }

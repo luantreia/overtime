@@ -7,7 +7,7 @@ import EquipoPartido from '../models/Equipo/EquipoPartido.js'; // asegurate de i
 import mongoose from 'mongoose';
 import { getPaginationParams } from '../utils/pagination.js';
 import { requireCompetenciaPermission } from '../middleware/requireCompetenciaPermission.js';
-import { getCompetenciaIdFromFase } from '../services/competenciaPermissionService.js';
+import { getCompetenciaIdFromFase, hasCompetenciaPermission } from '../services/competenciaPermissionService.js';
 import { hasMatchPermission } from '../services/matchPermissionService.js';
 import { hasTeamPermission } from '../services/teamPermissionService.js';
 import { obtenerJugadoresElegibles } from '../services/jugadoresElegiblesService.js';
@@ -28,6 +28,53 @@ import { validarTransicionPartido } from '../utils/transicionesPartido.js';
 
 
 const router = express.Router();
+
+/**
+ * Poder editar un partido no alcanza para llevarlo a la competencia (o a una fase) de otro, ni para
+ * cambiar por fuera del consenso el resultado de un partido de La Plaza que ya sumó al ranking.
+ * Devuelve null si el cambio se puede hacer, o { status, body } con el motivo.
+ */
+async function bloqueoDeEdicion(partido, body, user) {
+  const trae = (campo) => Object.prototype.hasOwnProperty.call(body, campo);
+  const id = (v) => (v ? String(v._id || v) : null);
+  const esAdmin = user.rol === 'admin';
+  const aplicado = Boolean(partido.isRanked && partido.rankedMeta?.applied);
+
+  const actual = id(partido.competencia);
+  const competencia = trae('competencia') ? id(body.competencia) : actual;
+  const cambiaCompetencia = competencia !== actual;
+  const cambiaFase = trae('fase') && id(body.fase) !== id(partido.fase) && Boolean(id(body.fase));
+
+  if (cambiaCompetencia && aplicado) {
+    return {
+      status: 409,
+      body: { message: 'El partido ya sumó al ranking de su competencia. Revertí el resultado antes de cambiarla.', codigo: 'RANKED_APLICADO' },
+    };
+  }
+  if (cambiaCompetencia && !competencia && partido.isRanked && !esAdmin) {
+    return { status: 403, body: { message: 'Un partido ranked no puede quedar sin competencia' } };
+  }
+
+  const competenciaDeFase = cambiaFase ? await getCompetenciaIdFromFase(id(body.fase)) : null;
+  if (competenciaDeFase && competencia && competenciaDeFase !== competencia) {
+    return { status: 400, body: { message: 'La fase no pertenece a la competencia del partido' } };
+  }
+  const destinos = new Set([cambiaCompetencia && competencia, competenciaDeFase].filter((c) => c && c !== actual));
+  for (const competenciaId of destinos) {
+    const ok = await hasCompetenciaPermission({ competenciaId, usuarioId: user.uid, rolGlobal: user.rol, permission: 'events.manage' });
+    if (!ok) return { status: 403, body: { message: 'No tenés permisos sobre la competencia de destino' } };
+  }
+
+  const tocaMarcador = ['marcadorLocal', 'marcadorVisitante', 'marcadorModificadoManualmente']
+    .some((campo) => trae(campo) && body[campo] !== partido[campo]);
+  if (tocaMarcador && aplicado && !actual && !esAdmin) return BLOQUEO_PLAZA;
+  return null;
+}
+
+const BLOQUEO_PLAZA = {
+  status: 409,
+  body: { message: 'El resultado de un partido de La Plaza se cierra por consenso y no se puede editar', codigo: 'RESULTADO_CONSENSUADO' },
+};
 
 /**
  * @swagger
@@ -741,6 +788,13 @@ router.post(
   }),
   async (req, res) => {
   try {
+    // El permiso se validó contra `competencia`: la fase no puede ser de otra.
+    if (req.body.competencia && req.body.fase) {
+      const competenciaDeFase = await getCompetenciaIdFromFase(req.body.fase);
+      if (competenciaDeFase && competenciaDeFase !== String(req.body.competencia)) {
+        return res.status(400).json({ message: 'La fase no pertenece a la competencia indicada' });
+      }
+    }
     const { participacionFaseLocal, participacionFaseVisitante } = req.body;
     const data = {
       ...req.body,
@@ -752,7 +806,7 @@ router.post(
     // sobre la competencia (ver requireCompetenciaPermission arriba), y el admin global pasa.
     if (!req.competenciaIdPermisos && req.user?.rol !== 'admin') {
       for (const campo of ['estado', 'marcadorLocal', 'marcadorVisitante', 'marcadorModificadoManualmente',
-        'resultado', 'rankedMeta', 'ratingDeltas', 'administradores']) {
+        'resultado', 'isRanked', 'rankedMeta', 'ratingDeltas', 'administradores']) {
         delete data[campo];
       }
     }
@@ -945,6 +999,9 @@ router.put(
         }
       }
 
+      const bloqueo = await bloqueoDeEdicion(partido, req.body, req.user);
+      if (bloqueo) return res.status(bloqueo.status).json(bloqueo.body);
+
       for (const campo of camposEditables) {
         if (Object.prototype.hasOwnProperty.call(req.body, campo)) {
           if (objectIdCampos.includes(campo)) {
@@ -1033,6 +1090,10 @@ router.put(
         return res.status(403).json({ message: 'No tiene permiso para recalcular el marcador de este partido' });
       }
 
+      if (partido.isRanked && partido.rankedMeta?.applied && !partido.competencia && req.user.rol !== 'admin') {
+        return res.status(BLOQUEO_PLAZA.status).json(BLOQUEO_PLAZA.body);
+      }
+
       // Recalcular marcador desde sets
       await partido.recalcularMarcador();
       partido.marcadorModificadoManualmente = false;
@@ -1087,15 +1148,11 @@ router.delete('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (
       return res.status(403).json({ message: 'No tiene permiso para eliminar este partido' });
     }
 
-    // Si es un partido ranked que fue aplicado, revertir los stats primero
-    if (partido.isRanked && partido.rankedMeta?.applied) {
-      try {
-        const { revertRankedResult } = await import('../services/ratingService.js');
-        await revertRankedResult(partido._id.toString());
-      } catch (revertErr) {
-        // Log pero continuar con el borrado de todos modos
-        console.warn('Error revirtiendo stats al borrar partido ranked:', revertErr.message);
-      }
+    // Sacar primero lo que sumó al ranking. Si falla, no se borra: las filas que permiten restarlo
+    // se irían con el partido y el rating quedaría mal para siempre. Repetir el borrado lo completa.
+    if (partido.isRanked) {
+      const { revertRankedResult } = await import('../services/ratingService.js');
+      await revertRankedResult(partido._id.toString());
     }
 
     // Las PlanillaEquipo de este partido (y lo que cuelga de ellas) nunca se cascadean

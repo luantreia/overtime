@@ -5,7 +5,7 @@ import Jugador from '../../models/Jugador/Jugador.js';
 import PlayerRating from '../../models/Jugador/PlayerRating.js';
 import Partido from '../../models/Partido/Partido.js';
 import MatchTeam from '../../models/Partido/MatchTeam.js';
-import { applyRankedResult } from '../../services/ratingService.js';
+import { revertRankedResult } from '../../services/ratingService.js';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
@@ -711,6 +711,11 @@ router.post('/lobbies/:id/result', verificarToken, validarObjectId, async (req, 
       return res.status(403).json({ message: 'Solo el Host o el Árbitro Principal pueden iniciar la carga de resultados' });
     }
 
+    // Una vez cerrado, el resultado ya sumó al ranking y no se vuelve a cargar.
+    if (lobby.status !== 'playing') {
+      return res.status(409).json({ message: 'Solo se puede cargar el resultado de un partido en curso.' });
+    }
+
     lobby.result = {
       scoreA,
       scoreB,
@@ -752,6 +757,10 @@ router.post('/lobbies/:id/confirm', verificarToken, validarObjectId, async (req,
     const lobby = await Lobby.findById(req.params.id);
     if (!lobby) return res.status(404).json({ message: 'Lobby no encontrado' });
 
+    if (lobby.status !== 'playing') {
+      return res.status(409).json({ message: 'Este partido no está en curso: su resultado ya no se puede confirmar.' });
+    }
+
     if (!lobby.result.submittedBy) {
       return res.status(400).json({ message: 'No hay resultados pendientes de confirmación' });
     }
@@ -785,39 +794,11 @@ router.post('/lobbies/:id/confirm', verificarToken, validarObjectId, async (req,
       return res.json({ message: 'Confirmación registrada. Falta la otra contraparte.', lobby });
     }
 
-    lobby.status = 'finished';
-    
-    // --- INTEGRACIÓN CON RANKING (EXPANSIÓN GLOBAL) ---
-    // 1. Crear el Partido oficial en la base de datos
     const teamAPlayers = lobby.players.filter(p => p.team === 'A').map(p => p.player);
     const teamBPlayers = lobby.players.filter(p => p.team === 'B').map(p => p.player);
     const afkPlayers = lobby.players.filter(p => !p.confirmed).map(p => p.player);
 
-    const match = await Partido.create({
-      modalidad: lobby.modalidad,
-      categoria: lobby.categoria,
-      fecha: lobby.scheduledDate,
-      creadoPor: lobby.host,
-      estado: 'finalizado',
-      marcadorLocal: lobby.result.scoreA,
-      marcadorVisitante: lobby.result.scoreB,
-      isRanked: true,
-      rankedMeta: {
-        applied: true,
-        modalidad: lobby.modalidad,
-        categoria: lobby.categoria,
-        teamColors: { local: 'rojo', visitante: 'azul' },
-        afkPlayers
-      }
-    });
-
-    // 2. Crear los registros de MatchTeam (Necesarios para el ratingService)
-    await MatchTeam.create([
-      { partidoId: match._id, color: 'rojo', players: teamAPlayers },
-      { partidoId: match._id, color: 'azul', players: teamBPlayers }
-    ]);
-
-    // 3. Calcular y aplicar el ELO con multiplicador de Plaza (Dinámico)
+    // Peso en el ranking global según qué tan validado está el resultado.
     // Multiplicador base: 0.5 si hay árbitro principal validando, 0.3 si es solo entre capitanes.
     let multiplier = lobby.result.validatedByOfficial ? 0.5 : 0.3;
 
@@ -836,19 +817,61 @@ router.post('/lobbies/:id/confirm', verificarToken, validarObjectId, async (req,
     // Cap máximo del multiplicador para Plazas: 0.7x
     multiplier = Math.min(0.7, multiplier);
 
-    const winner = lobby.result.scoreA > lobby.result.scoreB ? 'rojo' : 
-                   (lobby.result.scoreA < lobby.result.scoreB ? 'azul' : 'empate');
+    // Cerrar el lobby es atómico: de dos confirmaciones simultáneas, sólo una crea el partido.
+    const cerrado = await Lobby.findOneAndUpdate(
+      {
+        _id: lobby._id,
+        status: 'playing',
+        'result.submittedBy': lobby.result.submittedBy,
+        'result.scoreA': lobby.result.scoreA,
+        'result.scoreB': lobby.result.scoreB,
+      },
+      { $set: { status: 'finished' } },
+    );
+    if (!cerrado) {
+      return res.status(409).json({ message: 'El resultado cambió o ya fue confirmado. Actualizá el lobby.' });
+    }
+    lobby.status = 'finished';
 
-    await applyRankedResult({
-      partidoId: match._id,
-      competenciaId: null, // Ranking Global Maestro (Nivel 1)
-      temporadaId: null,
-      modalidad: lobby.modalidad,
-      categoria: lobby.categoria,
-      result: winner,
-      afkPlayerIds: afkPlayers.map(id => id.toString()),
-      multiplier: multiplier
-    });
+    // El partido se crea sin finalizar, se cargan los equipos y recién ahí se finaliza: el hook de
+    // Partido aplica el ranking igual que en cualquier otro partido.
+    let match;
+    try {
+      match = await Partido.create({
+        modalidad: lobby.modalidad,
+        categoria: lobby.categoria,
+        fecha: lobby.scheduledDate,
+        creadoPor: lobby.host,
+        marcadorLocal: lobby.result.scoreA,
+        marcadorVisitante: lobby.result.scoreB,
+        // No tiene SetPartido: sin esto, el marcador se recalcularía a 0-0.
+        marcadorModificadoManualmente: true,
+        isRanked: true,
+        rankedMeta: {
+          modalidad: lobby.modalidad,
+          categoria: lobby.categoria,
+          teamColors: { local: 'rojo', visitante: 'azul' },
+          afkPlayers,
+          multiplicador: multiplier
+        }
+      });
+      await MatchTeam.create([
+        { partidoId: match._id, color: 'rojo', players: teamAPlayers },
+        { partidoId: match._id, color: 'azul', players: teamBPlayers }
+      ]);
+      match.estado = 'finalizado';
+      await match.save();
+      if (!match.rankedMeta.applied) throw new Error('No se pudo aplicar el ranking del partido');
+    } catch (err) {
+      // Nada a medias: se deshace todo y el lobby vuelve a quedar pendiente de confirmar.
+      if (match) {
+        await revertRankedResult(match._id.toString());
+        await MatchTeam.deleteMany({ partidoId: match._id });
+        await Partido.deleteOne({ _id: match._id });
+      }
+      await Lobby.updateOne({ _id: lobby._id }, { $set: { status: 'playing' } });
+      throw err;
+    }
 
     lobby.matchId = match._id;
     lobby.appliedMultiplier = multiplier;

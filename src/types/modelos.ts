@@ -93,6 +93,7 @@ export type Motivo = 'time_out' | 'revision' | 'otro';
 export type NotificacionApp = 'manager' | 'dt';
 export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta';
 export type Origen = 'inscripcion_web' | 'ranked' | 'partido' | 'manual';
+export type Outcome = 'win' | 'loss' | 'draw';
 export type ParticipacionTemporadaEstado = 'activo' | 'baja' | 'expulsado';
 export type PartidoCategoria = 'Masculino' | 'Femenino' | 'Mixto' | 'Libre';
 export type PartidoEstado = 'programado' | 'en_juego' | 'finalizado' | 'suspendido' | 'cancelado';
@@ -116,7 +117,7 @@ export type SetPartidoEstadoSet = 'en_juego' | 'finalizado';
 export type SetPartidoGanadorSet = 'local' | 'visitante' | 'empate' | 'pendiente';
 export type Slot = 'local' | 'visitante';
 export type SolicitudEdicionEstado = 'pendiente' | 'aceptado' | 'rechazado' | 'cancelado';
-export type SolicitudEdicionTipo = 'jugador-equipo-editar' | 'jugador-equipo-crear' | 'jugador-equipo-eliminar' | 'contratoEquipoCompetencia' | 'participacion-temporada-crear' | 'participacion-temporada-actualizar' | 'participacion-temporada-eliminar' | 'jugador-temporada-crear' | 'jugador-temporada-actualizar' | 'jugador-temporada-eliminar' | 'resultadoPartido' | 'editarPartidoCompetencia' | 'editarPartidoVideo' | 'resultadoSet' | 'estadisticasJugadorSet' | 'estadisticasJugadorPartido' | 'estadisticasEquipoPartido' | 'estadisticasEquipoSet' | 'estadisticas-set-propuesta' | 'estadisticas-partido-propuesta' | 'estadisticasJugadorSet-lote' | 'planilla-equipo-oficializacion' | 'usuario-crear-jugador' | 'usuario-crear-equipo' | 'usuario-crear-organizacion' | 'usuario-solicitar-admin-jugador' | 'usuario-solicitar-admin-equipo' | 'usuario-solicitar-admin-organizacion' | 'jugador-claim';
+export type SolicitudEdicionTipo = 'jugador-equipo-editar' | 'jugador-equipo-crear' | 'jugador-equipo-eliminar' | 'contratoEquipoCompetencia' | 'participacion-temporada-crear' | 'participacion-temporada-actualizar' | 'participacion-temporada-eliminar' | 'jugador-temporada-crear' | 'jugador-temporada-actualizar' | 'jugador-temporada-eliminar' | 'resultadoPartido' | 'editarPartidoCompetencia' | 'editarPartidoVideo' | 'resultadoSet' | 'estadisticasJugadorSet' | 'estadisticasJugadorPartido' | 'estadisticasEquipoPartido' | 'estadisticasEquipoSet' | 'estadisticas-set-propuesta' | 'estadisticas-partido-propuesta' | 'estadisticasJugadorSet-lote' | 'planilla-equipo-oficializacion' | 'usuario-crear-jugador' | 'usuario-crear-equipo' | 'usuario-crear-organizacion' | 'usuario-solicitar-admin-jugador' | 'usuario-solicitar-admin-equipo' | 'usuario-solicitar-admin-organizacion' | 'jugador-claim' | 'sede-reclamar';
 export type TargetRole = 'host' | 'rivalCaptain' | 'official';
 export type Team = 'A' | 'B' | 'none';
 export type TeamColor = 'rojo' | 'azul';
@@ -125,6 +126,7 @@ export type Tipo = 'inicio' | 'pausa' | 'reanuda' | 'ajuste' | 'cambio_tiempo';
 export type TipoTestMejorEs = 'mayor' | 'menor' | 'neutro';
 export type TokenUsuarioTipo = 'reset-password' | 'verificacion-email';
 export type Type = 'principal' | 'secundario' | 'linea';
+export type Usos = 'local' | 'jornadas' | 'eventos' | 'actividades';
 export type UsuarioProvider = 'firebase' | 'local';
 export type UsuarioRol = 'lector' | 'editor' | 'admin';
 export type Winner = 'A' | 'B' | 'empate';
@@ -926,6 +928,15 @@ export interface Partido {
     matchDuration: number;
     setDuration: number;
     suddenDeathLimit: number;
+    useSuddenDeath?: boolean;
+    autoPauseGlobal?: boolean;
+    enableCountdown?: boolean;
+    enableWhistle?: boolean;
+    voiceVolume?: number;
+    buzzerVolume?: number;
+    voiceRate?: number;
+    voiceIndex?: number;
+    multiplicador?: number;
     snapshot?: {
       players?: Array<{
     player?: Ref<Jugador>;
@@ -1098,6 +1109,29 @@ export interface PropuestaIngesta {
   updatedAt?: string;
 }
 
+export interface RatingPeriodo {
+  playerId: Ref<Jugador>;
+  competenciaId: Ref<Competencia> | null;
+  periodo: string;
+  modalidad?: string;
+  categoria?: string;
+  ratingInicial: number;
+  rating: number;
+  matchesPlayed: number;
+  wins: number;
+  losses: number;
+  draws: number;
+  lastDelta: number;
+  partidos?: Array<{
+    partidoId?: Ref<Partido>;
+    delta?: number;
+    outcome?: Outcome;
+    }>;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface ResultadoTest {
   equipo: Ref<Equipo>;
   jugador: Ref<Jugador>;
@@ -1121,6 +1155,13 @@ export interface Sede {
   };
   canchas?: Array<string>;
   organizacion: Ref<Organizacion> | null;
+  equipo: Ref<Equipo> | null;
+  compartidaCon: Array<{
+    tipo: 'equipo' | 'organizacion';
+    equipo: Ref<Equipo> | null;
+    organizacion: Ref<Organizacion> | null;
+    usos?: Array<Usos>;
+    }>;
   creadoPor: string;
   administradores?: Array<string>;
   _id: string;
