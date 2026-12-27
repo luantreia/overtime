@@ -30,6 +30,14 @@ export const origenesPermitidos = [
 
 const sinBarraFinal = (o) => String(o || '').trim().replace(/\/+$/, '');
 
+export const DOMINIO = 'overtimedodgeball.com';
+
+/** Sólo las apps publicadas en el dominio propio (ni localhost ni las direcciones de Vercel). */
+export const esDominioPropio = (origin) => {
+  const o = sinBarraFinal(origin);
+  return origenesPermitidos.includes(o) && (o === `https://${DOMINIO}` || o.endsWith(`.${DOMINIO}`));
+};
+
 export const esOrigenPermitido = (origin) => {
   const o = sinBarraFinal(origin);
   if (!o) return false;

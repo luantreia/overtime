@@ -91,6 +91,7 @@ try {
 }
 import usuariosRoutes from './src/routes/usuarios.js';
 import authRoutes from './src/routes/auth.js';
+import sesionRoutes from './src/routes/sesion.js';
 
 import equiposRoutes from './src/routes/Equipos/equipos.js';
 import equiposCompetenciaRoutes from './src/routes/Equipos/equiposCompetencia.js';
@@ -257,6 +258,8 @@ app.use(cors({
   allowedHeaders: 'Content-Type,Authorization',  // Encabezados permitidos
   // Sin esto el navegador oculta X-Request-Id en respuestas cross-origin (Vercel → Render).
   exposedHeaders: ['X-Request-Id'],
+  // Para la cookie de la sesión compartida (/api/sesion). El origen nunca es '*': sale de la allowlist.
+  credentials: true,
 }));
 
 app.use(express.json());
@@ -281,6 +284,7 @@ app.get('/api-docs.json', (req, res) => {
 
 // Rutas
 app.use('/api/auth', loginLimiter, authRoutes);
+app.use('/api/sesion', sesionRoutes);
 app.use('/api/usuarios', usuariosRoutes);
 
 app.use('/api/equipos', equiposRoutes);
