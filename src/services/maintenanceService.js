@@ -46,8 +46,35 @@ async function datosDePartido(partido) {
   };
 }
 
+// Un recálculo borra y rehace: dos a la vez sumarían los mismos partidos dos veces. El candado vive en
+// memoria: el servidor corre en una sola instancia, y si se reinicia el recálculo también se corta.
+let enCurso = null;
+let ultimo = null;
+
+/** Qué recálculo está corriendo y cómo terminó el último (null si el servidor se reinició). */
+export const estadoRecalculo = () => ({ enCurso, ultimo });
+
+const deAUno = (tipo, recalcular) => async (...args) => {
+  if (enCurso) {
+    throw Object.assign(new Error('Ya hay un recálculo del ranking en curso. Esperá a que termine.'), { status: 409 });
+  }
+  const inicio = new Date().toISOString();
+  enCurso = { tipo, inicio, revisados: 0, total: 0 };
+  try {
+    const data = await recalcular(...args);
+    ultimo = { tipo, inicio, ok: true, data };
+    return data;
+  } catch (err) {
+    ultimo = { tipo, inicio, ok: false };
+    throw err;
+  } finally {
+    enCurso = null;
+  }
+};
+
 async function reproducir(aplicar, filtro = {}) {
   const partidos = await partidosRanked(filtro);
+  enCurso.total = partidos.length;
   let totalProcessed = 0;
   let errores = 0;
   for (const partido of partidos) {
@@ -57,12 +84,13 @@ async function reproducir(aplicar, filtro = {}) {
       errores++;
       console.error(`[ranked] error reproduciendo el partido ${partido._id}:`, err.message);
     }
+    enCurso.revisados++;
   }
   return { totalProcessed, totalMatches: partidos.length, errores };
 }
 
 /** Borra el ranking global y lo rehace, en orden de fecha. No toca competencias ni temporadas. */
-export async function recalculateGlobalRanking() {
+export const recalculateGlobalRanking = deAUno('global', async () => {
   await PlayerRating.deleteMany({ competenciaId: null });
   await MatchPlayer.deleteMany({ competenciaId: null });
   return reproducir(async (_partido, { base, global }) => {
@@ -70,20 +98,20 @@ export async function recalculateGlobalRanking() {
     await applyRankedResult({ ...base, multiplier: global });
     return true;
   });
-}
+});
 
 /** Rehace todas las temporadas del ranking (cuartos), global y de cada competencia. */
-export async function recalcularPeriodos() {
+export const recalcularPeriodos = deAUno('temporadas', async () => {
   await RatingPeriodo.deleteMany({});
   return reproducir(async (partido, { base, competenciaId, global }) => {
     if (global !== null) await applyRankedPeriodo({ ...base, fecha: partido.fecha, multiplier: global });
     if (competenciaId) await applyRankedPeriodo({ ...base, competenciaId, fecha: partido.fecha });
     return true;
   });
-}
+});
 
 /** Rehace una sola temporada (cuarto) de una competencia. */
-export async function recalcularPeriodoDeCompetencia(nivel) {
+export const recalcularPeriodoDeCompetencia = deAUno('temporada-competencia', async (nivel) => {
   const { competenciaId, periodo, modalidad, categoria } = nivel;
   const { desde, hasta } = rangoDePeriodo(periodo);
   await RatingPeriodo.deleteMany({ competenciaId, periodo, modalidad, categoria });
@@ -93,4 +121,4 @@ export async function recalcularPeriodoDeCompetencia(nivel) {
     await applyRankedPeriodo({ ...base, competenciaId, fecha: partido.fecha });
     return true;
   }, { fecha: { $gte: desde, $lt: hasta } });
-}
+});

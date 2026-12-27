@@ -17,7 +17,7 @@ import { esPeriodoValido, periodoDeFecha, rangoDePeriodo, temporadaDePeriodo } f
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import MatchPlayer from '../models/Partido/MatchPlayer.js';
 import TimerManager from '../services/TimerManager.js';
-import { recalculateGlobalRanking, recalcularPeriodoDeCompetencia, recalcularPeriodos } from '../services/maintenanceService.js';
+import { estadoRecalculo, recalculateGlobalRanking, recalcularPeriodoDeCompetencia, recalcularPeriodos } from '../services/maintenanceService.js';
 import verificarToken from '../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
 import { hasCompetenciaPermission } from '../services/competenciaPermissionService.js';
@@ -132,6 +132,11 @@ async function validarCanchaDeSede(sedeId, cancha) {
   return null;
 }
 
+function responderErrorRecalculo(res, err) {
+  if (err.status !== 409) console.error('Error recalculando el ranking:', err);
+  res.status(err.status || 500).json({ ok: false, error: err.message, message: err.message });
+}
+
 /**
  * @swagger
  * /api/ranked/recalculate-global:
@@ -153,8 +158,7 @@ router.post('/recalculate-global', soloAdminGlobal, async (req, res) => {
       data: result
     });
   } catch (err) {
-    console.error('Error in recalculate-global:', err);
-    res.status(500).json({ error: err.message });
+    responderErrorRecalculo(res, err);
   }
 });
 
@@ -171,10 +175,20 @@ router.post('/recalculate-periods', soloAdminGlobal, async (req, res) => {
   try {
     res.json({ message: 'Rankings por cuarto recalculados.', data: await recalcularPeriodos() });
   } catch (err) {
-    console.error('Error in recalculate-periods:', err);
-    res.status(500).json({ error: err.message });
+    responderErrorRecalculo(res, err);
   }
 });
+
+/**
+ * @swagger
+ * /api/ranked/recalculate-status:
+ *   get:
+ *     summary: Recálculo del ranking en curso (con su avance) y resultado del último.
+ *     tags: [Ranked]
+ *     security:
+ *       - bearerAuth: []
+ */
+router.get('/recalculate-status', verificarToken, cargarRolDesdeBD, soloAdminGlobal, (req, res) => res.json(estadoRecalculo()));
 
 function ensureArray(arr) { return Array.isArray(arr) ? arr : []; }
 
@@ -1521,7 +1535,7 @@ router.post('/recalculate-scope', permisoRatingsBody, async (req, res) => {
 
     res.json({ ok: true, updatedCount, scope: query });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    responderErrorRecalculo(res, err);
   }
 });
 

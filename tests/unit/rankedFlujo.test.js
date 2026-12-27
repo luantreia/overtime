@@ -339,6 +339,35 @@ describe('cuartos', () => {
     expect((await pedir('post', '/ranked/recalculate-periods', ADMIN)).status).toBe(200);
     expect(await foto()).toEqual(antes);
   });
+
+  test('no deja correr dos recálculos a la vez, y se libera al terminar', async () => {
+    const comp = await crearCompetencia();
+    const { rojo } = await jugar(comp);
+    const respuestas = await Promise.all([
+      pedir('post', '/ranked/recalculate-periods', ADMIN),
+      pedir('post', '/ranked/recalculate-periods', ADMIN),
+      pedir('post', '/ranked/recalculate-global', ADMIN),
+      pedir('post', '/ranked/recalculate-scope', 'org', { competenciaId: comp.id, temporadaId: '2027-Q1', ...SCOPE }),
+    ]);
+    expect(respuestas.map((r) => r.status).sort()).toEqual([200, 409, 409, 409]);
+    expect(respuestas.find((r) => r.status === 409).body.message).toMatch(/en curso/);
+    expect((await pedir('get', '/ranked/recalculate-status', 'org')).status).toBe(403);
+
+    expect((await pedir('post', '/ranked/recalculate-periods', ADMIN)).status).toBe(200);
+    expect((await M.RatingPeriodo.findOne({ playerId: rojo[0], competenciaId: comp.id }).lean()).matchesPlayed).toBe(1);
+    expect((await pedir('get', '/ranked/recalculate-status', ADMIN)).body).toMatchObject({
+      enCurso: null, ultimo: { tipo: 'temporadas', ok: true, data: { totalMatches: 1, totalProcessed: 1, errores: 0 } },
+    });
+  });
+
+  test('si un recálculo falla, el siguiente puede correr', async () => {
+    const falla = jest.spyOn(M.RatingPeriodo, 'deleteMany').mockRejectedValueOnce(new Error('sin conexión'));
+    const consola = jest.spyOn(console, 'error').mockImplementation(() => {});
+    expect((await pedir('post', '/ranked/recalculate-periods', ADMIN)).status).toBe(500);
+    falla.mockRestore();
+    consola.mockRestore();
+    expect((await pedir('post', '/ranked/recalculate-periods', ADMIN)).status).toBe(200);
+  });
 });
 
 describe('La Plaza', () => {
