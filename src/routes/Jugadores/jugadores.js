@@ -1682,7 +1682,12 @@ router.post('/invitaciones/:token/claim', async (req, res) => {
 router.delete('/:id', verificarToken, esAdminDeEntidad(Jugador, 'jugador'), async (req, res) => {
   try {
     const jugador = req.jugador; // Cargado por esAdminDeEntidad
+    // Borrarlo dejaría sus partidos y su puesto en los rankings a nombre de nadie.
+    if (await MatchPlayer.exists({ playerId: jugador._id, delta: { $ne: null } })) {
+      return res.status(409).json({ message: 'Este jugador tiene partidos ranked y no se puede eliminar. Si está duplicado, pedí que lo unan con el otro perfil.' });
+    }
     await jugador.deleteOne();   // ✅ Esto dispara el pre('remove')
+    await PlayerRating.deleteMany({ playerId: jugador._id }); // filas sin partidos
     res.status(200).json({ message: 'Jugador eliminado correctamente' });
   } catch (error) {
     res.status(500).json({ message: 'Error al eliminar jugador' });

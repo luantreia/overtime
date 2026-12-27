@@ -40,6 +40,7 @@ beforeAll(async () => {
   app.use(express.json());
   app.use('/ranked', await cargar('routes/ranked.js'));
   app.use('/partidos', await cargar('routes/partidos.js'));
+  app.use('/jugadores', await cargar('routes/Jugadores/jugadores.js'));
   app.use('/plaza', await cargar('routes/Plaza/plaza.js'));
   await Promise.all(Object.values(M).map((m) => m.syncIndexes()));
 }, 60000);
@@ -86,8 +87,12 @@ async function crearCompetencia({ duenio = 'org', verificada = true, rankedEnabl
   return { id: String(_id), temporadaId: String(temporada._id) };
 }
 
+const crearJugadores = (ids) => mongoose.model('Jugador').collection.bulkWrite(ids.map((_id) => ({
+  updateOne: { filter: { _id }, update: { $setOnInsert: { nombre: `J${String(_id).slice(-4)}`, creadoPor: 'org' } }, upsert: true },
+})));
 const sets = (...ganadores) => ganadores.map((winner, i) => ({ winner, time: (i + 1) * 60000 }));
 async function jugar(comp, { ganadores = ['local'], rojo = [oid(), oid()], azul = [oid(), oid()], fecha = '2027-02-10T18:00:00Z', ...extra } = {}) {
+  await crearJugadores([...rojo, ...azul]);
   const alta = await pedir('post', '/ranked/match', 'org', {
     competenciaId: comp.id, temporadaId: comp.temporadaId, ...SCOPE, fecha, rojoPlayers: rojo, azulPlayers: azul,
   });
@@ -390,6 +395,7 @@ describe('temporadas anteriores a los cuartos', () => {
   const cerrar = async (comp, extra = {}) => {
     const temporadaId = (await M.Temporada.create({ competencia: comp.id, nombre: 'Temporada 4', fechaInicio: '2026-10-02T03:00:00Z', creadoPor: 'org' }))._id;
     const [rojo, azul] = [[oid()], [oid()]];
+    await crearJugadores([...rojo, ...azul]);
     const scope = { competenciaId: comp.id, temporadaId, matchesPlayed: 9, ...SCOPE };
     await M.PlayerRating.create([{ playerId: rojo[0], rating: 1700, wins: 9, ...scope }, { playerId: azul[0], rating: 1400, losses: 9, ...scope }]);
     return { temporadaId, rojo, azul, ...extra };
@@ -487,6 +493,27 @@ describe('temporadas anteriores a los cuartos', () => {
     await jugar(comp, { rojo, azul, fecha: '2027-01-01T01:00:00Z' }); // 31 de diciembre a las 22 en Argentina
     expect((await tabla(comp))[0][1]).toBeGreaterThan(antes[0][1]);
   });
+});
+
+test('un jugador que ya no existe no aparece ni ocupa un puesto, y uno con partidos ranked no se puede borrar', async () => {
+  const comp = await crearCompetencia();
+  const [rojo, azul] = [[oid()], [oid()]];
+  await jugar(comp, { rojo, azul });
+  const Jugador = mongoose.model('Jugador');
+  await Jugador.collection.updateOne({ _id: azul[0] }, { $set: { nombre: 'Azul' } });
+  await Jugador.collection.deleteOne({ _id: rojo[0] }); // ganó, pero ya no existe
+  for (const donde of ['', '&season=2027-Q1', `&competition=${comp.id}`]) {
+    const filtro = `modalidad=Foam&categoria=Libre${donde}`;
+    const { items } = (await request(app).get(`/ranked/leaderboard?${filtro}`)).body;
+    expect(items.map((i) => i.playerName)).toEqual(['Azul']);
+    expect((await request(app).get(`/ranked/players/${azul[0]}/rank-context?${filtro}`)).body.rank).toBe(1);
+  }
+  expect((await pedir('delete', `/jugadores/${azul[0]}`, ADMIN)).status).toBe(409);
+  const nuevo = oid();
+  await Jugador.collection.insertOne({ _id: nuevo, nombre: 'Sin partidos', creadoPor: 'org' });
+  await M.PlayerRating.create({ playerId: nuevo, ...SCOPE });
+  expect((await pedir('delete', `/jugadores/${nuevo}`, ADMIN)).status).toBe(200);
+  expect(await rating(nuevo)).toBeNull();
 });
 
 describe('La Plaza', () => {

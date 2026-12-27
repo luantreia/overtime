@@ -77,6 +77,14 @@ async function nivelDe(season, competenciaId) {
     : { Modelo: RatingPeriodo, filtro: { periodo: season }, periodo: season };
 }
 
+/** Agrega al filtro que el jugador exista: los borrados dejaban filas "Desconocido" ocupando un puesto. */
+async function soloJugadoresExistentes(Modelo, filtro) {
+  const ids = await Modelo.distinct('playerId', filtro);
+  const existentes = new Set((await Jugador.distinct('_id', { _id: { $in: ids } })).map(String));
+  const borrados = ids.filter((id) => !existentes.has(String(id)));
+  return borrados.length ? { ...filtro, playerId: { $nin: borrados } } : filtro;
+}
+
 /** Lo mismo para modificarla: rechaza (409) las temporadas terminadas. */
 async function nivelEditable(season, competenciaId) {
   const nivel = await nivelDe(season, competenciaId);
@@ -924,6 +932,8 @@ router.get('/players/:playerId/rank-context', async (req, res) => {
     if (modalidad) q.modalidad = normalizeEnum(modalidad);
     if (categoria) q.categoria = normalizeEnum(categoria);
 
+    Object.assign(q, await soloJugadoresExistentes(Modelo, q));
+
     // Get the player's rating first
     const playerRating = await Modelo.findOne({ ...q, playerId })
       .select('-partidos')
@@ -1183,7 +1193,7 @@ router.get('/leaderboard', async (req, res) => {
     if (modalidad) q.modalidad = normalizeEnum(modalidad);
     if (categoria) q.categoria = normalizeEnum(categoria);
 
-    const items = await Modelo.find(q)
+    const items = await Modelo.find(await soloJugadoresExistentes(Modelo, q))
       .select('-partidos')
       .where('matchesPlayed').gte(Number(minMatches))
       .sort({ rating: -1 })
