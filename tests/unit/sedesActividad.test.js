@@ -32,9 +32,13 @@ it('muestra el horario de lo abierto y de lo cerrado sólo que existe', async ()
   await r({ nombre: 'Terminado', tipo: 'entrenamiento', equipo, ubicacion: 'Club Besada', hasta: '2020-01-01' });
   await r({ nombre: 'Liga', sede: tesei, abiertoA: 'solo_competencia', horaInicio: '18:45' });
 
+  const lobos = (await (await cargar('models/Equipo/Equipo.js')).collection.insertOne({ nombre: 'Pumas' })).insertedId;
+  await r({ nombre: 'Entrenamiento', tipo: 'entrenamiento', equipo: lobos, abierto: true, sede: besada, horaInicio: '20:30' });
+
   const res = await request(app).get('/sedes/actividad').expect(200);
   const por = Object.fromEntries(res.body.map((s) => [s.sede, s]));
-  expect(Object.keys(por).sort()).toEqual([moran, lynch, tesei].sort());
+  expect(Object.keys(por).sort()).toEqual([moran, lynch, tesei, besada].sort());
+  expect(por[besada]).toMatchObject({ cerrada: false, abiertas: [{ nombre: 'Entrenamiento de Pumas', horaInicio: '20:30' }] });
   expect(por[moran]).toMatchObject({ cerrada: false, abiertas: [{ nombre: 'LoD', diaSemana: 'viernes', horaInicio: '23:00', horaFin: '00:30' }] });
   expect(por[lynch]).toEqual({ sede: lynch, abiertas: [], cerrada: true });
   expect(por[tesei]).toEqual({ sede: tesei, abiertas: [], cerrada: true });

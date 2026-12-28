@@ -140,9 +140,19 @@ export function sugerirSede(texto, sedes) {
   return null;
 }
 
+/** Reconoce una sede por cómo la escribieron: nombre exacto o, si no, la única que coincide. */
+const buscadorDeSede = (sedes) => {
+  const porNombre = new Map(sedes.map((s) => [s.nombre.trim().toLowerCase(), String(s._id)]));
+  return (texto) => porNombre.get(String(texto ?? '').trim().toLowerCase()) ?? sugerirSede(texto, sedes);
+};
+export const sedePorTexto = async (texto) => buscadorDeSede(await Sede.find().select('nombre direccion').lean())(texto);
+
+/** Cómo se llama hacia afuera una actividad recurrente: las de un equipo dicen de quién son. */
+export const nombrePublico = (r) => (r.equipo?.nombre ? `Entrenamiento de ${r.equipo.nombre}` : r.nombre);
+
 /**
  * Qué pasa todas las semanas en cada sede, para mostrar en Public sin sesión:
- *  - `abiertas`: actividades públicas a las que puede ir cualquiera (o anotarse), con su horario;
+ *  - `abiertas`: actividades públicas y entrenamientos que el equipo abrió a gente nueva, con su horario;
  *  - `cerrada`: hay algo fijo pero no es abierto (entrena un equipo, o es sólo para una competencia).
  *    De eso no sale nada más: ni qué equipo, ni qué día, ni a qué hora.
  */
@@ -152,13 +162,12 @@ export async function actividadPorSede(ahora = new Date()) {
     ActividadRecurrente.find({
       activa: true,
       $or: [{ equipo: { $ne: null } }, { equipo: null, visibilidadPublica: { $ne: false } }],
-    }).select('nombre tipo sede ubicacion equipo hasta diaSemana horaInicio horaFin abiertoA').lean(),
+    }).select('nombre tipo sede ubicacion equipo abierto hasta diaSemana horaInicio horaFin abiertoA').populate('equipo', 'nombre').lean(),
     Sede.find().select('nombre direccion').lean(),
   ]);
-  const porNombre = new Map(sedes.map((s) => [s.nombre.trim().toLowerCase(), String(s._id)]));
+  const porTexto = buscadorDeSede(sedes);
   // Los horarios de entrenamiento guardan el lugar como texto.
-  const sedeDe = (r) =>
-    r.sede ? String(r.sede) : porNombre.get((r.ubicacion ?? '').trim().toLowerCase()) ?? sugerirSede(r.ubicacion, sedes);
+  const sedeDe = (r) => (r.sede ? String(r.sede) : porTexto(r.ubicacion));
 
   const resultado = new Map();
   for (const r of recurrentes) {
@@ -166,10 +175,10 @@ export async function actividadPorSede(ahora = new Date()) {
     if (!sede || (r.hasta && r.hasta < hoy)) continue;
     if (!resultado.has(sede)) resultado.set(sede, { sede, abiertas: [], cerrada: false });
     const actual = resultado.get(sede);
-    if (r.equipo || r.abiertoA === 'solo_competencia') actual.cerrada = true;
+    if (r.tipo === 'entrenamiento' ? !r.abierto : r.abiertoA === 'solo_competencia') actual.cerrada = true;
     else {
-      const { _id, nombre, tipo, diaSemana, horaInicio, horaFin, abiertoA } = r;
-      actual.abiertas.push({ _id, nombre, tipo, diaSemana, horaInicio, horaFin, abiertoA });
+      const { _id, tipo, diaSemana, horaInicio, horaFin, abiertoA } = r;
+      actual.abiertas.push({ _id, nombre: nombrePublico(r), tipo, diaSemana, horaInicio, horaFin, abiertoA });
     }
   }
   return [...resultado.values()];

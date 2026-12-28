@@ -175,6 +175,7 @@ export interface ActividadRecurrente {
   ubicacion: string;
   organizacion: Ref<Organizacion> | null;
   equipo: Ref<Equipo> | null;
+  abierto: boolean;
   tipoEntrenamiento: ActividadRecurrenteTipoEntrenamiento;
   zonaHoraria: string | null;
   desde: string | null;

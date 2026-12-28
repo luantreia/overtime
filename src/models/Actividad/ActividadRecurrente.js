@@ -17,9 +17,10 @@ const actividadRecurrenteSchema = new Schema({
   ubicacion: { type: String, trim: true, default: '' },
   organizacion: { type: Schema.Types.ObjectId, ref: 'Organizacion', default: null },
 
-  // Horario fijo de entrenamiento de un equipo: siempre oculto, lo ven sólo sus jugadores y su staff
-  // (se maneja por /api/entrenamientos/horarios). Genera Entrenamientos, no Actividades.
+  // Horario fijo de entrenamiento de un equipo: lo ven sólo sus jugadores y su staff, salvo que el
+  // equipo lo marque `abierto` a gente nueva (se maneja por /api/entrenamientos/horarios). Genera Entrenamientos, no Actividades.
   equipo: { type: Schema.Types.ObjectId, ref: 'Equipo', default: null, index: true },
+  abierto: { type: Boolean, default: false },
   tipoEntrenamiento: {
     type: String,
     enum: ['general', 'fisico', 'tactico', 'tecnico', 'amistoso_interno', 'otro'],
@@ -53,8 +54,9 @@ const actividadRecurrenteSchema = new Schema({
   administradores: [{ type: String, ref: 'Usuario' }],
 }, { timestamps: true });
 
-actividadRecurrenteSchema.pre('validate', function ocultarLasDeEquipo(next) {
-  if (this.equipo) this.visibilidadPublica = false;
+actividadRecurrenteSchema.pre('validate', function visibilidadDeEquipo(next) {
+  if (this.equipo) this.visibilidadPublica = this.abierto === true;
+  else this.abierto = false;
   next();
 });
 

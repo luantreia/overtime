@@ -11,6 +11,7 @@ import Jugador from '../../models/Jugador/Jugador.js';
 import ActividadRecurrente from '../../models/Actividad/ActividadRecurrente.js';
 import { vigenteEn } from '../../services/jugadoresElegiblesService.js';
 import { plantelVigenteEn } from '../../services/plantelService.js';
+import { sedePorTexto } from '../../services/sedesService.js';
 import { aplicarCambioDeHorario, generarEntrenamientos, generarSinFallar, terminarHorario } from '../../services/horariosEntrenamientoService.js';
 import { DIAS_SEMANA, diaEnZona, esDia, esHora, esZona, ZONA_POR_DEFECTO } from '../../utils/horarioSemanal.js';
 import { avisarSinBloquear, crear as crearAviso, usuariosDeJugadores, adminsDelEquipo } from '../../services/notificacionService.js';
@@ -249,6 +250,7 @@ const vistaHorario = (h) => ({
   horaInicio: h.horaInicio,
   horaFin: h.horaFin,
   lugar: h.ubicacion || '',
+  abierto: h.abierto === true,
   tipo: h.tipoEntrenamiento,
   desde: h.desde,
   hasta: h.hasta,
@@ -263,6 +265,7 @@ const errorDeHorario = (h) => {
   if (h.desde && !esDia(h.desde)) return 'La fecha de inicio no es válida';
   if (h.hasta && !esDia(h.hasta)) return 'La fecha de fin no es válida';
   if (h.desde && h.hasta && h.hasta < h.desde) return 'La fecha de fin es anterior a la de inicio';
+  if (h.abierto && !h.sede) return 'Para abrirlo a gente nueva, elegí en «Dónde» una de las sedes de la lista';
   return null;
 };
 
@@ -293,7 +296,8 @@ router.get('/horarios', verificarToken, cargarRolDesdeBD, permisoPorEquipoEnQuer
 
 router.post('/horarios', verificarToken, cargarRolDesdeBD, permisoPorEquipoEnQuery('trainings.manage'), async (req, res) => {
   try {
-    const { dias, horaInicio, horaFin, lugar, tipo, desde, hasta, zonaHoraria } = req.body ?? {};
+    const { dias, horaInicio, horaFin, lugar, tipo, desde, hasta, zonaHoraria, abierto } = req.body ?? {};
+    const sede = await sedePorTexto(lugar);
     const zona = esZona(zonaHoraria) ? zonaHoraria : ZONA_POR_DEFECTO;
     const nuevos = [...new Set(Array.isArray(dias) ? dias : [])].map((diaSemana) => ({
       nombre: 'Entrenamiento',
@@ -303,11 +307,12 @@ router.post('/horarios', verificarToken, cargarRolDesdeBD, permisoPorEquipoEnQue
       horaInicio,
       horaFin,
       ubicacion: typeof lugar === 'string' ? lugar : '',
+      sede,
+      abierto: abierto === true,
       tipoEntrenamiento: tipo || 'general',
       zonaHoraria: zona,
       desde: desde || diaEnZona(new Date(), zona),
       hasta: hasta || null,
-      visibilidadPublica: false,
       permiteEspectadores: false,
       creadoPor: req.user.uid,
     }));
@@ -334,13 +339,15 @@ router.put('/horarios/:id', validarObjectId, verificarToken, cargarRolDesdeBD, p
   try {
     const { horario } = req;
     const antes = { diaSemana: horario.diaSemana, horaInicio: horario.horaInicio, ubicacion: horario.ubicacion };
-    const { diaSemana, horaInicio, horaFin, lugar, tipo, hasta } = req.body ?? {};
+    const { diaSemana, horaInicio, horaFin, lugar, tipo, hasta, abierto } = req.body ?? {};
     if (diaSemana !== undefined) horario.diaSemana = diaSemana;
     if (horaInicio !== undefined) horario.horaInicio = horaInicio;
     if (horaFin !== undefined) horario.horaFin = horaFin;
     if (lugar !== undefined) horario.ubicacion = lugar;
     if (tipo !== undefined) horario.tipoEntrenamiento = tipo;
     if (hasta !== undefined) horario.hasta = hasta || null;
+    if (abierto !== undefined) horario.abierto = abierto === true;
+    if (lugar !== undefined || abierto) horario.sede = await sedePorTexto(horario.ubicacion);
     const error = errorDeHorario(horario);
     if (error) return res.status(400).json({ error });
 

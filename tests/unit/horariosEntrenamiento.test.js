@@ -160,3 +160,48 @@ describe('sólo para el equipo', () => {
     expect([await cuantas('ajeno'), await cuantas('jefa'), await cuantas('super:admin')]).toEqual([0, 1, 1]);
   });
 });
+
+describe('abierto a gente nueva', () => {
+  let Sede;
+  const publicas = async () => (await pedir('get', '/recurrentes/publicas', 'ajeno')).body;
+  beforeAll(async () => { Sede = await cargar('models/Sede/Sede.js'); });
+  beforeEach(async () => {
+    await Sede.deleteMany({});
+    await Sede.create({ nombre: 'Club Lynch', creadoPor: 'x' });
+  });
+
+  it('sólo se puede abrir en una sede registrada', async () => {
+    const mal = await crear({ abierto: true, lugar: 'La plaza' });
+    expect(mal.status).toBe(400);
+    expect(mal.body.error).toMatch(/sedes de la lista/);
+    expect(await M.Recurrente.countDocuments()).toBe(0);
+  });
+
+  it('se ve afuera con el nombre del equipo, y al cerrarlo deja de verse', async () => {
+    const { body } = await crear({ abierto: true, lugar: 'club lynch', dias: ['martes'] });
+    const [r] = await publicas();
+    expect(r).toMatchObject({ nombre: 'Entrenamiento de Lobos', diaSemana: 'martes', horaInicio: '20:00', equipo: { nombre: 'Lobos' } });
+    expect(r.creadoPor).toBeUndefined();
+    expect((await pedir('get', '/recurrentes', 'root:admin')).body).toHaveLength(1);
+    expect((await pedir('put', `/recurrentes/${r._id}`, 'root:admin', { nombre: 'X' })).status).toBe(404);
+
+    await pedir('put', `/entrenamientos/horarios/${body.horarios[0]._id}`, 'dt', { abierto: false });
+    expect(await publicas()).toEqual([]);
+    expect((await M.Recurrente.findOne().lean()).visibilidadPublica).toBe(false);
+  });
+
+  it('mudarlo a un lugar sin registrar pide cerrarlo antes', async () => {
+    const { body } = await crear({ abierto: true, lugar: 'Club Lynch', dias: ['martes'] });
+    const ruta = `/entrenamientos/horarios/${body.horarios[0]._id}`;
+    expect((await pedir('put', ruta, 'dt', { lugar: 'La plaza' })).status).toBe(400);
+    expect((await pedir('put', ruta, 'dt', { lugar: 'La plaza', abierto: false })).status).toBe(200);
+  });
+
+  it('avisa los días suspendidos o cambiados, para no mandar gente en vano', async () => {
+    await crear({ abierto: true, lugar: 'Club Lynch', dias: ['martes'] });
+    const [primero, segundo] = await M.Entrenamiento.find().sort({ fecha: 1 }).lean();
+    await M.Entrenamiento.updateOne({ _id: primero._id }, { estado: 'cancelado' });
+    await M.Entrenamiento.updateOne({ _id: segundo._id }, { modificado: true });
+    expect((await publicas())[0].excepciones.sort()).toEqual([primero.diaOriginal, segundo.diaOriginal].sort());
+  });
+});

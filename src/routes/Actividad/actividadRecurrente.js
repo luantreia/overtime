@@ -1,12 +1,17 @@
 import express from 'express';
 import ActividadRecurrente from '../../models/Actividad/ActividadRecurrente.js';
+import Entrenamiento from '../../models/Equipo/Entrenamiento.js';
+import { nombrePublico } from '../../services/sedesService.js';
+import { diaEnZona, ZONA_POR_DEFECTO } from '../../utils/horarioSemanal.js';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
 
 const router = express.Router();
 
-// Los horarios de entrenamiento de un equipo van por /api/entrenamientos/horarios, nunca por acá.
+// Los horarios de entrenamiento de un equipo se crean y se cambian por /api/entrenamientos/horarios,
+// nunca por acá. Los que el equipo abrió a gente nueva se pueden ver.
+const DEL_EQUIPO_ABIERTOS = { equipo: { $ne: null }, abierto: true };
 // Lo oculto lo ve sólo quien lo administra.
 const visiblePara = (user) => ({
   equipo: null,
@@ -43,10 +48,10 @@ const visiblePara = (user) => ({
  */
 router.get('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
-    const filtro = visiblePara(req.user);
+    const filtro = req.user.rol === 'admin' ? { $or: [{ equipo: null }, DEL_EQUIPO_ABIERTOS] } : visiblePara(req.user);
     if (req.query.sede) filtro.sede = req.query.sede;
-    const plantillas = await ActividadRecurrente.find(filtro).lean();
-    res.json(plantillas);
+    const plantillas = await ActividadRecurrente.find(filtro).populate('equipo', 'nombre').lean();
+    res.json(plantillas.map((p) => ({ ...p, nombre: nombrePublico(p) })));
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener plantillas' });
   }
@@ -55,18 +60,34 @@ router.get('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
 /**
  * GET /api/actividades-recurrentes/publicas?sede=<id>&organizacion=<id>
  * Sin sesión: lo que ve cualquiera en Public (ej. la página de una sede). Sólo las marcadas como
- * públicas y sin datos internos (creadores, administradores). Va antes de '/:id'.
+ * públicas, los entrenamientos que un equipo abrió a gente nueva, y sin datos internos (creadores,
+ * administradores). En los entrenamientos, `excepciones` trae los días en que no se entrena o que
+ * cambiaron: ese día no hay que mostrar el horario de siempre. Va antes de '/:id'.
  */
 router.get('/publicas', async (req, res) => {
   try {
-    const filtro = { equipo: null, visibilidadPublica: { $ne: false } };
+    const hoy = diaEnZona(new Date(), ZONA_POR_DEFECTO);
+    const filtro = {
+      activa: { $ne: false },
+      visibilidadPublica: { $ne: false },
+      $and: [{ $or: [{ equipo: null }, DEL_EQUIPO_ABIERTOS] }, { $or: [{ hasta: null }, { hasta: { $gte: hoy } }] }],
+    };
     if (req.query.sede) filtro.sede = req.query.sede;
     if (req.query.organizacion) filtro.organizacion = req.query.organizacion;
     const plantillas = await ActividadRecurrente.find(filtro)
-      .select('-creadoPor -administradores')
+      .select('-creadoPor -administradores -tipoEntrenamiento -zonaHoraria')
+      .populate('equipo', 'nombre escudo')
       .sort({ diaSemana: 1, horaInicio: 1 })
       .lean();
-    res.json(plantillas);
+    const cambiados = await Entrenamiento.find({
+      origenRecurrente: { $in: plantillas.filter((p) => p.equipo).map((p) => p._id) },
+      $or: [{ estado: 'cancelado' }, { modificado: true }],
+    }).select('origenRecurrente diaOriginal').lean();
+    res.json(plantillas.map((p) => ({
+      ...p,
+      nombre: nombrePublico(p),
+      excepciones: [...(p.excepciones ?? []), ...cambiados.filter((c) => String(c.origenRecurrente) === String(p._id)).map((c) => c.diaOriginal)],
+    })));
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener actividades recurrentes' });
   }
