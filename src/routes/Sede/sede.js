@@ -7,7 +7,7 @@ import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import soloAdmin from '../../middleware/soloAdmin.js';
-import { usoDeSede, usoDeSedes, unirSedes, textosSinVincular, vincularTexto } from '../../services/sedesService.js';
+import { actividadPorSede, usoDeSede, usoDeSedes, unirSedes, textosSinVincular, vincularTexto } from '../../services/sedesService.js';
 
 const router = express.Router();
 
@@ -73,6 +73,15 @@ const responderError = (res, error, mensaje) => {
   if (!error.status) console.error(mensaje, error);
   res.status(error.status || 500).json({ error: error.status ? error.message : mensaje });
 };
+
+/** GET /api/sedes/actividad — qué sedes tienen algo fijo, abierto (con horario) o cerrado. Sin sesión. Va antes de '/:id'. */
+router.get('/actividad', async (req, res) => {
+  try {
+    res.json(await actividadPorSede());
+  } catch (error) {
+    responderError(res, error, 'Error al obtener la actividad de las sedes');
+  }
+});
 
 /** GET /api/sedes/uso — cuántos partidos, actividades y entrenamientos tiene cada sede (admin de Overtime). */
 router.get('/uso', verificarToken, cargarRolDesdeBD, soloAdmin, async (req, res) => {

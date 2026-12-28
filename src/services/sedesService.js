@@ -5,6 +5,7 @@ import Actividad from '../models/Actividad/Actividad.js';
 import ActividadRecurrente from '../models/Actividad/ActividadRecurrente.js';
 import Entrenamiento from '../models/Equipo/Entrenamiento.js';
 import SolicitudEdicion from '../models/SolicitudEdicion.js';
+import { diaEnZona, ZONA_POR_DEFECTO } from '../utils/horarioSemanal.js';
 
 /** Todo lo que apunta a una sede. Si se suma un modelo con `sede`, va acá: lo usan el conteo, unir y eliminar. */
 const USAN_SEDE = {
@@ -137,6 +138,41 @@ export function sugerirSede(texto, sedes) {
     if (hay.length > 1) return null;
   }
   return null;
+}
+
+/**
+ * Qué pasa todas las semanas en cada sede, para mostrar en Public sin sesión:
+ *  - `abiertas`: actividades públicas a las que puede ir cualquiera (o anotarse), con su horario;
+ *  - `cerrada`: hay algo fijo pero no es abierto (entrena un equipo, o es sólo para una competencia).
+ *    De eso no sale nada más: ni qué equipo, ni qué día, ni a qué hora.
+ */
+export async function actividadPorSede(ahora = new Date()) {
+  const hoy = diaEnZona(ahora, ZONA_POR_DEFECTO);
+  const [recurrentes, sedes] = await Promise.all([
+    ActividadRecurrente.find({
+      activa: true,
+      $or: [{ equipo: { $ne: null } }, { equipo: null, visibilidadPublica: { $ne: false } }],
+    }).select('nombre tipo sede ubicacion equipo hasta diaSemana horaInicio horaFin abiertoA').lean(),
+    Sede.find().select('nombre direccion').lean(),
+  ]);
+  const porNombre = new Map(sedes.map((s) => [s.nombre.trim().toLowerCase(), String(s._id)]));
+  // Los horarios de entrenamiento guardan el lugar como texto.
+  const sedeDe = (r) =>
+    r.sede ? String(r.sede) : porNombre.get((r.ubicacion ?? '').trim().toLowerCase()) ?? sugerirSede(r.ubicacion, sedes);
+
+  const resultado = new Map();
+  for (const r of recurrentes) {
+    const sede = sedeDe(r);
+    if (!sede || (r.hasta && r.hasta < hoy)) continue;
+    if (!resultado.has(sede)) resultado.set(sede, { sede, abiertas: [], cerrada: false });
+    const actual = resultado.get(sede);
+    if (r.equipo || r.abiertoA === 'solo_competencia') actual.cerrada = true;
+    else {
+      const { _id, nombre, tipo, diaSemana, horaInicio, horaFin, abiertoA } = r;
+      actual.abiertas.push({ _id, nombre, tipo, diaSemana, horaInicio, horaFin, abiertoA });
+    }
+  }
+  return [...resultado.values()];
 }
 
 /** Textos de sede de los partidos sin vincular, agrupados, con la sede sugerida para cada uno. */
