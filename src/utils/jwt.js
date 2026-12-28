@@ -43,7 +43,11 @@ export function signRefreshToken(user) {
 }
 
 export function verifyAccessToken(token) {
-  return jwt.verify(token, ACCESS_SECRET);
+  const decoded = jwt.verify(token, ACCESS_SECRET);
+  // Sin JWT_REFRESH_SECRET los dos tokens se firman con la misma clave: sin este chequeo, un
+  // refresh token servía como access token.
+  if (decoded.type === 'refresh') throw new jwt.JsonWebTokenError('Se esperaba un access token');
+  return decoded;
 }
 
 export function verifyRefreshToken(token) {

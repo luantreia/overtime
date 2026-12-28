@@ -9,6 +9,7 @@ import { signAccessToken, signRefreshToken, verifyRefreshToken } from '../utils/
 import mongoose from 'mongoose';
 import { validateUserCreation, handleValidationErrors } from '../validators/userValidator.js';
 import { enviarMailResetPassword, enviarMailVerificacion } from '../services/mailService.js';
+import { crearLimiteOlvidePassword } from '../middleware/limiteOlvidePassword.js';
 import { validatePassword } from '../validators/userValidator.js';
 
 const router = express.Router();
@@ -36,7 +37,7 @@ async function emitirToken(usuarioId, tipo, ttlMs) {
   return rawToken;
 }
 
-async function consumirToken(rawToken, tipo) {
+async function buscarTokenVigente(rawToken, tipo) {
   if (!rawToken || typeof rawToken !== 'string') return null;
 
   const registro = await TokenUsuario.findOne({
@@ -49,6 +50,20 @@ async function consumirToken(rawToken, tipo) {
   if (registro.expiresAt.getTime() < Date.now()) return null;
 
   return registro;
+}
+
+/**
+ * Busca el token y lo marca usado en una sola operación: de dos pedidos simultáneos con el
+ * mismo link, sólo uno lo obtiene.
+ */
+async function consumirToken(rawToken, tipo) {
+  if (!rawToken || typeof rawToken !== 'string') return null;
+
+  const ahora = new Date();
+  return TokenUsuario.findOneAndUpdate(
+    { tokenHash: hashToken(rawToken), tipo, usedAt: null, expiresAt: { $gt: ahora } },
+    { $set: { usedAt: ahora } },
+  );
 }
 
 /**
@@ -215,6 +230,9 @@ router.post('/login', async (req, res) => {
     if (!email || !password) {
       return res.status(400).json({ error: 'email y password son requeridos' });
     }
+    if (typeof email !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Email o contraseña inválidos' });
+    }
 
     const user = await Usuario.findOne({ email, provider: 'local' }).select('+passwordHash');
     if (!user || !user.passwordHash) {
@@ -317,9 +335,11 @@ router.post('/refresh', async (req, res) => {
  *       200:
  *         description: Si el email existe, se envió el link. La respuesta es siempre la misma.
  *       400:
- *         description: Falta el email
+ *         description: Falta el email o no es texto
+ *       429:
+ *         description: Demasiados pedidos para ese email o desde esa IP
  */
-router.post('/olvide-password', async (req, res) => {
+router.post('/olvide-password', ...crearLimiteOlvidePassword(), async (req, res) => {
   // Respuesta única para no revelar qué emails están registrados.
   const respuestaGenerica = {
     message: 'Si ese email está registrado, te mandamos un link para restablecer la contraseña.',
@@ -329,6 +349,9 @@ router.post('/olvide-password', async (req, res) => {
     const { email } = req.body || {};
     if (!email) {
       return res.status(400).json({ error: 'email es requerido' });
+    }
+    if (typeof email !== 'string') {
+      return res.status(400).json({ error: 'Email inválido' });
     }
 
     const user = await Usuario.findOne({ email, provider: 'local' });
@@ -397,9 +420,6 @@ router.post('/reset-password', async (req, res) => {
     user.passwordHash = await bcrypt.hash(password, 10);
     await user.save();
 
-    registro.usedAt = new Date();
-    await registro.save();
-
     return res.json({ message: 'Listo, ya podés entrar con tu contraseña nueva.' });
   } catch (err) {
     console.error('Error en reset-password:', err);
@@ -436,7 +456,7 @@ router.post('/verificar-email', async (req, res) => {
       return res.status(400).json({ error: 'token es requerido' });
     }
 
-    const registro = await consumirToken(token, 'verificacion-email');
+    const registro = await buscarTokenVigente(token, 'verificacion-email');
     if (!registro) {
       return res.status(400).json({ error: 'El link no es válido o ya venció. Pedí uno nuevo.' });
     }

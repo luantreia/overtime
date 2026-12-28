@@ -5,6 +5,7 @@ import Competencia from '../../models/Competencia/Competencia.js';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
+import { sinCamposProtegidos } from '../../utils/camposProtegidos.js';
 import { esAdminDeEntidad } from '../../middleware/esAdminDeEntidad.js';
 
 const router = express.Router();
@@ -233,7 +234,10 @@ router.put('/:id',
   cargarTemporadaYValidarAdmin,
   async (req, res) => {
     try {
-      Object.assign(req.temporada, req.body);
+      // El permiso se validó sobre la competencia actual: mover la temporada a otra o sumarle
+      // administradores se saltearía ese chequeo.
+      const protegidos = req.user.rol === 'admin' ? [] : ['administradores', 'competencia'];
+      Object.assign(req.temporada, sinCamposProtegidos(req.body, protegidos));
       const actualizada = await req.temporada.save();
       res.json(actualizada);
     } catch (error) {

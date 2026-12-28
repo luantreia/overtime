@@ -4,6 +4,8 @@ import cors from 'cors';
 import { esOrigenPermitido } from './src/config/origenesPermitidos.js';
 import dotenv from 'dotenv';
 import { sanitizarQuery } from './src/middleware/sanitizarQuery.js';
+import { emailTexto } from './src/middleware/emailTexto.js';
+import { documentacionHabilitada } from './src/config/documentacionApi.js';
 import bodyParser from 'body-parser';
 import swaggerUi from 'swagger-ui-express';
 import swaggerJSDoc from 'swagger-jsdoc';
@@ -266,23 +268,26 @@ app.use(cors({
 
 app.use(express.json());
 app.use(sanitizarQuery);
+app.use(emailTexto);
 
 // Request logging middleware
 app.use(requestLogger);
 
 // Serve Swagger UI
-app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
-  explorer: true,
-  customCss: '.swagger-ui .topbar { display: none }',
-  customSiteTitle: 'Overtime API Documentation',
-  customfavIcon: '/favicon.ico',
-}));
+if (documentacionHabilitada()) {
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerSpec, {
+    explorer: true,
+    customCss: '.swagger-ui .topbar { display: none }',
+    customSiteTitle: 'Overtime API Documentation',
+    customfavIcon: '/favicon.ico',
+  }));
 
-// Add route to serve the raw JSON spec
-app.get('/api-docs.json', (req, res) => {
-  res.setHeader('Content-Type', 'application/json');
-  res.send(swaggerSpec);
-});
+  // Add route to serve the raw JSON spec
+  app.get('/api-docs.json', (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.send(swaggerSpec);
+  });
+}
 
 // Rutas
 app.use('/api/auth', loginLimiter, authRoutes);
