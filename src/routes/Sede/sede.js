@@ -6,6 +6,8 @@ import Organizacion from '../../models/Organizacion.js';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
+import soloAdmin from '../../middleware/soloAdmin.js';
+import { usoDeSede, usoDeSedes, unirSedes, textosSinVincular, vincularTexto } from '../../services/sedesService.js';
 
 const router = express.Router();
 
@@ -64,6 +66,48 @@ router.get('/mias', verificarToken, cargarRolDesdeBD, async (req, res) => {
     res.json({ administradas, compartidas: compartidas.filter((s) => !idsAdmin.has(String(s._id))) });
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener tus sedes' });
+  }
+});
+
+const responderError = (res, error, mensaje) => {
+  if (!error.status) console.error(mensaje, error);
+  res.status(error.status || 500).json({ error: error.status ? error.message : mensaje });
+};
+
+/** GET /api/sedes/uso — cuántos partidos, actividades y entrenamientos tiene cada sede (admin de Overtime). */
+router.get('/uso', verificarToken, cargarRolDesdeBD, soloAdmin, async (req, res) => {
+  try {
+    res.json(await usoDeSedes());
+  } catch (error) {
+    responderError(res, error, 'Error al contar el uso de las sedes');
+  }
+});
+
+/** GET /api/sedes/textos-sin-vincular — sedes escritas a mano en partidos sin sede (admin de Overtime). */
+router.get('/textos-sin-vincular', verificarToken, cargarRolDesdeBD, soloAdmin, async (req, res) => {
+  try {
+    res.json(await textosSinVincular());
+  } catch (error) {
+    responderError(res, error, 'Error al buscar partidos sin sede vinculada');
+  }
+});
+
+/** POST /api/sedes/:id/vincular-texto — body { texto }: vincula los partidos sin sede con ese texto. */
+router.post('/:id/vincular-texto', validarObjectId, verificarToken, cargarRolDesdeBD, soloAdmin, async (req, res) => {
+  try {
+    res.json(await vincularTexto(req.params.id, req.body?.texto));
+  } catch (error) {
+    responderError(res, error, 'Error al vincular los partidos');
+  }
+});
+
+/** POST /api/sedes/:id/unir — body { destino }: pasa todo lo de esta sede al destino y la borra. */
+router.post('/:id/unir', validarObjectId, verificarToken, cargarRolDesdeBD, soloAdmin, async (req, res) => {
+  try {
+    if (!esId(req.body?.destino)) return res.status(400).json({ error: 'Elegí la sede con la que querés unirla' });
+    res.json(await unirSedes(req.params.id, req.body.destino));
+  } catch (error) {
+    responderError(res, error, 'Error al unir las sedes');
   }
 });
 
@@ -339,6 +383,11 @@ router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (
   try {
     if (req.user.rol !== 'admin') {
       return res.status(403).json({ error: 'No tenés permisos para eliminar sedes' });
+    }
+
+    const uso = await usoDeSede(req.params.id);
+    if (Object.values(uso).some((n) => n > 0)) {
+      return res.status(409).json({ error: 'La sede tiene partidos, actividades o entrenamientos. Unila con otra en vez de eliminarla.', uso });
     }
 
     const sede = await Sede.findByIdAndDelete(req.params.id);

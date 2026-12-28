@@ -1,0 +1,140 @@
+import mongoose from 'mongoose';
+import Sede from '../models/Sede/Sede.js';
+import Partido from '../models/Partido/Partido.js';
+import Actividad from '../models/Actividad/Actividad.js';
+import ActividadRecurrente from '../models/Actividad/ActividadRecurrente.js';
+import Entrenamiento from '../models/Equipo/Entrenamiento.js';
+import SolicitudEdicion from '../models/SolicitudEdicion.js';
+
+/** Todo lo que apunta a una sede. Si se suma un modelo con `sede`, va acá: lo usan el conteo, unir y eliminar. */
+const USAN_SEDE = {
+  partidos: Partido,
+  actividades: Actividad,
+  recurrentes: ActividadRecurrente,
+  entrenamientos: Entrenamiento,
+};
+const CLAVES = Object.keys(USAN_SEDE);
+const enCero = () => Object.fromEntries(CLAVES.map((c) => [c, 0]));
+const error = (status, mensaje) => Object.assign(new Error(mensaje), { status });
+
+/** Cuántos partidos, actividades y entrenamientos tiene cada sede: { [sedeId]: { partidos, … } }. Sin id, todas. */
+export async function usoDeSedes(sedeId = null) {
+  const match = sedeId ? new mongoose.Types.ObjectId(String(sedeId)) : { $ne: null };
+  const grupos = await Promise.all(
+    CLAVES.map((c) => USAN_SEDE[c].aggregate([{ $match: { sede: match } }, { $group: { _id: '$sede', n: { $sum: 1 } } }]))
+  );
+  const uso = {};
+  grupos.forEach((filas, i) => filas.forEach((f) => { (uso[String(f._id)] ??= enCero())[CLAVES[i]] = f.n; }));
+  return uso;
+}
+
+export const usoDeSede = async (sedeId) => (await usoDeSedes(sedeId))[String(sedeId)] ?? enCero();
+
+/**
+ * Une una sede repetida con la que queda: mueve todo lo que la usa, completa los datos que le falten
+ * al destino y borra la repetida. Mueve en bloque a propósito: no cambia resultados ni ratings, así
+ * que no tiene que pasar por los hooks de Partido.
+ */
+export async function unirSedes(origenId, destinoId) {
+  if (String(origenId) === String(destinoId)) throw error(400, 'Elegí otra sede: no se puede unir con ella misma.');
+  const session = await mongoose.startSession();
+  try {
+    let resultado;
+    await session.withTransaction(async () => {
+      const origen = await Sede.findById(origenId).session(session);
+      const destino = await Sede.findById(destinoId).session(session);
+      if (!origen || !destino) throw error(404, 'Sede no encontrada');
+
+      const movidos = enCero();
+      for (const c of CLAVES) {
+        const r = await USAN_SEDE[c].updateMany({ sede: origen._id }, { $set: { sede: destino._id } }, { session });
+        movidos[c] = r.modifiedCount;
+      }
+      await SolicitudEdicion.updateMany(
+        { tipo: 'sede-reclamar', entidad: origen._id, estado: 'pendiente' },
+        { $set: { entidad: destino._id } },
+        { session }
+      );
+
+      if (!destino.direccion) destino.direccion = origen.direccion;
+      if (destino.coordenadas?.lat == null && origen.coordenadas?.lat != null) {
+        destino.coordenadas = { lat: origen.coordenadas.lat, lng: origen.coordenadas.lng };
+      }
+      destino.canchas = [...new Set([...destino.canchas, ...origen.canchas])];
+      // El dueño del destino manda; si no tenía, hereda el de la repetida.
+      if (!destino.organizacion && !destino.equipo) {
+        destino.organizacion = origen.organizacion;
+        destino.equipo = origen.equipo;
+      }
+      const clave = (c) => `${c.tipo}:${c.equipo ?? c.organizacion}`;
+      const deDuenio = new Set([`equipo:${destino.equipo}`, `organizacion:${destino.organizacion}`]);
+      const compartida = new Map();
+      for (const c of [...destino.compartidaCon, ...origen.compartidaCon]) {
+        const k = clave(c);
+        if (deDuenio.has(k)) continue;
+        const previa = compartida.get(k);
+        compartida.set(k, {
+          tipo: c.tipo, equipo: c.equipo, organizacion: c.organizacion,
+          usos: [...new Set([...(previa?.usos ?? []), ...c.usos])],
+        });
+      }
+      destino.compartidaCon = [...compartida.values()];
+      await destino.save({ session });
+      await origen.deleteOne({ session });
+      resultado = { sede: destino.toObject(), movidos };
+    });
+    return resultado;
+  } finally {
+    await session.endSession();
+  }
+}
+
+// --- Partidos con la sede escrita como texto (sin vincular) ---
+
+const GENERICAS = new Set(['club', 'social', 'deportivo', 'atletico', 'polideportivo', 'municipal', 'parroquia', 'y', 'e', 'de', 'del', 'la', 'el', 'los', 'las', 'n', 'nro', 'dr', 'av', 'avenida', 'caba', 'ciudad', 'autonoma', 'buenos', 'aires', 'argentina']);
+const palabras = (s) =>
+  String(s ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((p) => p && !GENERICAS.has(p));
+
+/**
+ * Sede que corresponde a un texto escrito a mano, o null si no hay una sola clara. Todas las palabras
+ * propias del texto tienen que estar en el nombre (o, si no, en nombre + dirección) de la sede.
+ */
+export function sugerirSede(texto, sedes) {
+  const buscadas = [...new Set(palabras(texto))];
+  if (!buscadas.length || buscadas.every((p) => /^\d+$/.test(p))) return null;
+  for (const campos of [['nombre'], ['nombre', 'direccion']]) {
+    const hay = sedes.filter((s) => {
+      const tiene = new Set(palabras(campos.map((c) => s[c]).join(' ')));
+      return buscadas.every((p) => tiene.has(p));
+    });
+    if (hay.length === 1) return String(hay[0]._id);
+    if (hay.length > 1) return null;
+  }
+  return null;
+}
+
+/** Textos de sede de los partidos sin vincular, agrupados, con la sede sugerida para cada uno. */
+export async function textosSinVincular() {
+  const [grupos, sedes] = await Promise.all([
+    Partido.aggregate([
+      { $match: { sede: null, ubicacion: { $type: 'string', $nin: ['', ' '] } } },
+      { $group: { _id: '$ubicacion', partidos: { $sum: 1 }, desde: { $min: '$fecha' }, hasta: { $max: '$fecha' } } },
+      { $sort: { partidos: -1, _id: 1 } },
+    ]),
+    Sede.find().select('nombre direccion').lean(),
+  ]);
+  return grupos.map((g) => ({ texto: g._id, partidos: g.partidos, desde: g.desde, hasta: g.hasta, sugerida: sugerirSede(g._id, sedes) }));
+}
+
+/** Vincula a la sede los partidos sin sede que la tienen escrita con ese texto exacto. El texto se conserva. */
+export async function vincularTexto(sedeId, texto) {
+  if (typeof texto !== 'string' || !texto.trim()) throw error(400, 'Falta el texto a vincular');
+  if (!(await Sede.exists({ _id: sedeId }))) throw error(404, 'Sede no encontrada');
+  const r = await Partido.updateMany({ sede: null, ubicacion: texto }, { $set: { sede: sedeId } });
+  return { partidos: r.modifiedCount };
+}
