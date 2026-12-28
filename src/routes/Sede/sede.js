@@ -149,7 +149,7 @@ router.get('/', async (req, res) => {
     if (esId(req.query.usablePor)) {
       filtro.$or = [{ equipo: req.query.usablePor }, { 'compartidaCon.equipo': req.query.usablePor }];
     }
-    const sedes = await Sede.find(filtro).populate([{ path: 'organizacion', select: 'nombre' }, { path: 'equipo', select: 'nombre escudo' }]).lean();
+    const sedes = await Sede.find(filtro).populate([{ path: 'organizacion', select: 'nombre logo' }, { path: 'equipo', select: 'nombre escudo' }]).lean();
     res.json(sedes);
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener sedes' });
