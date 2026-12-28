@@ -89,6 +89,27 @@ export async function unirSedes(origenId, destinoId) {
   }
 }
 
+/**
+ * Deja lista la sede de un partido que llega en `datos` (crear o editar) y devuelve sólo los campos
+ * a guardar. Con sede, el texto `ubicacion` copia su nombre: varias pantallas muestran sólo el texto.
+ * `actual` es el partido que se está editando.
+ */
+export async function lugarDePartido(datos, actual = {}) {
+  const trae = (c) => Object.prototype.hasOwnProperty.call(datos, c);
+  if (!trae('sede') && !trae('cancha')) return {};
+  const id = trae('sede') ? datos.sede?._id ?? datos.sede : actual.sede;
+  const cancha = (trae('cancha') ? String(datos.cancha ?? '').trim() : actual.cancha) || null;
+  if (!id) return { ...(trae('sede') ? { sede: null } : {}), cancha };
+
+  if (!mongoose.isValidObjectId(id)) throw error(400, 'La sede elegida no es válida');
+  const sede = await Sede.findById(id).select('nombre canchas').lean();
+  if (!sede) throw error(400, 'La sede elegida ya no existe');
+  const existe = !cancha || !sede.canchas?.length || sede.canchas.includes(cancha);
+  if (!existe && trae('cancha')) throw error(400, `La cancha "${cancha}" no pertenece a ${sede.nombre}`);
+  // Al cambiar sólo la sede, la cancha anterior no se arrastra si no es de la nueva.
+  return { sede: sede._id, cancha: existe ? cancha : null, ...(trae('sede') ? { ubicacion: sede.nombre } : {}) };
+}
+
 // --- Partidos con la sede escrita como texto (sin vincular) ---
 
 const GENERICAS = new Set(['club', 'social', 'deportivo', 'atletico', 'polideportivo', 'municipal', 'parroquia', 'y', 'e', 'de', 'del', 'la', 'el', 'los', 'las', 'n', 'nro', 'dr', 'av', 'avenida', 'caba', 'ciudad', 'autonoma', 'buenos', 'aires', 'argentina']);

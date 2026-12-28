@@ -243,6 +243,39 @@ describe('partido', () => {
     const cierre = await editar('caro', { estado: 'finalizado', marcadorLocal: 2, marcadorVisitante: 1, marcadorModificadoManualmente: true });
     expect([cierre.status, cierre.body.estado]).toEqual([200, 'finalizado']);
   });
+  it('organiza el lugar: sede existente, cancha de esa sede y texto con su nombre', async () => {
+    const Sede = await cargar('models/Sede/Sede.js');
+    await cargar('models/Partido/MatchTeam.js');
+    const [moran, orione] = await Sede.create([
+      { nombre: 'Morán', canchas: ['Cancha 1'], creadoPor: 'otro', administradores: ['otro'], coordenadas: { lat: -34.5, lng: -58.4 } },
+      { nombre: 'Don Orione', creadoPor: 'otro' },
+    ]);
+    const editar = (body, user = 'jefa') => pedir('put', `/partidos/${partido}`, user, body);
+    const r = await editar({ sede: String(moran._id), cancha: 'Cancha 1' });
+    expect(r.body).toMatchObject({ sede: String(moran._id), cancha: 'Cancha 1', ubicacion: 'Morán' });
+    expect((await editar({ cancha: 'Cancha 9' })).status).toBe(400);
+    expect((await editar({ sede: 'cualquiera' })).status).toBe(400);
+    expect((await editar({ sede: String(oid()) })).body.message).toBe('La sede elegida ya no existe');
+    expect((await editar({ fecha: new Date() })).body).toMatchObject({ cancha: 'Cancha 1', ubicacion: 'Morán' });
+
+    // En los listados y el detalle va la sede, sin quién la administra.
+    const detalle = (await pedir('get', `/partidos/${partido}`)).body.sede;
+    const listado = await pedir('get', `/partidos?sede=${moran._id}`);
+    expect(listado.body.error).toBeUndefined();
+    const enLista = listado.body.items[0].sede;
+    for (const s of [detalle, enLista]) {
+      expect(s).toMatchObject({ nombre: 'Morán', coordenadas: { lat: -34.5 } });
+      expect([s.creadoPor, s.administradores]).toEqual([undefined, undefined]);
+    }
+
+    // Al cambiar de sede, la cancha de la anterior no se arrastra; al sacarla, vuelve a valer el texto.
+    await Sede.updateOne({ _id: orione._id }, { canchas: ['A'] });
+    expect((await editar({ sede: String(orione._id) })).body).toMatchObject({ cancha: null, ubicacion: 'Don Orione' });
+    expect((await editar({ sede: null, cancha: null, ubicacion: 'Plaza' })).body).toMatchObject({ sede: null, ubicacion: 'Plaza' });
+
+    await asignar('caro', 'arbitro');
+    expect((await editar({ sede: String(moran._id) }, 'caro')).status).toBe(403);
+  });
   it('quien carga el resultado no mueve la fecha ni la competencia', async () => {
     await asignar('caro', 'arbitro');
     await asignar('beto', 'mesa');

@@ -10,6 +10,7 @@ import { requireCompetenciaPermission } from '../middleware/requireCompetenciaPe
 import { getCompetenciaIdFromFase, hasCompetenciaPermission } from '../services/competenciaPermissionService.js';
 import { equiposConFormacionPropia, hasMatchPermission } from '../services/matchPermissionService.js';
 import { partidosParaTrabajar } from '../services/partidosAsignadosService.js';
+import { lugarDePartido } from '../services/sedesService.js';
 import { permisosParaEditar } from '../utils/permisosEdicionPartido.js';
 import { hasTeamPermission } from '../services/teamPermissionService.js';
 import { obtenerJugadoresElegibles } from '../services/jugadoresElegiblesService.js';
@@ -31,6 +32,9 @@ import { esPeriodoValido, rangoDePeriodo } from '../utils/periodoRanked.js';
 
 
 const router = express.Router();
+
+// Estas rutas son públicas: de la sede van sus datos, no quién la administra.
+const SEDE_DE_PARTIDO = 'nombre direccion coordenadas canchas organizacion equipo';
 
 /**
  * Poder editar un partido no alcanza para llevarlo a la competencia (o a una fase) de otro, ni para
@@ -542,6 +546,7 @@ router.get('/', async (req, res) => {
           'participacionFaseLocal',
           'participacionFaseVisitante',
           'matchTeams',
+          { path: 'sede', select: SEDE_DE_PARTIDO },
           // Sólo el nombre. Esta ruta es publica (no lleva verificarToken) y popular el Usuario
           // entero devolvia el email de cada DT y admin que creo o administra un partido: con un
           // solo GET se enumeraban los mails de todos los entrenadores de la plataforma. El
@@ -711,7 +716,7 @@ router.get('/:id', validarObjectId, async (req, res) => {
         'equipoVisitante',
         'participacionFaseLocal',
         'participacionFaseVisitante',
-        'sede',
+        { path: 'sede', select: SEDE_DE_PARTIDO },
         // Idem GET /api/partidos: esta ruta tampoco exige token, asi que nada de emails.
         { path: 'creadoPor', select: 'nombre' },
         { path: 'administradores', select: 'nombre' }
@@ -777,6 +782,7 @@ router.post(
     const { participacionFaseLocal, participacionFaseVisitante } = req.body;
     const data = {
       ...req.body,
+      ...(await lugarDePartido(req.body)),
       creadoPor: req.user.uid,
     };
     // Un amistoso (sin competencia) no pasó por ningún chequeo de permisos más que estar
@@ -867,6 +873,7 @@ router.post(
 
     res.status(201).json(nuevoPartido);
   } catch (err) {
+    if (err.status === 400) return res.status(400).json({ message: err.message });
     console.error('Error creando partido:', err);
     res.status(400).json({ message: 'Error al crear el partido', error: err.message });
   }
@@ -981,6 +988,7 @@ router.put(
 
       const bloqueo = await bloqueoDeEdicion(partido, req.body, req.user);
       if (bloqueo) return res.status(bloqueo.status).json(bloqueo.body);
+      const lugar = await lugarDePartido(req.body, partido);
 
       for (const campo of camposEditables) {
         if (Object.prototype.hasOwnProperty.call(req.body, campo)) {
@@ -994,6 +1002,8 @@ router.put(
           }
         }
       }
+
+      partido.set(lugar);
 
       await partido.save();
       // El link de video va al catálogo (models/Video/Video.js), que rearma videoUrl / videos.
@@ -1013,6 +1023,7 @@ router.put(
       // Un video nuevo o cambiado: su duración se guarda para Overtime TV (sin demorar la respuesta).
       if (req.body.videoUrl !== undefined && partido.videoUrl) completarDuracionesEnSegundoPlano(partido._id);
     } catch (err) {
+      if (err.status === 400) return res.status(400).json({ message: err.message });
       console.error('[ERROR][PUT /partidos/:id]', err);
       res.status(500).json({ message: 'Error interno al actualizar el partido', error: err.message });
     }
