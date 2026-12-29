@@ -1,5 +1,6 @@
 import { marcadorDeSets } from '../../utils/marcadorDeSets.js';
 import mongoose from 'mongoose';
+import '../Equipo/Equipo.js';
 import { videoPartidoSchema, relojEnVivoSchema, ventanaPartidoSchema } from './tiempoVideo.js';
 const Schema = mongoose.Schema;
 
@@ -308,10 +309,18 @@ PartidoSchema.pre('save', async function (next) {
     }
 
     // --- 5. Generar nombre si no está ---
-    const nombreLocal = pfLocal?.participacionTemporada?.equipo?.nombre || this.equipoLocal?.nombre || 'Local';
-    const nombreVisitante = pfVisitante?.participacionTemporada?.equipo?.nombre || this.equipoVisitante?.nombre || 'Visitante';
+    // Sin los dos equipos queda sin nombre: guardar "Local vs Visitante" tapaba a los reales
+    // cuando se definían después.
+    const nombreDe = async (pf, equipo) => {
+      const conocido = pf?.participacionTemporada?.equipo?.nombre || equipo?.nombre;
+      if (conocido || !equipo) return conocido;
+      return (await mongoose.model('Equipo').findById(equipo).select('nombre').session(this.$session()).lean())?.nombre;
+    };
+    const [nombreLocal, nombreVisitante] = this.nombrePartido
+      ? []
+      : [await nombreDe(pfLocal, this.equipoLocal), await nombreDe(pfVisitante, this.equipoVisitante)];
 
-    if (!this.nombrePartido) {
+    if (nombreLocal && nombreVisitante) {
       if (this.competencia && this.competencia.nombre) {
         this.nombrePartido = `${this.competencia.nombre} - ${nombreLocal} vs ${nombreVisitante}`;
       } else {

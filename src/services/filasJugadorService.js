@@ -12,11 +12,12 @@ import mongoose from 'mongoose';
 import Partido from '../models/Partido/Partido.js';
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import EstadisticasJugadorPartido from '../models/Jugador/EstadisticasJugadorPartido.js';
+import EstadisticasJugadorPartidoManual from '../models/Jugador/EstadisticasJugadorPartidoManual.js';
 import PlanillaEquipo from '../models/Equipo/PlanillaEquipo.js';
 import PlanillaPresente from '../models/Equipo/PlanillaPresente.js';
 import PlanillaEstadistica from '../models/Equipo/PlanillaEstadistica.js';
 import { resolverFuentePartido } from './fuenteEstadisticasService.js';
-import { CAMPOS_NOMBRES_PARTIDO, POPULATE_NOMBRES_PARTIDO, nombrePartidoDesde } from '../utils/nombresPartido.js';
+import { CAMPOS_NOMBRES_PARTIDO, POPULATE_NOMBRES_PARTIDO, nombrePartidoDesde, tieneFechaConfirmada } from '../utils/nombresPartido.js';
 
 const { Types } = mongoose;
 const METRICAS = ['throws', 'hits', 'outs', 'catches'];
@@ -38,7 +39,7 @@ export const tieneDatos = (suma) => METRICAS.some((m) => (suma?.[m] || 0) > 0);
  * @param {string} jugadorId
  * @param {{ estadosVisibles: string[] }} opciones  estados de publicación de las filas oficiales.
  * @returns {Promise<Array<{
- *   partidoId: string, fecha: Date|null, nombrePartido: string|null, fuente: 'oficial'|'planilla',
+ *   partidoId: string, fecha: Date|null, fechaConfirmada: boolean, nombrePartido: string|null, fuente: 'oficial'|'planilla',
  *   throws: number, hits: number, outs: number, catches: number
  * }>>} Sólo partidos con fuente resuelta. Un partido sin datos no aparece.
  */
@@ -46,22 +47,28 @@ export async function obtenerFilasJugadorPorPartido(jugadorId, { estadosVisibles
   // 1) Oficial: filas publicadas del jugador, agrupadas por partido.
   const jugadorPartidos = await JugadorPartido.find({ jugador: jugadorId }).select('_id partido').lean();
   const partidoPorJp = new Map(jugadorPartidos.map((jp) => [String(jp._id), String(jp.partido)]));
-  const oficialesRaw = jugadorPartidos.length
-    ? await EstadisticasJugadorPartido.find({
-        jugadorPartido: { $in: jugadorPartidos.map((jp) => jp._id) },
-        estadoPublicacion: { $in: estadosVisibles },
-      })
-        .select('jugadorPartido throws hits outs catches')
-        .lean()
-    : [];
-
-  const oficialPorPartido = new Map();
-  for (const fila of oficialesRaw) {
-    const pid = partidoPorJp.get(String(fila.jugadorPartido));
-    if (!pid) continue;
-    if (!oficialPorPartido.has(pid)) oficialPorPartido.set(pid, vacio());
-    sumar(oficialPorPartido.get(pid), fila);
-  }
+  const visiblesPorPartido = async (Modelo) => {
+    const porPartido = new Map();
+    if (!jugadorPartidos.length) return porPartido;
+    const cargadas = await Modelo.find({
+      jugadorPartido: { $in: jugadorPartidos.map((jp) => jp._id) },
+      estadoPublicacion: { $in: estadosVisibles },
+    })
+      .select('jugadorPartido throws hits outs catches')
+      .lean();
+    for (const fila of cargadas) {
+      const pid = partidoPorJp.get(String(fila.jugadorPartido));
+      if (!pid) continue;
+      if (!porPartido.has(pid)) porPartido.set(pid, vacio());
+      sumar(porPartido.get(pid), fila);
+    }
+    return porPartido;
+  };
+  // La carga directa va a otra colección y nunca pasa por el total calculado desde los sets.
+  const [oficialPorPartido, manualPorPartido] = await Promise.all([
+    visiblesPorPartido(EstadisticasJugadorPartido),
+    visiblesPorPartido(EstadisticasJugadorPartidoManual),
+  ]);
 
   // 2) Planilla propia: sólo presentes que son el propio jugador, y sólo planillas de equipo.
   const presentes = await PlanillaPresente.find({ jugador: jugadorId }).select('_id planilla').lean();
@@ -99,19 +106,21 @@ export async function obtenerFilasJugadorPorPartido(jugadorId, { estadosVisibles
   }
 
   // 3) Resolver la fuente por partido. Sólo cuentan fuentes con algún número distinto de cero.
-  const partidoIds = [...new Set([...oficialPorPartido.keys(), ...planillaPorPartido.keys()])]
+  const partidoIds = [...new Set([...oficialPorPartido.keys(), ...manualPorPartido.keys(), ...planillaPorPartido.keys()])]
     .filter((pid) => Types.ObjectId.isValid(pid));
   if (partidoIds.length === 0) return [];
 
   const partidos = await Partido.find({ _id: { $in: partidoIds } })
-    .select(CAMPOS_NOMBRES_PARTIDO)
+    .select(`modoEstadisticas ${CAMPOS_NOMBRES_PARTIDO}`)
     .populate(POPULATE_NOMBRES_PARTIDO)
     .lean();
   const partidoDoc = new Map(partidos.map((p) => [String(p._id), p]));
 
   const filas = [];
   for (const pid of partidoIds) {
-    const oficial = oficialPorPartido.get(pid);
+    const p = partidoDoc.get(pid);
+    const manual = p?.modoEstadisticas === 'manual' ? manualPorPartido.get(pid) : undefined;
+    const oficial = manual ?? oficialPorPartido.get(pid);
     const planilla = planillaPorPartido.get(pid);
     const fuente = resolverFuentePartido({
       hayOficial: tieneDatos(oficial),
@@ -121,10 +130,10 @@ export async function obtenerFilasJugadorPorPartido(jugadorId, { estadosVisibles
     if (!fuente) continue;
 
     const datos = fuente === 'oficial' ? oficial : planilla.suma;
-    const p = partidoDoc.get(pid);
     filas.push({
       partidoId: pid,
       fecha: p?.fecha ?? null,
+      fechaConfirmada: tieneFechaConfirmada(p),
       nombrePartido: nombrePartidoDesde(p),
       fuente,
       throws: datos.throws,

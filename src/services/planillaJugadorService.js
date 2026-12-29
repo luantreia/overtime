@@ -19,7 +19,7 @@ import PlanillaEquipo from '../models/Equipo/PlanillaEquipo.js';
 import PlanillaPresente from '../models/Equipo/PlanillaPresente.js';
 import PlanillaEstadistica from '../models/Equipo/PlanillaEstadistica.js';
 import { hasTeamPermission } from './teamPermissionService.js';
-import { CAMPOS_NOMBRES_PARTIDO, POPULATE_NOMBRES_PARTIDO, nombrePartidoDesde } from '../utils/nombresPartido.js';
+import { CAMPOS_NOMBRES_PARTIDO, POPULATE_NOMBRES_PARTIDO, nombrePartidoDesde, tieneFechaConfirmada } from '../utils/nombresPartido.js';
 import {
   usuarioEsJugador,
   puedeAccederPlanilla,
@@ -50,8 +50,11 @@ const POPULATE_PARTIDO_MIS_NUMEROS = [
   ...POPULATE_NOMBRES_PARTIDO.slice(2),
 ];
 
-/** Saca las refs de fase (ya resueltas en `nombre`) para no devolver el árbol de populate. */
-const sinRefsDeFase = ({ participacionFaseLocal, participacionFaseVisitante, ...resto }) => resto;
+/** El partido con nombre y fecha ya resueltos, sin el árbol de populate de la fase. */
+const partidoResuelto = (p) => {
+  const { participacionFaseLocal, participacionFaseVisitante, ...resto } = p;
+  return { ...resto, nombre: nombrePartidoDesde(p), fechaConfirmada: tieneFechaConfirmada(p) };
+};
 
 // ─── Parte pura ──────────────────────────────────────────────────────────────
 
@@ -138,7 +141,7 @@ export async function partidosDisponibles(jugadorId, usuario, { limite = 60 } = 
 
   const data = partidos
     .filter((p) => !conPlanilla.has(String(p._id)))
-    .map((p) => ({ ...sinRefsDeFase(p), nombre: nombrePartidoDesde(p), miEquipo: equipoDelJugadorEnPartido(p, contratos) }))
+    .map((p) => ({ ...partidoResuelto(p), miEquipo: equipoDelJugadorEnPartido(p, contratos) }))
     .filter((p) => p.miEquipo)
     .slice(0, limite);
 
@@ -332,7 +335,7 @@ export async function resumenJugador(jugadorId, usuario) {
   return {
     status: 200,
     data: partidos.map((p) => ({
-      partido: { ...sinRefsDeFase(p), nombre: nombrePartidoDesde(p) },
+      partido: partidoResuelto(p),
       oficial: oficiales[String(p._id)] || null,
       equipo: delEquipo[String(p._id)] || null,
       propia: propiasPorPartido[String(p._id)] || null,

@@ -32,7 +32,7 @@ export const POPULATE_NOMBRES_PARTIDO = [
 
 /** Campos mínimos que tiene que traer el `select` del partido para resolver el nombre. */
 export const CAMPOS_NOMBRES_PARTIDO =
-  'fecha nombrePartido equipoLocal equipoVisitante participacionFaseLocal participacionFaseVisitante';
+  'fecha fechaConfirmada jornada nombrePartido equipoLocal equipoVisitante participacionFaseLocal participacionFaseVisitante';
 
 /**
  * Nombre de un equipo de un partido. Primero el campo directo; si está vacío, la cadena
@@ -49,13 +49,23 @@ export const nombreDeEquipo = (partido, lado) => {
 };
 
 /**
- * Nombre a mostrar del partido: el guardado, o "Local vs Visitante" con los nombres reales.
+ * ¿Es el texto de relleno que se guardaba cuando no se conocían los equipos? Alcanza con que falte
+ * uno ("Osos vs Visitante - Mixto - Foam"). Todavía hay partidos en la base con ese nombre.
+ */
+export const esNombreGenerico = (nombre) => /(^| - )Local vs | vs Visitante( - |$)/.test(nombre || '');
+
+/** ¿El día del partido es real? Sin día definido se guarda una fecha de relleno (31-dic). */
+export const tieneFechaConfirmada = (partido) =>
+  Boolean(partido?.fecha) && partido.fechaConfirmada !== false && !/a confirmar/i.test(partido.jornada || '');
+
+/**
+ * Nombre a mostrar del partido: el guardado (si no es el de relleno), o "Local vs Visitante" con los nombres reales.
  * `null` si no hay forma de nombrarlo.
  * @param {object} partido
  * @returns {string|null}
  */
 export const nombrePartidoDesde = (partido) => {
-  if (partido?.nombrePartido) return partido.nombrePartido;
+  if (partido?.nombrePartido && !esNombreGenerico(partido.nombrePartido)) return partido.nombrePartido;
   const local = nombreDeEquipo(partido, 'local');
   const visitante = nombreDeEquipo(partido, 'visitante');
   return local && visitante ? `${local} vs ${visitante}` : null;

@@ -1,6 +1,6 @@
 import { describe, it, expect } from '@jest/globals';
 import { tieneDatos } from '../../src/services/filasJugadorService.js';
-import { nombreDeEquipo, nombrePartidoDesde } from '../../src/utils/nombresPartido.js';
+import { nombreDeEquipo, nombrePartidoDesde, tieneFechaConfirmada } from '../../src/utils/nombresPartido.js';
 
 describe('tieneDatos', () => {
   it('una suma en cero no es un dato', () => {
@@ -39,6 +39,13 @@ describe('nombrePartidoDesde', () => {
       participacionFaseLocal: { participacionTemporada: { equipo: { nombre: 'Osos' } } },
     };
     expect(nombrePartidoDesde(partido)).toBe('Osos vs Lobos');
+  });
+  it('el nombre de relleno guardado no tapa a los equipos reales', () => {
+    const equipos = { equipoLocal: { nombre: 'Osos' }, equipoVisitante: { nombre: 'Lobos' } };
+    for (const nombrePartido of ['Local vs Visitante - Mixto - Foam', 'Liga - Local vs Visitante', 'Osos vs Visitante - Mixto - Foam']) {
+      expect(nombrePartidoDesde({ nombrePartido, ...equipos })).toBe('Osos vs Lobos');
+    }
+    expect(nombrePartidoDesde({ nombrePartido: 'Local vs Visitante - Mixto - Foam' })).toBeNull();
   });
   it('sin nombres devuelve null y no el texto genérico', () => {
     expect(nombrePartidoDesde({ equipoLocal: null, equipoVisitante: null })).toBeNull();
