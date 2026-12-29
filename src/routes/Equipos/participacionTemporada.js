@@ -97,7 +97,7 @@ router.get('/', validarCamposManual, async (req, res) => {
     const participaciones = await ParticipacionTemporada.find(filtro)
       .populate('equipo', 'nombre escudo tipo pais')
       .populate('temporada', 'nombre estado fechaInicio fechaFin competencia ganador')
-      .populate('creadoPor', 'nombre email')
+      .populate('creadoPor', 'nombre')
       .sort('-createdAt');
 
     res.json(participaciones);
@@ -268,7 +268,7 @@ router.get('/:id', verificarToken, validarObjectId, async (req, res) => {
     const participacion = await ParticipacionTemporada.findById(req.params.id)
       .populate('equipo', 'nombre escudo tipo pais')
       .populate('temporada', 'nombre fechaInicio fechaFin competencia')
-      .populate('creadoPor', 'nombre email');
+      .populate('creadoPor', 'nombre');
 
     if (!participacion) {
       return res.status(404).json({ message: 'Participación no encontrada' });

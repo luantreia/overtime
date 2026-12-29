@@ -15,6 +15,7 @@ import Usuario from '../../models/Usuario.js';
 import { puedeSumarGenteACompetencia } from '../../services/competenciaPermissionService.js';
 import { hasOrgPermission } from '../../services/orgPermissionService.js';
 import { crearAltaGuiada, datosParaAlta } from '../../services/altaGuiadaService.js';
+import { administradoresVisibles, usuarioOpcional } from '../../services/privacidadEmails.js';
 import { sinCamposProtegidos } from '../../utils/camposProtegidos.js';
 
 const router = express.Router();
@@ -236,12 +237,14 @@ router.get(
         .lean();
       if (!competencia) return res.status(404).json({ error: 'Competencia no encontrada' });
 
-      const uid = req.user?.uid;
-      const rolGlobal = req.user?.rol;
-      const esAdmin =
-        rolGlobal === 'admin' ||
-        competencia.creadoPor?.toString() === uid ||
-        (competencia.administradores || []).some((a) => a._id?.toString() === uid || a.toString?.() === uid);
+      // La ruta es pública: el usuario sale del token, si vino.
+      const solicitante = await usuarioOpcional(req);
+      const esAdmin = Boolean(solicitante) && (
+        solicitante.rol === 'admin' ||
+        String(competencia.creadoPor || '') === solicitante.uid ||
+        (competencia.administradores || []).some((a) => String(a?._id || a) === solicitante.uid)
+      );
+      competencia.administradores = await administradoresVisibles('competencia', competencia, solicitante);
 
       const temporadas = await Temporada.find({ competencia: id }).sort({ createdAt: 1 }).populate('ganador', 'nombre escudo').lean();
       const temporadaIds = temporadas.map((t) => t._id);
@@ -437,7 +440,9 @@ router.get( '/:id/administradores',
   async (req, res) => {
     try {
       await req.competencia.populate('administradores', 'email nombre');
-      res.status(200).json({ administradores: req.competencia.administradores || [] });
+      res.status(200).json({
+        administradores: await administradoresVisibles('competencia', req.competencia, await usuarioOpcional(req)),
+      });
     } catch (error) {
       console.error('Error al obtener administradores:', error);
       res.status(500).json({ message: 'Error al obtener administradores' });

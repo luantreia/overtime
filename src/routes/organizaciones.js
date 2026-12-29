@@ -10,6 +10,7 @@ import { hasOrgPermission, esAdminDeOrganizacion } from '../services/orgPermissi
 import MiembroOrganizacion from '../models/Organizacion/MiembroOrganizacion.js';
 import Competencia from '../models/Competencia/Competencia.js';
 import { mergeOrgPermissions, orgPermissionImplies } from '../constants/orgPermissions.js';
+import { administradoresVisibles, usuarioOpcional } from '../services/privacidadEmails.js';
 import { rolesDe } from '../utils/rolesDeMiembro.js';
 
 const router = express.Router();
@@ -313,7 +314,9 @@ router.get(
   async (req, res) => {
     try {
       await req.organizacion.populate('administradores', 'email nombre');
-      res.status(200).json({ administradores: req.organizacion.administradores || [] });
+      res.status(200).json({
+        administradores: await administradoresVisibles('organizacion', req.organizacion, await usuarioOpcional(req)),
+      });
     } catch (error) {
       console.error('Error al obtener administradores:', error);
       res.status(500).json({ message: 'Error al obtener administradores' });

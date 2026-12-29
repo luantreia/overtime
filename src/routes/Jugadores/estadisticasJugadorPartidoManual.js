@@ -155,8 +155,9 @@ router.get(
       const estadisticas = await EstadisticasJugadorPartidoManual.find(filtro)
         .populate({
           path: 'jugadorPartido',
+          select: '-creadoPor',
           populate: [
-            { path: 'jugador', select: 'nombre apellido email' },
+            { path: 'jugador', select: 'nombre apellido' },
             { path: 'equipo', select: 'nombre' },
             { path: 'partido', select: 'nombrePartido fecha' }
           ]
@@ -715,6 +716,7 @@ router.get('/resumen-partido/:partidoId', verificarToken, async (req, res) => {
     })
     .populate({
       path: 'jugadorPartido',
+      select: '-creadoPor',
       populate: [
         { path: 'jugador', select: 'nombre apellido numero' },
         { path: 'equipo', select: 'nombre escudo' }

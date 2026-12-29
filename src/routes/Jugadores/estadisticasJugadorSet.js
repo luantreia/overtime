@@ -154,7 +154,7 @@ router.get(
           path: 'jugadorPartido',
           select: 'jugador equipo',
           populate: [
-            { path: 'jugador', select: 'nombre apellido numero email' },
+            { path: 'jugador', select: 'nombre apellido numero' },
             { path: 'equipo', select: 'nombre escudo' }
           ]
         })

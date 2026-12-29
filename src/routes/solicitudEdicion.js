@@ -241,7 +241,17 @@ const { Types } = mongoose;
  *       500:
  *         description: Error al obtener solicitudes
  */
-router.get('/', verificarToken, async (req, res) => {
+// Una solicitud para quien no es parte: sin el email de quien la mandó ni sus datos de contacto.
+const sinDatosPersonales = (s) => {
+  const { contacto: _contacto, ...datosPropuestos } = s.datosPropuestos ?? {};
+  const creadoPor = s.creadoPor && typeof s.creadoPor === 'object'
+    ? { _id: s.creadoPor._id, nombre: s.creadoPor.nombre }
+    : s.creadoPor;
+  return { ...s, creadoPor, datosPropuestos };
+};
+const esAutor = (s, uid) => String(s.creadoPor?._id ?? s.creadoPor) === String(uid);
+
+router.get('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
     const { tipo, estado, creadoPor, entidad, scope, page = 1, limit = 10 } = req.query;
     const filtro = {
@@ -321,7 +331,7 @@ router.get('/', verificarToken, async (req, res) => {
       const visibles = [];
       for (const s of solicitudes) {
         const ajeno = esReclamo(s.tipo) && String(s.creadoPor?._id ?? s.creadoPor) !== String(uid);
-        if (!ajeno || (await esAprobador(s).catch(() => false))) visibles.push(s);
+        if (!ajeno || (await esAprobador(s).catch(() => false))) visibles.push(esAutor(s, uid) ? s : sinDatosPersonales(s));
       }
       solicitudes = visibles;
     }
@@ -533,11 +543,20 @@ router.get('/opciones', verificarToken, async (req, res) => {
  *       500:
  *         description: Error al obtener solicitud
  */
-router.get('/:id', verificarToken, validarObjectId, async (req, res) => {
+router.get('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req, res) => {
   try {
     const solicitud = await SolicitudEdicion.findById(req.params.id).lean();
     if (!solicitud) return res.status(404).json({ message: 'Solicitud no encontrada' });
-    res.status(200).json(solicitud);
+
+    const { uid, rol } = req.user;
+    if (rol === 'admin' || esAutor(solicitud, uid)) return res.status(200).json(solicitud);
+    const { all } = await obtenerAdminsParaSolicitud(
+      solicitud.tipo, solicitud.entidad, solicitud.datosPropuestos || {}, solicitud,
+    ).catch(() => ({ all: [] }));
+    if (all.some((id) => String(id) === String(uid))) return res.status(200).json(solicitud);
+    // Los reclamos traen el motivo que escribió una persona: sólo los ven las partes.
+    if (esReclamo(solicitud.tipo)) return res.status(404).json({ message: 'Solicitud no encontrada' });
+    res.status(200).json(sinDatosPersonales(solicitud));
   } catch (error) {
     res.status(500).json({ message: 'Error al obtener solicitud', error: error.message });
   }

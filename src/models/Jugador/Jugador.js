@@ -38,6 +38,13 @@ jugadorSchema.pre('validate', async function() {
   );
 });
 
+// Hay fichas viejas con la fecha de nacimiento guardada. Ya no es un campo del modelo, pero Mongo
+// la devuelve igual y las fichas son públicas: no sale en ninguna consulta, tampoco al popular.
+// (Con una selección que enumera campos ya queda afuera, y Mongo no deja mezclar las dos formas.)
+jugadorSchema.pre(['find', 'findOne', 'findOneAndUpdate'], function() {
+  if (!this.selectedInclusively()) this.select('-fechaNacimiento');
+});
+
 // Eliminar JugadorEquipo al borrar jugador
 jugadorSchema.pre('remove', async function(next) {
   await model('JugadorEquipo').deleteMany({ jugador: this._id });

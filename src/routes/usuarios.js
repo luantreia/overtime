@@ -224,7 +224,7 @@ router.get('/', verificarToken, async (req, res) => {
  *       404:
  *         $ref: '#/components/responses/NotFound'
  */
-router.get('/:id', verificarToken, async (req, res) => {
+router.get('/:id', verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
     const { id } = req.params;
 
@@ -234,11 +234,12 @@ router.get('/:id', verificarToken, async (req, res) => {
       return res.status(404).json({ error: 'Usuario no encontrado' });
     }
 
+    // El email y el rol de otra persona son sólo para un Super Admin.
+    const puedeVerTodo = req.user.rol === 'admin' || String(usuario._id) === String(req.user.uid);
     res.json({
       id: usuario._id,
       nombre: usuario.nombre,
-      email: usuario.email,
-      rol: usuario.rol,
+      ...(puedeVerTodo ? { email: usuario.email, rol: usuario.rol } : {}),
     });
   } catch (error) {
     console.error('Error al obtener usuario:', error);

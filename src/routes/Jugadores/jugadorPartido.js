@@ -221,6 +221,8 @@ router.get('/', async (req, res) => {
     if (equipo) filtro.equipo = equipo;
 
     const items = await JugadorPartido.find(filtro)
+      // Hay registros viejos con un email guardado acá, y esta ruta es pública.
+      .select('-creadoPor')
       .populate({
         path: 'jugador',
         select: 'nombre numero alias foto',

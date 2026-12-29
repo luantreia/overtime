@@ -16,6 +16,7 @@ import JugadorTemporada from '../../models/Jugador/JugadorTemporada.js';
 import { mergePermissions, permissionImplies } from '../../constants/teamPermissions.js';
 import { rolesDe } from '../../utils/rolesDeMiembro.js';
 import { datosDeUsuarios } from '../../services/staffService.js';
+import { administradoresVisibles, usuarioOpcional } from '../../services/privacidadEmails.js';
 import { hasTeamPermission } from '../../services/teamPermissionService.js';
 
 const router = express.Router();
@@ -367,13 +368,16 @@ router.get('/:id', validarObjectId, async (req, res) => {
 
   try {
     const equipo = await Equipo.findById(id)
-      .populate('administradores', 'email nombre'); // <--- esta línea es clave
+      .populate('administradores', 'email nombre');
 
     if (!equipo) {
       return res.status(404).json({ message: 'Equipo no encontrado' });
     }
 
-    res.status(200).json(equipo);
+    res.status(200).json({
+      ...equipo.toJSON(),
+      administradores: await administradoresVisibles('equipo', equipo, await usuarioOpcional(req)),
+    });
   } catch (error) {
     console.error('Error al obtener equipo:', error);
     res.status(500).json({ message: 'Error al obtener equipo', error: error.message });
@@ -556,15 +560,8 @@ router.delete('/:id', verificarToken, validarObjectId, cargarRolDesdeBD, esAdmin
  */
 router.get('/:id/administradores', verificarEntidad(Equipo, 'id', 'equipo'), async (req, res) => {
   try {
-    let admins = req.equipo.administradores || [];
-    try {
-      await req.equipo.populate('administradores', 'email nombre');
-      admins = req.equipo.administradores;
-    } catch (popError) {
-      console.error('Populate error, returning IDs:', popError.message);
-      // Keep admins as IDs
-    }
-    res.status(200).json(admins);
+    await req.equipo.populate('administradores', 'email nombre');
+    res.status(200).json(await administradoresVisibles('equipo', req.equipo, await usuarioOpcional(req)));
   } catch (error) {
     console.error('Error al obtener administradores:', error);
     res.status(500).json({ message: 'Error al obtener administradores' });

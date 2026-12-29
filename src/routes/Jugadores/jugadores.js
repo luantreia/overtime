@@ -26,7 +26,8 @@ import { verificarEntidad } from '../../middleware/verificarEntidad.js';
 import Usuario from '../../models/Usuario.js';
 import { getPaginationParams } from '../../utils/pagination.js';
 import { tagValido, normalizarTag, tagEnUso } from '../../utils/tagJugador.js';
-import { signAccessToken, signRefreshToken, verifyAccessToken } from '../../utils/jwt.js';
+import { administradoresVisibles, usuarioOpcional } from '../../services/privacidadEmails.js';
+import { signAccessToken, signRefreshToken } from '../../utils/jwt.js';
 import { AuditoriaService } from '../../services/auditoriaService.js';
 import { limpiarMotivo, tieneOtroDuenio } from '../../utils/reclamosJugador.js';
 import { avisarReclamoNuevo, estadoReclamo, vincularFichaLibre } from '../../services/reclamosJugadorService.js';
@@ -615,22 +616,6 @@ router.get('/admin', verificarToken, cargarRolDesdeBD, async (req, res) => {
  */
 const JUGADORES_SORT_FIELDS = ['nombre', 'createdAt'];
 
-// Las rutas públicas de jugadores no exigen login (las usa el portal de hinchas),
-// pero los emails sólo salen para un Super Admin o para quien administra la ficha.
-// Devuelve el uid y el rol (leído de la BD) si hay un token válido; si no, null.
-async function usuarioOpcional(req) {
-  const token = req.headers.authorization?.split('Bearer ')[1];
-  if (!token) return null;
-  try {
-    const decoded = verifyAccessToken(token);
-    const usuario = await Usuario.findById(decoded.sub).select('rol').lean();
-    if (!usuario) return null;
-    return { uid: String(decoded.sub), rol: (usuario.rol || '').toLowerCase() };
-  } catch {
-    return null;
-  }
-}
-
 router.get('/', async (req, res) => {
   try {
     const { search, sortBy, sortOrder } = req.query;
@@ -697,7 +682,7 @@ router.get('/', async (req, res) => {
  *       Retorna los detalles completos de un jugador específico, incluyendo información de sus administradores.
  *       
  *       ### Detalles adicionales:
- *       - Incluye información básica del jugador (nombre, alias, fecha de nacimiento, etc.)
+ *       - Incluye información básica del jugador (nombre, alias, etc.)
  *       - Incluye lista de administradores con sus datos básicos (email, nombre)
  *       - Los campos sensibles como contraseñas nunca son incluidos
  *     tags: [Jugadores]
@@ -764,19 +749,7 @@ router.get('/:id', validarObjectId, async (req, res) => {
       return res.status(404).json({ message: 'Jugador no encontrado' });
     }
 
-    const solicitante = await usuarioOpcional(req);
-    const uid = solicitante?.uid;
-    const puedeVerEmails = Boolean(uid) && (
-      solicitante.rol === 'admin' ||
-      String(jugador.userId || '') === uid ||
-      String(jugador.creadoPor || '') === uid ||
-      (jugador.administradores || []).some((a) => String(a?._id || a) === uid)
-    );
-    if (!puedeVerEmails) {
-      jugador.administradores = (jugador.administradores || []).map((a) =>
-        a && typeof a === 'object' ? { _id: a._id, nombre: a.nombre } : a
-      );
-    }
+    jugador.administradores = await administradoresVisibles('jugador', jugador, await usuarioOpcional(req));
 
     // También podés poblar otras relaciones si lo necesitás
     res.status(200).json(jugador);
@@ -1240,15 +1213,8 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, permitirEd
  */
 router.get('/:id/administradores', verificarEntidad(Jugador, 'id', 'jugador'), async (req, res) => {
   try {
-    let admins = req.jugador.administradores || [];
-    try {
-      await req.jugador.populate('administradores', 'email nombre');
-      admins = req.jugador.administradores;
-    } catch (popError) {
-      console.error('Populate error, returning IDs:', popError.message);
-      // Keep admins as IDs
-    }
-    res.status(200).json(admins);
+    await req.jugador.populate('administradores', 'email nombre');
+    res.status(200).json(await administradoresVisibles('jugador', req.jugador, await usuarioOpcional(req)));
   } catch (error) {
     console.error('Error al obtener administradores:', error);
     res.status(500).json({ message: 'Error al obtener administradores' });
