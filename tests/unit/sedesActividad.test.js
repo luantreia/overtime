@@ -44,3 +44,12 @@ it('muestra el horario de lo abierto y de lo cerrado sólo que existe', async ()
   expect(por[tesei]).toEqual({ sede: tesei, abiertas: [], cerrada: true });
   expect(JSON.stringify(res.body)).not.toMatch(/Lobos|Secreta|19:15|18:45|equipo/);
 });
+
+it('la lista de sedes trae el nombre de con quién se comparte', async () => {
+  const equipo = (await (await cargar('models/Equipo/Equipo.js')).collection.insertOne({ nombre: 'MORAN' })).insertedId;
+  const organizacion = new mongoose.Types.ObjectId();
+  await Sede.create({ nombre: 'Compartida', creadoPor: 'x', organizacion, compartidaCon: [{ tipo: 'equipo', equipo, usos: ['local'] }] });
+
+  const [sede] = (await request(app).get(`/sedes?organizacion=${organizacion}`).expect(200)).body;
+  expect(sede.compartidaCon[0]).toMatchObject({ tipo: 'equipo', equipo: { _id: String(equipo), nombre: 'MORAN' }, usos: ['local'] });
+});
