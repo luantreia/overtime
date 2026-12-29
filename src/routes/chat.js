@@ -4,6 +4,7 @@ import verificarToken from '../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
 import MensajeChat, { RX_SALA_CHAT } from '../models/Chat/MensajeChat.js';
 import { listar, publicar, reportar, borrar } from '../services/chatService.js';
+import Video from '../models/Video/Video.js';
 import CanalTv from '../models/Video/CanalTv.js';
 import { vivosAhora } from './tv.js';
 
@@ -28,12 +29,16 @@ router.param('id', (req, res, next, id) =>
   mongoose.isValidObjectId(id) ? next() : res.status(400).json({ error: 'id inválido' }));
 
 /**
- * Sólo se escribe en canales activos y en vivos al aire: si no, cualquiera podría inventar salas
+ * Sólo se escribe en canales activos, videos de la TV y vivos al aire: si no, cualquiera podría inventar salas
  * que nadie ve ni modera. La de un vivo, ya abierta, sigue andando aunque YouTube no conteste.
  */
 async function salaAbierta(sala) {
   if (sala === 'tv') return true;
   if (sala.startsWith('canal:')) return Boolean(await CanalTv.exists({ _id: sala.slice('canal:'.length), activo: true }));
+  if (sala.startsWith('video:')) {
+    const id = sala.slice('video:'.length);
+    return Boolean(await Video.exists({ enTv: true, $or: [{ partido: id }, { _id: id, partido: null }] }));
+  }
   if (await MensajeChat.exists({ sala })) return true;
   const { porYoutube } = await vivosAhora();
   const videoId = sala.slice('vivo:'.length);
@@ -46,7 +51,8 @@ async function salaAbierta(sala) {
  *   get:
  *     summary: Últimos mensajes de una sala del chat público
  *     description: |
- *       `sala` es `canal:<id de CanalTv>`, `tv` (vista "Todo") o `vivo:<videoId>`. No pide login; con token, `mio` y `yaReporte` salen
+ *       `sala` es `canal:<id de CanalTv>`, `tv` (vista "Todo"), `vivo:<videoId>` o
+ *       `video:<id del partido, o del video suelto>` (on demand). No pide login; con token, `mio` y `yaReporte` salen
  *       para esa cuenta. Los nuevos llegan por Socket.IO: emitir `chat:join` { sala } y escuchar
  *       `chat:mensaje`, `chat:reportado` y `chat:borrado`.
  *     tags: [Chat]

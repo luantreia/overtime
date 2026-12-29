@@ -11,6 +11,7 @@ const { signAccessToken } = await import('../../src/utils/jwt.js');
 const { default: chatRoutes } = await import('../../src/routes/chat.js');
 const { default: MensajeChat } = await import('../../src/models/Chat/MensajeChat.js');
 const { default: CanalTv } = await import('../../src/models/Video/CanalTv.js');
+const { default: Video } = await import('../../src/models/Video/Video.js');
 const { default: Usuario } = await import('../../src/models/Usuario.js');
 const { setIo } = await import('../../src/services/socketRegistry.js');
 
@@ -81,6 +82,18 @@ test('cada canal activo tiene su propio chat', async () => {
   expect((await leer()).body).toEqual([]);
   expect((await escribir('beto', 'x', `canal:${apagado._id}`)).status).toBe(404);
   expect((await escribir('beto', 'x', `canal:${new mongoose.Types.ObjectId()}`)).status).toBe(404);
+});
+
+test('on demand se comenta por partido o por video suelto, sólo si están en la TV', async () => {
+  const partido = new mongoose.Types.ObjectId();
+  const [camara, suelto, oculto] = await Video.create([
+    { youtubeId: 'AAAAAAAAAAA', partido }, { youtubeId: 'BBBBBBBBBBB' }, { youtubeId: 'CCCCCCCCCCC', enTv: false },
+  ]);
+  expect((await escribir('ana', 'x', `video:${partido}`)).status).toBe(201);
+  expect((await escribir('beto', 'x', `video:${suelto._id}`)).status).toBe(201);
+  // La cámara de un partido se comenta en la sala del partido, no en una aparte.
+  expect((await escribir('caro', 'x', `video:${camara._id}`)).status).toBe(404);
+  expect((await escribir('caro', 'x', `video:${oculto._id}`)).status).toBe(404);
 });
 
 test('1 reporte deja aviso, repetir no suma, 3 cuentas lo borran', async () => {
