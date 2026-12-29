@@ -30,10 +30,11 @@ router.get('/lobbies', async (req, res) => {
   try {
     const { all } = req.query;
     
-    // Cleanup automático (Limbo): Eliminar lobbies de más de 24hs que no se terminaron/cancelaron
+    // Cleanup automático (Limbo): Eliminar los que debían jugarse hace más de 24hs y no se terminaron/cancelaron.
+    // Se mira la fecha del partido, no la de creación: si no, uno armado para el sábado se borraba antes de jugarse.
     const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
     await Lobby.deleteMany({
-      createdAt: { $lt: yesterday },
+      scheduledDate: { $lt: yesterday },
       status: { $nin: ['finished', 'cancelled'] }
     });
 

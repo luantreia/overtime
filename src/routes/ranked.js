@@ -11,6 +11,7 @@ import RatingPeriodo from '../models/Jugador/RatingPeriodo.js';
 import Competencia from '../models/Competencia/Competencia.js';
 import Temporada from '../models/Competencia/Temporada.js';
 import { normalizeEnum, reconstruirRating, reconstruirRatingPeriodo, resolveSnapshotOutcome, revertRankedResult } from '../services/ratingService.js';
+import { obtenerLodDeJugador } from '../services/lodJugadorService.js';
 import { competenciaDePartido } from '../services/rankedPartidoService.js';
 import { marcadorDeSets } from '../utils/marcadorDeSets.js';
 import { exigirTemporadaAbierta, temporadaPreviaDe, temporadasPrevias } from '../services/temporadasPrevias.js';
@@ -912,6 +913,19 @@ router.get('/players/:playerId/detail', async (req, res) => {
     res.json({ ok: true, rating, history, synergy, rivalry });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Rankings, partidos y lobbies de LoD de un jugador (Manager: Estadísticas, Partidos e Inicio).
+router.get('/players/:playerId/lod', verificarToken, async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.playerId)) {
+    return res.status(400).json({ ok: false, error: 'id de jugador inválido' });
+  }
+  try {
+    res.json(await obtenerLodDeJugador(req.params.playerId));
+  } catch (err) {
+    console.error('Error obteniendo LoD del jugador:', err);
+    res.status(500).json({ ok: false, error: 'Error al obtener los datos de LoD' });
   }
 });
 

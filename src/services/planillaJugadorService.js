@@ -327,7 +327,7 @@ export async function resumenJugador(jugadorId, usuario) {
     .filter((id) => Types.ObjectId.isValid(id));
   if (!partidoIds.length) return { status: 200, data: [] };
   const partidos = await Partido.find({ _id: { $in: partidoIds } })
-    .select(`estado marcadorLocal marcadorVisitante competencia ${CAMPOS_NOMBRES_PARTIDO}`)
+    .select(`estado marcadorLocal marcadorVisitante competencia isRanked ${CAMPOS_NOMBRES_PARTIDO}`)
     .populate(POPULATE_PARTIDO_MIS_NUMEROS)
     .sort({ fecha: -1 })
     .lean();
