@@ -1,5 +1,5 @@
 import express from 'express';
-import { getAdminDashboardStats } from '../controllers/dashboardController.js';
+import { getAdminDashboardStats, getUso } from '../controllers/dashboardController.js';
 import verificarToken from '../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
 
@@ -14,5 +14,6 @@ const admin = (req, res, next) => {
 };
 
 router.get('/admin-stats', verificarToken, cargarRolDesdeBD, admin, getAdminDashboardStats);
+router.get('/uso', verificarToken, cargarRolDesdeBD, admin, getUso);
 
 export default router;

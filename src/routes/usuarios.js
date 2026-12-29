@@ -6,6 +6,8 @@ import verificarToken from '../middleware/authMiddleware.js';
 import Usuario from '../models/Usuario.js';
 import Jugador from '../models/Jugador/Jugador.js';
 import Auditoria from '../models/Auditoria.js';
+import UsoDiario from '../models/UsoDiario.js';
+import { ultimosAccesos } from '../services/usoService.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
 
 const ROLES_VALIDOS = ['lector', 'editor', 'admin'];
@@ -120,6 +122,8 @@ router.get('/admin/lista', verificarToken, cargarRolDesdeBD, soloAdmin, async (r
       claimMap[j.userId] = { _id: j._id, nombre: j.nombre };
     });
 
+    const accesos = await ultimosAccesos();
+
     res.json(usuarios.map(u => ({
       _id: u._id,
       nombre: u.nombre,
@@ -127,6 +131,7 @@ router.get('/admin/lista', verificarToken, cargarRolDesdeBD, soloAdmin, async (r
       rol: u.rol,
       provider: u.provider,
       perfilVinculado: claimMap[u._id] || null,
+      accesos: accesos[u._id] || {},
       createdAt: u.createdAt,
       updatedAt: u.updatedAt
     })));
@@ -351,6 +356,7 @@ router.delete('/eliminar', verificarToken, async (req, res) => {
 
     // Eliminar en MongoDB
     await Usuario.deleteOne({ _id: id });
+    await UsoDiario.deleteMany({ usuario: id });
 
     res.json({ mensaje: 'Cuenta eliminada correctamente' });
   } catch (error) {

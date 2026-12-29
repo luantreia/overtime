@@ -3,6 +3,7 @@ import express from 'express';
 import Usuario from '../models/Usuario.js';
 import { esDominioPropio, DOMINIO } from '../config/origenesPermitidos.js';
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from '../utils/jwt.js';
+import { registrarUso } from '../services/usoService.js';
 
 /**
  * Sesión compartida entre las apps de overtimedodgeball.com.
@@ -87,6 +88,7 @@ router.post('/', async (req, res) => {
       return res.json({ sesion: null });
     }
 
+    registrarUso(req, user._id); // las apps pasan por acá al abrirse y al volver a ellas
     const nuevo = signRefreshToken(user);
     res.cookie(COOKIE, nuevo, { ...opciones, maxAge: DURACION_MS });
     return res.json({

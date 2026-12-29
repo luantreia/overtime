@@ -44,3 +44,33 @@ export const esOrigenPermitido = (origin) => {
   if (o.startsWith('http://localhost:') || o.startsWith('https://localhost:')) return true;
   return origenesPermitidos.includes(o);
 };
+
+const APP_POR_HOST = {
+  'overtimedodgeball.com': 'public',
+  'www.overtimedodgeball.com': 'public',
+  'overtime-public.vercel.app': 'public',
+  'manager.overtimedodgeball.com': 'manager',
+  'overtime-manager.vercel.app': 'manager',
+  'dt.overtimedodgeball.com': 'dt',
+  'overtime-dt.vercel.app': 'dt',
+  'organizaciones.overtimedodgeball.com': 'organizaciones',
+  'overtime-organizaciones.vercel.app': 'organizaciones',
+  'partido.overtimedodgeball.com': 'partido',
+  'overtime-partido.vercel.app': 'partido',
+  'admin.overtimedodgeball.com': 'admin',
+  'overtime-admin.vercel.app': 'admin',
+};
+
+export const APPS = [...new Set(Object.values(APP_POR_HOST))];
+
+/**
+ * Desde qué app llega un pedido, o null (localhost, Postman, desconocido). Las apps que pasan por el
+ * rewrite `/api` de Vercel hacen GET del mismo origen, que no llevan Origin: ahí queda el Referer.
+ */
+export const appDelPedido = (req) => {
+  try {
+    return APP_POR_HOST[new URL(req.headers.origin || req.headers.referer).hostname] ?? null;
+  } catch {
+    return null;
+  }
+};

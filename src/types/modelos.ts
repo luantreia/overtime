@@ -142,6 +142,7 @@ export type Tipo = 'inicio' | 'pausa' | 'reanuda' | 'ajuste' | 'cambio_tiempo';
 export type TipoTestMejorEs = 'mayor' | 'menor' | 'neutro';
 export type TokenUsuarioTipo = 'reset-password' | 'verificacion-email';
 export type Type = 'principal' | 'secundario' | 'linea';
+export type UsoDiarioApp = 'public' | 'manager' | 'dt' | 'organizaciones' | 'partido' | 'admin';
 export type Usos = 'local' | 'jornadas' | 'eventos' | 'actividades';
 export type UsuarioProvider = 'firebase' | 'local';
 export type UsuarioRol = 'lector' | 'editor' | 'admin';
@@ -1438,6 +1439,14 @@ export interface TokenUsuario {
   _id: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface UsoDiario {
+  usuario: string;
+  app: UsoDiarioApp;
+  dia: string;
+  ultimoAcceso: string;
+  _id: string;
 }
 
 export interface Usuario {
