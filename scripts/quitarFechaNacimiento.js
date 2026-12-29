@@ -16,7 +16,8 @@ const main = async () => {
     process.exit(1);
   }
   await mongoose.connect(process.env.MONGO_URI);
-  const coleccion = mongoose.connection.db.collection('jugadores');
+  // Mongoose pluraliza el modelo Jugador como "jugadors".
+  const coleccion = mongoose.connection.db.collection('jugadors');
   const filtro = { fechaNacimiento: { $exists: true } };
 
   const cantidad = await coleccion.countDocuments(filtro);
