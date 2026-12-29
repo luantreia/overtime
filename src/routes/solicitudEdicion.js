@@ -16,7 +16,7 @@ import { appParaSolicitud, textoFichaTransferida, textoSolicitudPendiente, texto
 import { seleccionLote, seleccionCamposContrato, seleccionSegunAlcance } from '../utils/seleccionAprobacion.js';
 import { obtenerAdminsParaSolicitud } from '../services/obtenerAdminsParaSolicitud.js';
 import { esReclamo, limpiarMotivo, pasarFicha, tieneOtroDuenio } from '../utils/reclamosJugador.js';
-import { avisarReclamoNuevo, escalarPorDesacuerdo, reclamosEnManosDeLaComunidad } from '../services/reclamosJugadorService.js';
+import { avisarReclamoNuevo, escalarPorDesacuerdo, mandarMailReclamoResuelto, reclamosEnManosDeLaComunidad } from '../services/reclamosJugadorService.js';
 import JugadorEquipo from '../models/Jugador/JugadorEquipo.js';
 import Jugador from '../models/Jugador/Jugador.js';
 import EquipoCompetencia from '../models/Equipo/EquipoCompetencia.js';
@@ -1969,6 +1969,10 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
         { tipo: solicitud.tipo, entidad: solicitud.entidad, estado: solicitud.estado, motivoRechazo: solicitud.motivoRechazo },
         req,
       ).catch((e) => console.error('No se pudo auditar la solicitud', solicitud._id, e.message));
+    }
+
+    if (solicitud.tipo === 'jugador-claim' && ['aceptado', 'rechazado'].includes(solicitud.estado)) {
+      mandarMailReclamoResuelto(solicitud);
     }
 
     // Avisa al creador de la decisión final (aprobada o rechazada).

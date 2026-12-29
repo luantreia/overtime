@@ -148,6 +148,14 @@ export function textoReclamoNuevo({ tipo, jugador, disputa, dias }) {
   return { titulo: 'Reclaman un jugador', mensaje: `Alguien dice que ${deJugador(jugador)} es suyo. Tenés ${dias} días para responder.` };
 }
 
+/** Para quien manejaba una ficha libre que alguien reclamó y quedó suya en el momento. */
+export function textoFichaReclamada({ jugador, persona }) {
+  return {
+    titulo: 'Un jugador ya tiene dueño',
+    mensaje: `${persona || 'Alguien'} reclamó ${deJugador(jugador)} y ahora es suyo. Vos lo seguís administrando. Si no es esa persona, avisale a Overtime.`,
+  };
+}
+
 /** Para los admins de Overtime. */
 export function textoReclamoEscalado({ jugador, motivo }) {
   const porque = motivo === 'desacuerdo' ? 'El dueño actual no está de acuerdo.' : 'Nadie respondió a tiempo.';

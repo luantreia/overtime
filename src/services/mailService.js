@@ -113,6 +113,20 @@ export async function enviarMailVerificacion({ to, nombre, token, origen }) {
   });
 }
 
+/** Respuesta a un reclamo de ficha. Sin esto, quien no vuelve a entrar no se entera. */
+export async function enviarMailReclamoResuelto({ to, nombre, jugador, aceptado, motivo }) {
+  const base = (process.env.MANAGER_URL || 'https://manager.overtimedodgeball.com').replace(/\/+$/, '');
+  return enviarMail({
+    to,
+    subject: aceptado ? 'Tu ficha de jugador ya es tuya' : 'Respuesta a tu reclamo en Overtime',
+    text:
+      `Hola ${nombre || ''},\n\n` +
+      (aceptado
+        ? `Aprobamos tu reclamo: la ficha de ${jugador} ya es tuya. Mirá tus partidos y estadísticas acá:\n${base}/dashboard`
+        : `Tu reclamo sobre la ficha de ${jugador} fue rechazado.${motivo ? ` Motivo: ${motivo}` : ''}\n\nPodés ver el detalle acá:\n${base}/notificaciones`),
+  });
+}
+
 /** Panel de organizaciones: es otra app, y el creador no tiene forma de adivinar la URL. */
 export function urlPanelOrganizaciones() {
   return (process.env.ORGANIZACIONES_URL || 'https://organizaciones.overtimedodgeball.com').replace(/\/+$/, '');

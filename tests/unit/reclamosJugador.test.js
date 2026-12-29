@@ -126,6 +126,91 @@ describe('ficha libre', () => {
   });
 });
 
+describe('ficha libre con email confirmado: es suya en el momento', () => {
+  const confirmar = (...ids) => M.Usuario.collection.updateMany({ _id: { $in: ids } }, { $set: { emailVerificado: true } });
+  const estado = (user) => pedir('get', '/jugadores/me/reclamo', user).then((r) => r.body);
+
+  it('la vincula, avisa a quien la manejaba (que la sigue administrando) y deja registro', async () => {
+    await confirmar('nuevo');
+    const id = await ficha({ creadoPor: 'creador', administradores: ['creador'] });
+    const r = await reclamar(id, 'nuevo', undefined);
+    expect(r.status).toBe(201);
+    expect(r.body).toMatchObject({ vinculado: true, jugador: { _id: id, nombre: 'Ana' } });
+    expect(await M.Jugador.findById(id).lean()).toMatchObject({ userId: 'nuevo', perfilReclamado: true, creadoPor: 'creador', administradores: ['creador', 'nuevo'] });
+    expect((await avisos('creador', 1))[0]).toMatchObject({ titulo: 'Un jugador ya tiene dueño' });
+    expect(await M.Solicitud.find({ entidad: id }).lean()).toMatchObject([{ estado: 'aceptado', creadoPor: 'nuevo' }]);
+    expect(await estado('nuevo')).toEqual({ ficha: { _id: id, nombre: 'Ana' }, pendiente: null });
+  });
+  it('una con dueño nunca es automática', async () => {
+    await confirmar('nuevo');
+    const id = await conDuenio();
+    expect((await reclamar(id)).body).toMatchObject({ vinculado: false, disputa: true, faltaConfirmarEmail: false });
+    expect((await M.Jugador.findById(id)).userId).toBe('duenio');
+  });
+  it('dos personas a la vez: gana una sola', async () => {
+    await confirmar('nuevo', 'dt');
+    const id = await ficha({ creadoPor: 'creador' });
+    const rs = await Promise.all(['nuevo', 'dt'].map((u) => reclamar(id, u)));
+    expect(rs.filter((r) => r.body.vinculado)).toHaveLength(1);
+    const j = await M.Jugador.findById(id).lean();
+    expect(j.administradores).toEqual([j.userId]);
+  });
+  it('la misma persona, dos fichas a la vez: se queda con una sola', async () => {
+    await confirmar('nuevo');
+    const ids = await Promise.all([1, 2, 3].map(() => ficha({ creadoPor: 'creador' })));
+    await Promise.all(ids.map((id) => reclamar(id)));
+    expect(await M.Jugador.countDocuments({ userId: 'nuevo' })).toBe(1);
+  });
+  it('si ya se la rechazaron, la decide alguien', async () => {
+    const id = await ficha({ creadoPor: 'creador' });
+    const { body } = await reclamar(id);
+    await resolver(body.solicitudId, 'creador', 'rechazado', 'no sos vos');
+    await confirmar('nuevo');
+    expect((await reclamar(id)).body).toMatchObject({ vinculado: false, faltaConfirmarEmail: false });
+    expect((await M.Jugador.findById(id)).userId).toBeFalsy();
+  });
+  it('sin confirmar queda pedido; al confirmar el email se completa solo', async () => {
+    const id = await ficha({ creadoPor: 'creador' });
+    expect((await reclamar(id)).body).toMatchObject({ vinculado: false, faltaConfirmarEmail: true });
+    expect((await estado('nuevo')).pendiente).toEqual({ jugadorId: id, nombre: 'Ana', faltaConfirmarEmail: true });
+    expect(await servicio.completarReclamoPendiente('nuevo')).toBeNull();
+    await confirmar('nuevo');
+    expect(await servicio.completarReclamoPendiente('nuevo')).toEqual({ _id: id, nombre: 'Ana' });
+    expect((await M.Jugador.findById(id)).userId).toBe('nuevo');
+    expect(await M.Solicitud.countDocuments({ entidad: id, estado: 'aceptado' })).toBe(1);
+  });
+  it('si mientras tanto se la quedó otro, el pedido sigue pendiente', async () => {
+    const id = await ficha({ creadoPor: 'creador' });
+    await reclamar(id);
+    await confirmar('nuevo', 'dt');
+    expect((await reclamar(id, 'dt')).body.vinculado).toBe(true);
+    expect(await servicio.completarReclamoPendiente('nuevo')).toBeNull();
+    expect(await M.Solicitud.findOne({ creadoPor: 'nuevo' }).lean()).toMatchObject({ estado: 'pendiente' });
+    expect((await M.Jugador.findById(id)).userId).toBe('dt');
+  });
+  it('con un pedido por otra ficha, dice por cuál', async () => {
+    await reclamar(await ficha({ creadoPor: 'creador' }));
+    const r = await reclamar(await ficha({ nombre: 'Beto', creadoPor: 'creador' }));
+    expect(r.status).toBe(400);
+    expect(r.body).toMatchObject({ codigo: 'RECLAMO_PENDIENTE', message: expect.stringContaining('por Ana') });
+  });
+});
+
+describe('búsqueda de jugadores', () => {
+  it.each(['Juan Gómez', 'juan gomez', 'Gomez Juan', ' Juan   Gomez ', '@juan.g'])('%s encuentra a los dos Gómez', async (q) => {
+    await ficha({ nombre: 'Juan Gomez', tag: 'juan.gomez' });
+    await ficha({ nombre: 'Juan Gómez', tag: 'juan.gomez2' });
+    await ficha({ nombre: 'Juan Pérez', tag: 'juan.perez' });
+    const r = await request(app).get('/jugadores').query({ search: q });
+    expect(r.body.total).toBe(2);
+  });
+  it('no interpreta símbolos como patrón', async () => {
+    await ficha({ nombre: 'Franco (almafuerte)' });
+    expect((await request(app).get('/jugadores').query({ search: '(alma' })).body.total).toBe(1);
+    expect((await request(app).get('/jugadores').query({ search: '.*' })).body.total).toBe(0);
+  });
+});
+
 describe('disputa', () => {
   it('pide un motivo', async () => {
     const r = await pedir('post', `/jugadores/${await conDuenio()}/claim`, 'nuevo');

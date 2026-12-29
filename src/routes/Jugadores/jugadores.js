@@ -1,5 +1,5 @@
 import express from 'express';
-import { regexBusqueda } from '../../utils/escapeRegex.js';
+import { regexPorPalabra } from '../../utils/escapeRegex.js';
 import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import Jugador from '../../models/Jugador/Jugador.js';
@@ -29,7 +29,7 @@ import { tagValido, normalizarTag, tagEnUso } from '../../utils/tagJugador.js';
 import { signAccessToken, signRefreshToken, verifyAccessToken } from '../../utils/jwt.js';
 import { AuditoriaService } from '../../services/auditoriaService.js';
 import { limpiarMotivo, tieneOtroDuenio } from '../../utils/reclamosJugador.js';
-import { avisarReclamoNuevo } from '../../services/reclamosJugadorService.js';
+import { avisarReclamoNuevo, estadoReclamo, vincularFichaLibre } from '../../services/reclamosJugadorService.js';
 
 /**
  * @swagger
@@ -49,6 +49,15 @@ router.get('/me/profile', verificarToken, async (req, res) => {
     res.json(jugador);
   } catch (error) {
     res.status(500).json({ message: 'Error al obtener perfil', error: error.message });
+  }
+});
+
+// Para las pantallas de reclamo: su ficha, o el pedido que está esperando.
+router.get('/me/reclamo', verificarToken, async (req, res) => {
+  try {
+    res.json(await estadoReclamo(req.user.uid));
+  } catch (error) {
+    res.status(500).json({ message: 'Error al obtener tu reclamo', error: error.message });
   }
 });
 
@@ -261,8 +270,25 @@ router.post('/:id/claim', verificarToken, validarObjectId, async (req, res) => {
       estado: 'pendiente'
     });
 
+    if (existente && String(existente.entidad) !== id) {
+      const otra = await Jugador.findById(existente.entidad).select('nombre').lean();
+      return res.status(400).json({
+        message: `Ya tenés una solicitud de reclamo pendiente${otra ? ` por ${otra.nombre}` : ''}. Cancelala para pedir otra ficha.`,
+        codigo: 'RECLAMO_PENDIENTE',
+      });
+    }
+
+    // Ficha libre: pasa a ser suya en el momento si el email está confirmado. Si no, queda el pedido y se
+    // completa solo al confirmarlo (o si lo aprueba quien la maneja).
+    if (!disputa) {
+      const ficha = await vincularFichaLibre({ uid, jugadorId: id, solicitudId: existente?._id });
+      if (ficha) {
+        return res.status(201).json({ message: 'La ficha ya es tuya', vinculado: true, disputa: false, jugador: ficha });
+      }
+    }
+
     if (existente) {
-      return res.status(400).json({ message: 'Ya tienes una solicitud de reclamo pendiente. Solo puedes tener un perfil activo.' });
+      return res.status(400).json({ message: 'Ya tenés una solicitud de reclamo pendiente por esta ficha.', codigo: 'RECLAMO_PENDIENTE' });
     }
 
     const solicitud = new SolicitudEdicion({
@@ -279,9 +305,12 @@ router.post('/:id/claim', verificarToken, validarObjectId, async (req, res) => {
     await solicitud.save();
     avisarReclamoNuevo(solicitud);
 
+    const { pendiente } = await estadoReclamo(uid);
     res.status(201).json({
       message: 'Solicitud de reclamo enviada correctamente',
       solicitudId: solicitud._id,
+      vinculado: false,
+      faltaConfirmarEmail: Boolean(pendiente?.faltaConfirmarEmail),
       disputa,
     });
   } catch (error) {
@@ -610,13 +639,13 @@ router.get('/', async (req, res) => {
 
     if (search) {
       // Se puede buscar por nombre o por tag. Un @ inicial ("@sofia") se ignora.
-      const regex = regexBusqueda(String(search).replace(/^\s*@/, ''));
-      query.$or = [
-        { nombre: regex },
-        { tag: regex },
-        { alias: regex },
-        { dni: regex }
-      ];
+      // Cada palabra tiene que aparecer en alguno de los campos ("gomez juan" encuentra a "Juan Gómez").
+      const palabras = regexPorPalabra(String(search).replace(/^\s*@/, ''));
+      if (palabras.length) {
+        query.$and = palabras.map((regex) => ({
+          $or: [{ nombre: regex }, { tag: regex }, { alias: regex }, { dni: regex }],
+        }));
+      }
     }
 
     const sortField = JUGADORES_SORT_FIELDS.includes(sortBy) ? sortBy : 'nombre';

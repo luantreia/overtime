@@ -8,6 +8,7 @@ import verificarToken from '../middleware/authMiddleware.js';
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from '../utils/jwt.js';
 import mongoose from 'mongoose';
 import { validateUserCreation, handleValidationErrors } from '../validators/userValidator.js';
+import { completarReclamoPendiente } from '../services/reclamosJugadorService.js';
 import { enviarMailResetPassword, enviarMailVerificacion } from '../services/mailService.js';
 import { crearLimiteOlvidePassword } from '../middleware/limiteOlvidePassword.js';
 import { validatePassword } from '../validators/userValidator.js';
@@ -473,7 +474,9 @@ router.post('/verificar-email', async (req, res) => {
     registro.usedAt = new Date();
     await registro.save();
 
-    return res.json({ message: 'Email verificado', emailVerificado: true });
+    // Si había reclamado una ficha libre, esperaba esto para ser suya.
+    const ficha = await completarReclamoPendiente(user._id);
+    return res.json({ message: 'Email verificado', emailVerificado: true, ficha });
   } catch (err) {
     console.error('Error en verificar-email:', err);
     return res.status(500).json({ error: 'No se pudo verificar el email' });
