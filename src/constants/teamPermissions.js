@@ -2,6 +2,9 @@ export const TEAM_PERMISSION_VALUES = [
   'stats.capture',
   'stats.edit',
   'stats.view_private',
+  // Lo que el staff anota sobre cada jugador (motivos de falta, estado físico, evaluaciones).
+  // Aparte de `stats.view_private` porque ese también lo tiene el rol `jugador`.
+  'players.view_private',
   'matches.manage',
   'lineup.manage',
   'trainings.manage',
@@ -26,11 +29,11 @@ export const TEAM_STAFF_ROLES = ['entrenador', 'video_analista', 'preparador_fis
 
 export const TEAM_ROLE_PERMISSION_PRESETS = {
   jugador: ['stats.view_private'],
-  entrenador: ['stats.capture', 'stats.edit', 'stats.view_private', 'lineup.manage', 'trainings.manage'],
-  video_analista: ['stats.capture', 'stats.edit', 'stats.view_private'],
+  entrenador: ['stats.capture', 'stats.edit', 'stats.view_private', 'players.view_private', 'lineup.manage', 'trainings.manage'],
+  video_analista: ['stats.capture', 'stats.edit', 'stats.view_private', 'players.view_private'],
   // El preparador fisico organiza y toma asistencia de los entrenamientos: es literalmente
   // su trabajo, y hasta ahora el rol existia sin ningun permiso que se lo permitiera.
-  preparador_fisico: ['stats.view_private', 'trainings.manage'],
+  preparador_fisico: ['stats.view_private', 'players.view_private', 'trainings.manage'],
   community_manager: [],
   sponsor_manager: [],
   staff: ['stats.capture'],

@@ -19,6 +19,7 @@ import SetPartido from '../models/Partido/SetPartido.js';
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import EstadisticasJugadorSet from '../models/Jugador/EstadisticasJugadorSet.js';
 import EstadisticasJugadorPartidoManual from '../models/Jugador/EstadisticasJugadorPartidoManual.js';
+import Convocatoria from '../models/Equipo/Convocatoria.js';
 import PlanillaEquipo from '../models/Equipo/PlanillaEquipo.js';
 import SolicitudEdicion from '../models/SolicitudEdicion.js';
 import { AuditoriaService } from '../services/auditoriaService.js';
@@ -1183,6 +1184,7 @@ router.delete('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (
     }
 
     await partido.deleteOne();
+    await Convocatoria.deleteMany({ partido: req.params.id });
 
     // Registrar auditoría. A diferencia del resto de las rutas de este archivo (que no
     // la tienen), el borrado es irreversible y hoy no pasa por SolicitudEdicion, así que

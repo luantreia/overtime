@@ -48,6 +48,21 @@ const entrenamientoSchema = new Schema(
     titulo: { type: String, trim: true, default: '' },
     notas: { type: String, trim: true, default: '' },
 
+    /** El plan de la práctica, en orden. Privado del staff. */
+    ejercicios: {
+      type: [new Schema({
+        ejercicio: { type: Schema.Types.ObjectId, ref: 'Ejercicio', required: true },
+        minutos: { type: Number, min: 1, max: 180, default: 10 },
+      }, { _id: false })],
+      default: [],
+    },
+
+    /** Balance al terminar la práctica. Privado del staff, a diferencia de `notas`. */
+    cierre: {
+      bien: { type: String, trim: true, default: '', maxlength: 1000 },
+      mal: { type: String, trim: true, default: '', maxlength: 1000 },
+    },
+
     /** Horario fijo del que salió, y el día que le tocaba aunque después se lo haya movido. */
     origenRecurrente: { type: Schema.Types.ObjectId, ref: 'ActividadRecurrente', default: null },
     diaOriginal: { type: String, default: null },

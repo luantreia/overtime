@@ -42,6 +42,9 @@ const asistenciaEntrenamientoSchema = new Schema(
     respuestaMotivo: { type: String, trim: true, default: '', maxlength: 200 },
     respondidoEn: { type: Date, default: null },
 
+    /** Por qué faltó, según el staff. Sólo con 'ausente' o 'justificado'; no cambia el porcentaje. */
+    motivoFalta: { type: String, enum: ['lesion', 'trabajo_estudio', 'otro', null], default: null },
+
     /** Minutos de demora, cuando el estado es 'tarde'. */
     minutosTarde: { type: Number, default: 0, min: 0 },
 

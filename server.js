@@ -103,6 +103,9 @@ import equipoPartidoRoutes from './src/routes/Equipos/equipoPartido.js';
 import planillaEquipoRoutes from './src/routes/Equipos/planillaEquipo.js';
 import planillaJugadorRoutes from './src/routes/Jugadores/planillaJugador.js';
 import entrenamientoRoutes from './src/routes/Equipos/entrenamientos.js';
+import seguimientoRoutes from './src/routes/Equipos/seguimiento.js';
+import convocatoriaRoutes from './src/routes/Equipos/convocatorias.js';
+import estrategiaRoutes from './src/routes/Equipos/estrategia.js';
 import notificacionesRoutes from './src/routes/notificaciones.js';
 import { setIo, roomUsuario } from './src/services/socketRegistry.js';
 import testRoutes from './src/routes/Equipos/tests.js';
@@ -116,6 +119,7 @@ import jugadorPartidoRoutes from './src/routes/Jugadores/jugadorPartido.js';
 
 import partidosRoutes from './src/routes/partidos.js';
 import tvRoutes from './src/routes/tv.js';
+import chatRoutes from './src/routes/chat.js';
 import videosRoutes from './src/routes/videos.js';
 import canalesYoutubeRoutes from './src/routes/canalesYoutube.js';
 import { migrarTodoAlCatalogo, migrarPartesPorEtiqueta } from './src/services/videoCatalogoService.js';
@@ -302,6 +306,9 @@ app.use('/api/equipo-partido', equipoPartidoRoutes); // Asegúrate de que este m
 app.use('/api/planillas-equipo', planillaEquipoRoutes);
 app.use('/api/planillas-jugador', planillaJugadorRoutes);
 app.use('/api/entrenamientos', entrenamientoRoutes);
+app.use('/api/seguimiento', seguimientoRoutes);
+app.use('/api/convocatorias', convocatoriaRoutes);
+app.use('/api/estrategia', estrategiaRoutes);
 app.use('/api/notificaciones', notificacionesRoutes);
 app.use('/api/tests', testRoutes);
 
@@ -314,6 +321,7 @@ app.use('/api/jugador-partido', jugadorPartidoRoutes);
 
 app.use('/api/partidos', partidosRoutes);
 app.use('/api/tv', tvRoutes);
+app.use('/api/chat', chatRoutes);
 app.use('/api/videos', videosRoutes);
 app.use('/api/youtube-canales', canalesYoutubeRoutes);
 app.use('/api/eventos-set', eventosSetRoutes);
@@ -452,6 +460,7 @@ if (!fs.existsSync('logs')) {
 
 import TimerManager from './src/services/TimerManager.js';
 import { registerPlanillaSockets } from './src/sockets/planillaSockets.js';
+import { registerChatSockets } from './src/sockets/chatSockets.js';
 import { verifyAccessToken } from './src/utils/jwt.js';
 import Usuario from './src/models/Usuario.js';
 import { hasMatchPermission } from './src/services/matchPermissionService.js';
@@ -548,6 +557,7 @@ io.on('connection', (socket) => {
   // Captura simultánea de "Mi planilla" y de la captura oficial por set — ver
   // src/sockets/planillaSockets.js para el detalle de cada evento.
   registerPlanillaSockets(socket);
+  registerChatSockets(socket);
 
   socket.on('join_match', (matchId) => {
     socket.join(matchId);

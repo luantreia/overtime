@@ -19,7 +19,7 @@ const SLUG_EN_VIVO = 'en-vivo';
  * Lo que está al aire ahora: canales activos, cuentas vigiladas (`CanalYoutube.vivosEnTv`) y
  * channelId → vivos[] de todas las cuentas que hay que mirar.
  */
-async function vivosAhora() {
+export async function vivosAhora() {
   const [canales, vigiladas] = await Promise.all([
     CanalTv.find({ activo: true }).sort({ orden: 1, nombre: 1 }).lean(),
     CanalYoutube.find({ vivosEnTv: true }).select('channelId').lean(),

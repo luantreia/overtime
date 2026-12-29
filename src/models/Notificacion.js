@@ -15,6 +15,10 @@ export const TIPOS_NOTIFICACION = [
   'entrenamiento-cambiado',
   'entrenamiento-respuesta',
   'entrenamiento-recordatorio',
+  'convocatoria-convocado',
+  'convocatoria-cambiada',
+  'convocatoria-respuesta',
+  'convocatoria-recordatorio',
   'solicitud-pendiente',
   'solicitud-resuelta',
 ];

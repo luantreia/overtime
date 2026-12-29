@@ -17,6 +17,8 @@ import { DIAS_SEMANA, diaEnZona, esDia, esHora, esZona, ZONA_POR_DEFECTO } from 
 import { avisarSinBloquear, crear as crearAviso, usuariosDeJugadores, adminsDelEquipo } from '../../services/notificacionService.js';
 import { textoHorarioEntrenamiento, textoNuevoEntrenamiento, textoEntrenamientoCambiado, textoRespuestaEntrenamiento, textoRecordatorioEntrenamiento } from '../../utils/avisosPuros.js';
 import Notificacion from '../../models/Notificacion.js';
+import Ejercicio from '../../models/Equipo/Ejercicio.js';
+import { hasTeamPermission } from '../../services/teamPermissionService.js';
 
 const router = express.Router();
 
@@ -47,6 +49,15 @@ const permisoPorEntrenamiento = (permission) =>
     permission,
     resolveEquipoId: (req) => equipoDelEntrenamiento(req.params.id),
     missingMessage: 'Entrenamiento no encontrado',
+  });
+
+/** El rol `jugador` puede leer entrenamientos, pero no lo que el staff anota de cada uno. */
+const veNotasDelStaff = (req) =>
+  hasTeamPermission({
+    equipoId: req.equipoIdPermisos,
+    usuarioId: req.user?.uid,
+    rolGlobal: req.user?.rol,
+    permission: 'players.view_private',
   });
 
 const nombreDe = (j) => {
@@ -91,6 +102,7 @@ router.get(
         .select('entrenamiento estado respuesta')
         .lean();
 
+      const esStaff = await veNotasDelStaff(req);
       const conteos = new Map();
       const respuestas = new Map();
       for (const a of asistencias) {
@@ -107,6 +119,8 @@ router.get(
       return res.json({
         entrenamientos: entrenamientos.map((e) => ({
           ...e,
+          cierre: esStaff ? e.cierre : undefined,
+          ejercicios: esStaff ? e.ejercicios ?? [] : undefined,
           _id: String(e._id),
           equipo: String(e.equipo),
           respuestas: respuestas.get(String(e._id)) ?? { voy: 0, no_voy: 0 },
@@ -205,6 +219,52 @@ router.get(
     }
   }
 );
+
+/**
+ * @swagger
+ * /api/entrenamientos/grilla:
+ *   get:
+ *     summary: Planilla de asistencia, jugadores por fechas (sólo staff)
+ *     tags: [Entrenamientos]
+ *     security: [{ bearerAuth: [] }]
+ */
+router.get('/grilla', verificarToken, cargarRolDesdeBD, permisoPorEquipoEnQuery('players.view_private'), async (req, res) => {
+  try {
+    const equipoId = req.equipoIdPermisos;
+    const leer = (v, porDefecto) => {
+      const f = v ? new Date(String(v)) : porDefecto;
+      return Number.isNaN(f.getTime()) ? porDefecto : f;
+    };
+    const hasta = leer(req.query.hasta, new Date());
+    const desde = leer(req.query.desde, new Date(hasta.getTime() - 60 * 24 * 3600 * 1000));
+
+    const [sesiones, jugadorIds] = await Promise.all([
+      Entrenamiento.find({ equipo: equipoId, estado: 'realizado', fecha: { $gte: desde, $lte: hasta } })
+        .select('fecha tipo titulo').sort({ fecha: 1 }).lean(),
+      plantelVigenteEn(equipoId, new Date()),
+    ]);
+    const [fichas, asistencias] = await Promise.all([
+      Jugador.find({ _id: { $in: jugadorIds } }).select('nombre apellido alias').lean(),
+      AsistenciaEntrenamiento.find({ entrenamiento: { $in: sesiones.map((s) => s._id) }, jugador: { $in: jugadorIds } })
+        .select('entrenamiento jugador estado motivoFalta').lean(),
+    ]);
+
+    const celdas = new Map(fichas.map((j) => [String(j._id), {}]));
+    for (const a of asistencias) {
+      const fila = celdas.get(String(a.jugador));
+      if (fila) fila[String(a.entrenamiento)] = { estado: a.estado, motivoFalta: a.motivoFalta ?? null };
+    }
+    return res.json({
+      sesiones: sesiones.map((s) => ({ _id: String(s._id), fecha: s.fecha, tipo: s.tipo, titulo: s.titulo })),
+      jugadores: fichas
+        .map((j) => ({ jugadorId: String(j._id), jugador: nombreDe(j), celdas: celdas.get(String(j._id)) }))
+        .sort((a, b) => a.jugador.localeCompare(b.jugador, 'es')),
+    });
+  } catch (error) {
+    console.error('Error armando la planilla de asistencia:', error);
+    return res.status(500).json({ error: 'Error al armar la planilla de asistencia' });
+  }
+});
 
 /**
  * Lado del JUGADOR. Todo lo de arriba es para el staff (pide permisos de equipo); estas dos
@@ -654,6 +714,7 @@ router.get(
         : [];
       const fichaPorId = new Map(fichasFaltantes.map((j) => [String(j._id), j]));
 
+      const esStaff = await veNotasDelStaff(req);
       const filas = [...delPlantel].map((jugadorId) => {
         const a = porJugador.get(jugadorId);
         return {
@@ -662,6 +723,7 @@ router.get(
           jugador: nombreDe(a?.jugador ?? fichaPorId.get(jugadorId)),
           estado: a?.estado ?? 'convocado',
           minutosTarde: a?.minutosTarde ?? 0,
+          motivoFalta: esStaff ? a?.motivoFalta ?? null : null,
           notas: a?.notas ?? '',
           respuesta: a?.respuesta ?? 'sin_respuesta',
           respuestaMotivo: a?.respuestaMotivo ?? '',
@@ -670,6 +732,8 @@ router.get(
 
       return res.json({
         ...entrenamiento,
+        cierre: esStaff ? entrenamiento.cierre : undefined,
+        ejercicios: esStaff ? entrenamiento.ejercicios ?? [] : undefined,
         _id: String(entrenamiento._id),
         equipo: String(entrenamiento.equipo),
         asistencias: filas.sort((a, b) => a.jugador.localeCompare(b.jugador, 'es')),
@@ -760,10 +824,20 @@ router.put(
   permisoPorEntrenamiento('trainings.manage'),
   async (req, res) => {
     try {
-      const permitidos = ['fecha', 'duracionMinutos', 'lugar', 'tipo', 'titulo', 'notas', 'estado'];
+      const permitidos = ['fecha', 'duracionMinutos', 'lugar', 'tipo', 'titulo', 'notas', 'estado', 'ejercicios'];
       const cambios = {};
       for (const campo of permitidos) {
         if (req.body?.[campo] !== undefined) cambios[campo] = req.body[campo];
+      }
+
+      if (cambios.ejercicios) {
+        const ids = Array.isArray(cambios.ejercicios) ? cambios.ejercicios.map((e) => String(e?.ejercicio)) : [];
+        const validos = ids.every((id) => mongoose.Types.ObjectId.isValid(id))
+          ? await Ejercicio.countDocuments({ _id: { $in: ids }, equipo: req.equipoIdPermisos })
+          : -1;
+        if (!Array.isArray(cambios.ejercicios) || validos !== new Set(ids).size) {
+          return res.status(400).json({ error: 'Hay ejercicios que no son de este equipo' });
+        }
       }
 
       if (cambios.fecha) {
@@ -773,7 +847,7 @@ router.put(
       }
 
       const previo = await Entrenamiento.findById(req.params.id).select('fecha estado origenRecurrente').lean();
-      if (previo?.origenRecurrente && Object.keys(cambios).some((c) => c !== 'estado' && c !== 'notas')) cambios.modificado = true;
+      if (previo?.origenRecurrente && Object.keys(cambios).some((c) => !['estado', 'notas', 'ejercicios'].includes(c))) cambios.modificado = true;
 
       const actualizado = await Entrenamiento.findByIdAndUpdate(req.params.id, { $set: cambios }, {
         new: true,
@@ -831,10 +905,16 @@ router.put(
       }
 
       const ESTADOS = new Set(['convocado', 'presente', 'tarde', 'ausente', 'justificado']);
+      const MOTIVOS_FALTA = new Set(['lesion', 'trabajo_estudio', 'otro']);
       const operaciones = [];
       for (const fila of filas) {
         if (!mongoose.Types.ObjectId.isValid(fila?.jugadorId)) continue;
         if (!ESTADOS.has(fila?.estado)) continue;
+        // Una pantalla vieja no manda el motivo: en ese caso no se toca el que ya estaba.
+        const falto = fila.estado === 'ausente' || fila.estado === 'justificado';
+        const motivo = !falto ? { motivoFalta: null }
+          : fila.motivoFalta === undefined ? {}
+          : { motivoFalta: MOTIVOS_FALTA.has(fila.motivoFalta) ? fila.motivoFalta : null };
         operaciones.push({
           updateOne: {
             filter: { entrenamiento: req.params.id, jugador: fila.jugadorId },
@@ -843,6 +923,7 @@ router.put(
                 estado: fila.estado,
                 minutosTarde: fila.estado === 'tarde' ? Number(fila.minutosTarde) || 0 : 0,
                 notas: typeof fila.notas === 'string' ? fila.notas : '',
+                ...motivo,
               },
             },
             // upsert: un jugador que se sumó al plantel después de crear el entrenamiento no
@@ -883,6 +964,15 @@ router.put(
         { _id: req.params.id, estado: 'programado' },
         { $set: { estado: 'realizado' } }
       );
+
+      const { cierre } = req.body;
+      if (cierre && typeof cierre === 'object') {
+        const texto = (v) => (typeof v === 'string' ? v.trim().slice(0, 1000) : '');
+        await Entrenamiento.updateOne(
+          { _id: req.params.id },
+          { $set: { cierre: { bien: texto(cierre.bien), mal: texto(cierre.mal) } } }
+        );
+      }
 
       return res.json({ ok: true, actualizadas: operaciones.length });
     } catch (error) {

@@ -51,6 +51,42 @@ const formatoFecha = (fecha) => {
   });
 };
 
+export function textoConvocado(fecha) {
+  return { titulo: 'Te convocaron para un partido', mensaje: `${formatoFecha(fecha)}. Avisá si vas.` };
+}
+
+export function textoDesconvocado(fecha) {
+  return { titulo: 'Cambió la convocatoria', mensaje: `Ya no estás convocado para el partido del ${formatoFecha(fecha)}.` };
+}
+
+export function textoRecordatorioConvocatoria(fecha) {
+  return { titulo: 'Confirmá si jugás', mensaje: `Todavía no respondiste para el partido del ${formatoFecha(fecha)}.` };
+}
+
+/** `que`: 'preguntar' (la respuesta anterior ya no vale), 'detalle', 'cancelado' o 'suspendido'. */
+export function textoConvocatoriaCambiada({ que, fecha, lugar }) {
+  if (que === 'cancelado' || que === 'suspendido') {
+    return { titulo: `Partido ${que}`, mensaje: `No se juega el partido del ${formatoFecha(fecha)}.` };
+  }
+  const cuando = `${formatoFecha(fecha)}${lugar ? `, en ${lugar}` : ''}`;
+  return que === 'preguntar'
+    ? { titulo: 'Cambió la fecha del partido', mensaje: `Ahora es ${cuando}. Volvé a avisar si vas.` }
+    : { titulo: 'Cambió un dato del partido', mensaje: `Ahora es ${cuando}. Tu respuesta sigue igual.` };
+}
+
+export function textoRespuestaConvocatoria({ jugador, respuesta, fecha, motivo, urgente, siguiente, corrigeAlStaff }) {
+  const va = respuesta === 'voy';
+  return {
+    titulo: `${urgente ? 'Urgente: ' : ''}${jugador} ${va ? 'va' : 'no va'} al partido`,
+    mensaje: [
+      `Partido del ${formatoFecha(fecha)}.`,
+      !va && motivo ? `Motivo: ${motivo}.` : '',
+      corrigeAlStaff ? 'Cambia lo que había cargado el staff.' : '',
+      siguiente ? `Primero en espera: ${siguiente}.` : '',
+    ].filter(Boolean).join(' '),
+  };
+}
+
 export function textoNuevoEntrenamiento(fecha) {
   return { titulo: 'Nuevo entrenamiento', mensaje: `Te convocaron: ${formatoFecha(fecha)}.` };
 }

@@ -9,6 +9,7 @@ import ResultadoTest from '../../models/Equipo/ResultadoTest.js';
 import Jugador from '../../models/Jugador/Jugador.js';
 import JugadorEquipo from '../../models/Jugador/JugadorEquipo.js';
 import { vigenteEn } from '../../services/jugadoresElegiblesService.js';
+import { aDia } from '../../utils/diaSuelto.js';
 
 const router = express.Router();
 
@@ -41,21 +42,6 @@ const permisoPorTipo = (permission) =>
 const nombreDe = (j) => {
   if (!j || typeof j === 'string') return 'Jugador';
   return j.alias || [j.nombre, j.apellido].filter(Boolean).join(' ').trim() || 'Jugador';
-};
-
-/**
- * `YYYY-MM-DD` → medianoche UTC de ese día.
- *
- * Un test es del día, no del momento. Guardar la hora rompería el índice único
- * {jugador, tipoTest, fecha}: dos mediciones del mismo día a horas distintas no colisionarían
- * y el jugador quedaría con dos valores para la misma jornada.
- */
-const aDia = (valor) => {
-  if (!valor) return null;
-  const texto = String(valor).slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(texto)) return null;
-  const fecha = new Date(`${texto}T00:00:00.000Z`);
-  return Number.isNaN(fecha.getTime()) ? null : fecha;
 };
 
 // ---------------------------------------------------------------------------- catálogo

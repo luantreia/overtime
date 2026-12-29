@@ -325,6 +325,21 @@ PartidoSchema.pre('save', async function (next) {
   }
 });
 
+// La convocatoria de cada equipo sigue al partido: si cambia de día, vuelve a preguntar.
+const CAMPOS_CONVOCATORIA = ['fecha', 'estado', 'sede', 'cancha', 'ubicacion'];
+const avisarConvocatorias = (id) =>
+  import('../../services/convocatoriaService.js')
+    .then((s) => s.sincronizarPartido(id))
+    .catch((e) => console.error('No se pudo actualizar la convocatoria:', e.message));
+
+PartidoSchema.pre('save', function (next) {
+  this.$locals.tocaConvocatoria = !this.isNew && CAMPOS_CONVOCATORIA.some((c) => this.isModified(c));
+  next();
+});
+PartidoSchema.post('save', function () {
+  if (this.$locals.tocaConvocatoria) void avisarConvocatorias(this._id);
+});
+
 PartidoSchema.post('save', async function () {
   if (this.estado !== 'finalizado') return;
 

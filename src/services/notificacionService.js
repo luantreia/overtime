@@ -90,12 +90,12 @@ export async function usuariosDeJugadores(jugadorIds = []) {
   return destinatariosUnicos(jugadores.map((j) => j.userId));
 }
 
-/** uids que gestionan el equipo (DT, admins y miembros con permiso de entrenamientos). */
-export async function adminsDelEquipo(equipoId) {
+/** uids que gestionan el equipo: creador, admins y miembros con `permiso`. */
+export async function adminsDelEquipo(equipoId, permiso = 'trainings.manage') {
   const equipo = await Equipo.findById(equipoId).select('creadoPor administradores').lean();
   if (!equipo) return [];
   const miembros = await MiembroEquipo.find({ equipo: equipoId, estado: 'activo' })
     .select('usuarioId rol permisos estado')
     .lean();
-  return adminsDeEquipo(equipo, miembros);
+  return adminsDeEquipo(equipo, miembros, permiso);
 }

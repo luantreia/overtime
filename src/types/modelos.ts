@@ -33,12 +33,15 @@ export type AsignacionPartidoEstado = 'activa' | 'revocada';
 export type AsignacionPartidoPermisos = 'match.lineup' | 'match.sets' | 'match.resultado' | 'match.stats' | 'match.view_private' | 'match.video' | 'match.broadcast' | 'match.*';
 export type AsignacionPartidoRol = 'planillero' | 'arbitro' | 'mesa' | 'transmision' | 'veedor';
 export type AsistenciaEntrenamientoEstado = 'convocado' | 'presente' | 'tarde' | 'ausente' | 'justificado';
+export type AsistenciaEntrenamientoMotivoFalta = 'lesion' | 'trabajo_estudio' | 'otro';
 export type AsistenciaEntrenamientoRespuesta = 'sin_respuesta' | 'voy' | 'no_voy';
 export type AuditoriaAccion = 'CREATE' | 'UPDATE' | 'DELETE' | 'APPROVE';
 export type CompetenciaCategoria = 'Masculino' | 'Femenino' | 'Mixto' | 'Libre';
 export type CompetenciaEstado = 'programada' | 'en_curso' | 'finalizada' | 'cancelada' | 'en_creacion';
 export type CompetenciaModalidad = 'Foam' | 'Cloth';
 export type CompetenciaTipo = 'liga' | 'torneo' | 'otro';
+export type ConvocatoriaEstado = 'borrador' | 'enviada' | 'cerrada';
+export type EjercicioObjetivo = 'tiro' | 'atrape' | 'bloqueo' | 'esquive' | 'transicion' | 'opening_rush' | 'fisico' | 'otro';
 export type EntrenamientoEstado = 'programado' | 'realizado' | 'cancelado';
 export type EntrenamientoTipo = 'general' | 'fisico' | 'tactico' | 'tecnico' | 'amistoso_interno' | 'otro';
 export type EquipoCompetenciaEstado = 'suspendido' | 'aceptado' | 'baja';
@@ -53,6 +56,8 @@ export type EstadisticasJugadorPartidoVisibilidadObjetivo = 'organizacion' | 'pu
 export type EstadisticasJugadorSetEstadoPublicacion = 'privada' | 'pendiente_aprobacion' | 'organizacion' | 'publica' | 'rechazada';
 export type EstadisticasJugadorSetVisibilidadObjetivo = 'organizacion' | 'publica';
 export type Estado = 'pendiente' | 'aceptado' | 'descartado';
+export type EstadoFisicoNivel = 'verde' | 'amarillo' | 'rojo';
+export type EtiquetasJugadorEtiquetas = 'corner' | 'center' | 'tirador' | 'catcher' | 'bloqueador' | 'simultaneo' | 'contraataque' | 'lider';
 export type EventoSetMotivo = 'hit' | 'catch' | 'linea' | 'otro';
 export type EventoSetOrigen = 'manual' | 'cv' | 'en_vivo';
 export type EventoSetTipo = 'out' | 'reingreso' | 'cambio';
@@ -84,19 +89,22 @@ export type LobbyCategoria = 'Masculino' | 'Femenino' | 'Mixto' | 'Libre';
 export type LobbyGenderPolicy = 'open' | 'male' | 'female' | 'mixed';
 export type LobbyModalidad = 'Foam' | 'Cloth';
 export type LobbyStatus = 'open' | 'full' | 'playing' | 'finished' | 'cancelled';
+export type Lugar = 'convocado' | 'espera';
 export type MatchPlayerOutcome = 'win' | 'loss' | 'draw';
 export type MatchPlayerTeamColor = 'rojo' | 'azul';
 export type MatchTeamColor = 'rojo' | 'azul';
+export type MensajeChatEstado = 'visible' | 'reportado' | 'borrado';
 export type MiembroEquipoEstado = 'invitado' | 'activo' | 'suspendido' | 'inactivo';
-export type MiembroEquipoPermisos = 'stats.capture' | 'stats.edit' | 'stats.view_private' | 'matches.manage' | 'lineup.manage' | 'trainings.manage' | 'members.manage' | 'team.settings.manage' | 'team.*';
+export type MiembroEquipoPermisos = 'stats.capture' | 'stats.edit' | 'stats.view_private' | 'players.view_private' | 'matches.manage' | 'lineup.manage' | 'trainings.manage' | 'members.manage' | 'team.settings.manage' | 'team.*';
 export type MiembroEquipoRol = 'jugador' | 'entrenador' | 'video_analista' | 'preparador_fisico' | 'community_manager' | 'sponsor_manager' | 'staff' | 'otro';
 export type MiembroEquipoRoles = 'jugador' | 'entrenador' | 'video_analista' | 'preparador_fisico' | 'community_manager' | 'sponsor_manager' | 'staff' | 'otro';
 export type MiembroOrganizacionEstado = 'activo' | 'suspendido' | 'inactivo';
 export type MiembroOrganizacionRol = 'organizador' | 'video_analista' | 'planillero' | 'arbitro' | 'presidente' | 'secretario' | 'tesorero' | 'delegado' | 'coordinador' | 'staff';
 export type MiembroOrganizacionRoles = 'organizador' | 'video_analista' | 'planillero' | 'arbitro' | 'presidente' | 'secretario' | 'tesorero' | 'delegado' | 'coordinador' | 'staff';
 export type Motivo = 'time_out' | 'revision' | 'otro';
+export type NotasRivalEstilo = 'contraataque' | 'posesion' | 'mixto';
 export type NotificacionApp = 'manager' | 'dt';
-export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta';
+export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'convocatoria-convocado' | 'convocatoria-cambiada' | 'convocatoria-respuesta' | 'convocatoria-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta';
 export type Origen = 'inscripcion_web' | 'ranked' | 'partido' | 'manual';
 export type Outcome = 'win' | 'loss' | 'draw';
 export type ParticipacionTemporadaEstado = 'activo' | 'baja' | 'expulsado';
@@ -118,6 +126,8 @@ export type PlanillaPresenteRol = 'jugador' | 'entrenador';
 export type PlanillaSetGanadorSet = 'local' | 'visitante' | 'empate' | 'pendiente';
 export type PropuestaIngestaEstado = 'propuesta' | 'aprobada' | 'rechazada' | 'cargada' | 'error';
 export type PropuestaIngestaTipo = 'organizacion' | 'competencia' | 'temporada' | 'fase' | 'equipo' | 'jugador' | 'jugadorEquipo' | 'partido';
+export type Respuesta = 'sin_respuesta' | 'voy' | 'no_voy';
+export type RespuestaPrevia = 'voy' | 'no_voy';
 export type SetPartidoEstadoSet = 'en_juego' | 'finalizado';
 export type SetPartidoGanadorSet = 'local' | 'visitante' | 'empate' | 'pendiente';
 export type Slot = 'local' | 'visitante';
@@ -220,6 +230,7 @@ export interface AsistenciaEntrenamiento {
   respuesta: AsistenciaEntrenamientoRespuesta;
   respuestaMotivo: string;
   respondidoEn: string | null;
+  motivoFalta: AsistenciaEntrenamientoMotivoFalta | null;
   minutosTarde: number;
   notas: string;
   _id: string;
@@ -290,6 +301,43 @@ export interface Competencia {
   updatedAt?: string;
 }
 
+export interface Convocatoria {
+  equipo: Ref<Equipo>;
+  partido: Ref<Partido>;
+  estado: ConvocatoriaEstado;
+  jugadores: Array<{
+    jugador: Ref<Jugador>;
+    lugar: Lugar;
+    respuesta: Respuesta;
+    motivo: string;
+    respondidoEn: string | null;
+    porStaff: boolean;
+    respuestaPrevia: RespuestaPrevia | null;
+    }>;
+  indicaciones: string;
+  compartirRival: boolean;
+  enviadaEn: string | null;
+  fechaPartido: string | null;
+  lugarPartido: string;
+  creadoPor: string;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface Ejercicio {
+  equipo: Ref<Equipo>;
+  nombre: string;
+  objetivo: EjercicioObjetivo;
+  minutos: number;
+  descripcion: string;
+  activo: boolean;
+  creadoPor: string;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface Entrenamiento {
   equipo: Ref<Equipo>;
   fecha: string;
@@ -300,6 +348,14 @@ export interface Entrenamiento {
   estado: EntrenamientoEstado;
   titulo: string;
   notas: string;
+  ejercicios: Array<{
+    ejercicio: Ref<Ejercicio>;
+    minutos: number;
+    }>;
+  cierre?: {
+    bien: string;
+    mal: string;
+  };
   origenRecurrente: Ref<ActividadRecurrente> | null;
   diaOriginal: string | null;
   modificado: boolean;
@@ -450,6 +506,43 @@ export interface EstadisticasJugadorSet {
   updatedAt?: string;
 }
 
+export interface EstadoFisico {
+  equipo: Ref<Equipo>;
+  jugador: Ref<Jugador>;
+  fecha: string;
+  nivel: EstadoFisicoNivel;
+  nota: string;
+  creadoPor: string;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface EtiquetasJugador {
+  equipo: Ref<Equipo>;
+  jugador: Ref<Jugador>;
+  etiquetas?: Array<EtiquetasJugadorEtiquetas>;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface EvaluacionTecnica {
+  equipo: Ref<Equipo>;
+  jugador: Ref<Jugador>;
+  fecha: string;
+  tiro: number | null;
+  atrape: number | null;
+  bloqueo: number | null;
+  esquive: number | null;
+  lectura: number | null;
+  notas: string;
+  creadoPor: string;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface EventoSet {
   partido: Ref<Partido>;
   setPartido: Ref<SetPartido> | null;
@@ -524,6 +617,17 @@ export interface Feedback {
   page?: string;
   userUid?: string;
   userName?: string;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface Formacion {
+  equipo: Ref<Equipo>;
+  nombre: string;
+  jugadores?: Array<Ref<Jugador>>;
+  notas: string;
+  creadoPor: string;
   _id: string;
   createdAt?: string;
   updatedAt?: string;
@@ -765,6 +869,17 @@ export interface MatchTeam {
   updatedAt?: string;
 }
 
+export interface MensajeChat {
+  sala: string;
+  usuario: string;
+  nombre: string;
+  texto: string;
+  reportes: Array<string>;
+  estado: MensajeChatEstado;
+  createdAt: string;
+  _id: string;
+}
+
 export interface MiembroEquipo {
   equipo: Ref<Equipo>;
   usuarioId: string;
@@ -789,6 +904,18 @@ export interface MiembroOrganizacion {
   estado: MiembroOrganizacionEstado;
   notas?: string;
   creadoPor: string;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface NotasRival {
+  equipo: Ref<Equipo>;
+  rival: Ref<Equipo>;
+  jugadorPeligroso: string;
+  openingRush: string;
+  estilo: NotasRivalEstilo | null;
+  notas: string;
   _id: string;
   createdAt?: string;
   updatedAt?: string;
