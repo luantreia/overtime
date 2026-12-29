@@ -119,6 +119,7 @@ import jugadorPartidoRoutes from './src/routes/Jugadores/jugadorPartido.js';
 
 import partidosRoutes from './src/routes/partidos.js';
 import tvRoutes from './src/routes/tv.js';
+import tvInteraccionRoutes from './src/routes/tvInteraccion.js';
 import chatRoutes from './src/routes/chat.js';
 import videosRoutes from './src/routes/videos.js';
 import canalesYoutubeRoutes from './src/routes/canalesYoutube.js';
@@ -321,6 +322,7 @@ app.use('/api/jugador-partido', jugadorPartidoRoutes);
 
 app.use('/api/partidos', partidosRoutes);
 app.use('/api/tv', tvRoutes);
+app.use('/api/tv', tvInteraccionRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/videos', videosRoutes);
 app.use('/api/youtube-canales', canalesYoutubeRoutes);
@@ -461,6 +463,7 @@ if (!fs.existsSync('logs')) {
 import TimerManager from './src/services/TimerManager.js';
 import { registerPlanillaSockets } from './src/sockets/planillaSockets.js';
 import { registerChatSockets } from './src/sockets/chatSockets.js';
+import { registerPresenciaTvSockets } from './src/sockets/presenciaTvSockets.js';
 import { verifyAccessToken } from './src/utils/jwt.js';
 import Usuario from './src/models/Usuario.js';
 import { hasMatchPermission } from './src/services/matchPermissionService.js';
@@ -558,6 +561,7 @@ io.on('connection', (socket) => {
   // src/sockets/planillaSockets.js para el detalle de cada evento.
   registerPlanillaSockets(socket);
   registerChatSockets(socket);
+  registerPresenciaTvSockets(socket);
 
   socket.on('join_match', (matchId) => {
     socket.join(matchId);

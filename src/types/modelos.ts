@@ -869,6 +869,13 @@ export interface MatchTeam {
   updatedAt?: string;
 }
 
+export interface MeGustaTv {
+  item: string;
+  usuario: string;
+  createdAt: string;
+  _id: string;
+}
+
 export interface MensajeChat {
   sala: string;
   usuario: string;
@@ -1294,6 +1301,12 @@ export interface RatingPeriodo {
   updatedAt?: string;
 }
 
+export interface ReproduccionesTv {
+  item: string;
+  total: number;
+  _id: string;
+}
+
 export interface ResultadoTest {
   equipo: Ref<Equipo>;
   jugador: Ref<Jugador>;
@@ -1460,4 +1473,12 @@ export interface Video {
   _id: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface VistaTv {
+  item: string;
+  persona: string;
+  dia: string;
+  createdAt: string;
+  _id: string;
 }

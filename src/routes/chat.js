@@ -4,7 +4,7 @@ import verificarToken from '../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
 import MensajeChat, { RX_SALA_CHAT } from '../models/Chat/MensajeChat.js';
 import { listar, publicar, reportar, borrar } from '../services/chatService.js';
-import Video from '../models/Video/Video.js';
+import { esItemDeTv } from '../services/interaccionTvService.js';
 import CanalTv from '../models/Video/CanalTv.js';
 import { vivosAhora } from './tv.js';
 
@@ -35,10 +35,7 @@ router.param('id', (req, res, next, id) =>
 async function salaAbierta(sala) {
   if (sala === 'tv') return true;
   if (sala.startsWith('canal:')) return Boolean(await CanalTv.exists({ _id: sala.slice('canal:'.length), activo: true }));
-  if (sala.startsWith('video:')) {
-    const id = sala.slice('video:'.length);
-    return Boolean(await Video.exists({ enTv: true, $or: [{ partido: id }, { _id: id, partido: null }] }));
-  }
+  if (sala.startsWith('video:')) return esItemDeTv(sala.slice('video:'.length));
   if (await MensajeChat.exists({ sala })) return true;
   const { porYoutube } = await vivosAhora();
   const videoId = sala.slice('vivo:'.length);
