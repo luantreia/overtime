@@ -4,6 +4,7 @@ import verificarToken from '../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
 import MensajeChat, { RX_SALA_CHAT } from '../models/Chat/MensajeChat.js';
 import { listar, publicar, reportar, borrar } from '../services/chatService.js';
+import CanalTv from '../models/Video/CanalTv.js';
 import { vivosAhora } from './tv.js';
 
 const router = express.Router();
@@ -27,11 +28,13 @@ router.param('id', (req, res, next, id) =>
   mongoose.isValidObjectId(id) ? next() : res.status(400).json({ error: 'id inválido' }));
 
 /**
- * La sala de un vivo se abre sólo mientras está al aire: si no, cualquiera podría inventar
- * salas que nadie ve ni modera. Ya abierta sigue andando aunque YouTube no conteste.
+ * Sólo se escribe en canales activos y en vivos al aire: si no, cualquiera podría inventar salas
+ * que nadie ve ni modera. La de un vivo, ya abierta, sigue andando aunque YouTube no conteste.
  */
 async function salaAbierta(sala) {
-  if (sala === 'tv' || (await MensajeChat.exists({ sala }))) return true;
+  if (sala === 'tv') return true;
+  if (sala.startsWith('canal:')) return Boolean(await CanalTv.exists({ _id: sala.slice('canal:'.length), activo: true }));
+  if (await MensajeChat.exists({ sala })) return true;
   const { porYoutube } = await vivosAhora();
   const videoId = sala.slice('vivo:'.length);
   return [...porYoutube.values()].flat().some((v) => v.videoId === videoId);
@@ -43,7 +46,7 @@ async function salaAbierta(sala) {
  *   get:
  *     summary: Últimos mensajes de una sala del chat público
  *     description: |
- *       `sala` es `tv` o `vivo:<videoId>`. No pide login; con token, `mio` y `yaReporte` salen
+ *       `sala` es `canal:<id de CanalTv>`, `tv` (vista "Todo") o `vivo:<videoId>`. No pide login; con token, `mio` y `yaReporte` salen
  *       para esa cuenta. Los nuevos llegan por Socket.IO: emitir `chat:join` { sala } y escuchar
  *       `chat:mensaje`, `chat:reportado` y `chat:borrado`.
  *     tags: [Chat]
@@ -67,7 +70,7 @@ router.get('/:sala/mensajes', tokenOpcional, conErrores(async (req, res) => {
 
 router.post('/:sala/mensajes', verificarToken, conErrores(async (req, res) => {
   const { sala } = req.params;
-  if (!(await salaAbierta(sala))) return res.status(404).json({ error: 'Esa transmisión no está al aire' });
+  if (!(await salaAbierta(sala))) return res.status(404).json({ error: 'Este chat está cerrado' });
   res.status(201).json(await publicar({ sala, uid: req.user.uid, texto: req.body?.texto }));
 }));
 

@@ -10,6 +10,7 @@ process.env.JWT_SECRET ||= 'secreto-de-prueba-3';
 const { signAccessToken } = await import('../../src/utils/jwt.js');
 const { default: chatRoutes } = await import('../../src/routes/chat.js');
 const { default: MensajeChat } = await import('../../src/models/Chat/MensajeChat.js');
+const { default: CanalTv } = await import('../../src/models/Video/CanalTv.js');
 const { default: Usuario } = await import('../../src/models/Usuario.js');
 const { setIo } = await import('../../src/services/socketRegistry.js');
 
@@ -67,6 +68,19 @@ test('escribir pide cuenta (no email verificado), texto válido y no ir muy segu
 test('salas: rechaza las inválidas y los vivos que no están al aire', async () => {
   expect((await escribir('ana', 'x', 'cualquiera')).status).toBe(400);
   expect((await escribir('ana', 'x', 'vivo:AAAAAAAAAAA')).status).toBe(404);
+});
+
+test('cada canal activo tiene su propio chat', async () => {
+  const [foam, cloth, apagado] = await CanalTv.create([
+    { nombre: 'Foam', slug: 'foam' }, { nombre: 'Cloth', slug: 'cloth' }, { nombre: 'Off', slug: 'off', activo: false },
+  ]);
+  expect((await escribir('ana', 'en foam', `canal:${foam._id}`)).status).toBe(201);
+  const de = async (c) => (await request(app).get(`/api/chat/canal:${c._id}/mensajes`)).body.map((m) => m.texto);
+  expect(await de(foam)).toEqual(['en foam']);
+  expect(await de(cloth)).toEqual([]);
+  expect((await leer()).body).toEqual([]);
+  expect((await escribir('beto', 'x', `canal:${apagado._id}`)).status).toBe(404);
+  expect((await escribir('beto', 'x', `canal:${new mongoose.Types.ObjectId()}`)).status).toBe(404);
 });
 
 test('1 reporte deja aviso, repetir no suma, 3 cuentas lo borran', async () => {

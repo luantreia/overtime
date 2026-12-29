@@ -4,14 +4,15 @@ const { Schema } = mongoose;
 /**
  * Mensaje de chat público. Hoy sólo lo usa Overtime TV.
  *
- * `sala`: `tv` (chat general de la programación) o `vivo:<videoId de YouTube>` (uno por
- * transmisión en vivo, así toda la gente que mira lo mismo cae en la misma charla).
+ * `sala`: `canal:<_id de CanalTv>` (uno por canal; va el _id porque el slug se puede editar),
+ * `tv` (la vista "Todo", que no es un canal) o `vivo:<videoId de YouTube>` (uno por transmisión:
+ * la misma se ve desde varios canales y así toda esa gente cae en la misma charla).
  *
  * Modera la comunidad: el estado sale de cuántas cuentas distintas lo reportaron
  * (ver services/chatService.js). `borrado` no se le manda nunca más a nadie; el documento queda
  * hasta que vence por si hay que revisar un abuso de los reportes.
  */
-export const RX_SALA_CHAT = /^(tv|vivo:[\w-]{11})$/;
+export const RX_SALA_CHAT = /^(tv|canal:[a-f0-9]{24}|vivo:[\w-]{11})$/;
 export const LARGO_MAXIMO_CHAT = 300;
 
 const mensajeChatSchema = new Schema(
