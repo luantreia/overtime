@@ -1,5 +1,6 @@
 // utils/generarEliminatoria.js
 import { shuffleArray } from './helpers.js';
+import { enlazarLlave } from './enlacesLlave.js';
 
 // Orden de emparejamiento profesional (1 vs N, 2 vs N-1, ...). Para size 8: [0, 7, 3, 4, 1, 6, 2, 5].
 // Los pares consecutivos (order[0]-order[1], order[2]-order[3], ...) son los partidos de la primera ronda.
@@ -29,50 +30,62 @@ export function ordenarParticipantes(participaciones, fase) {
   return [...conSeed, ...sinSeed];
 }
 
+/**
+ * La llave entera, de la primera ronda a la final (y el tercer puesto si la fase lo pide). Las
+ * rondas siguientes salen sin equipos: los pone services/avanceLlaveService.js cuando termina cada
+ * partido. Con una cantidad que no es potencia de 2, los mejores entran directo en la segunda ronda.
+ */
 export function generarEliminatoriaDirecta(participaciones, datosBase, fase) {
   const participantes = ordenarParticipantes(participaciones, fase);
-  const n = participantes.length;
-
-  if (n < 2) return [];
+  if (participantes.length < 2) return [];
 
   // Tamaño de la llave: potencia de 2 (2, 4, 8, 16, 32...)
-  const powerOfTwo = Math.pow(2, Math.ceil(Math.log2(n)));
-
-  // Rellenamos con nulls para los BYE (equipos que pasan de ronda sin jugar)
-  const padded = [...participantes];
-  while (padded.length < powerOfTwo) {
-    padded.push(null);
-  }
+  const rondas = Math.ceil(Math.log2(participantes.length));
+  const tamanio = 2 ** rondas;
+  const orden = ordenBracket(tamanio);
+  const conTercero = Boolean(fase.configuracion?.playoff?.tercerPuesto) && rondas > 1;
+  const equipoDe = (pf) => pf?.participacionTemporada?.equipo?._id || pf?.participacionTemporada?.equipo || null;
+  const lado = (i) => (i % 2 === 0 ? 'local' : 'visitante');
 
   const partidos = [];
-  const order = ordenBracket(powerOfTwo);
-
-  for (let i = 0; i < order.length; i += 2) {
-    const localIdx = order[i];
-    const visitIdx = order[i+1];
-
-    const local = padded[localIdx];
-    const visitante = padded[visitIdx];
-
-    if (local || visitante) {
-      const isBye = (local && !visitante) || (!local && visitante);
-
+  for (let ronda = 1; ronda <= rondas; ronda++) {
+    for (let pos = 0; pos < tamanio / 2 ** ronda; pos++) {
+      const [local, visitante] = ronda === 1 ? [participantes[orden[2 * pos]], participantes[orden[2 * pos + 1]]] : [];
       partidos.push({
         ...datosBase,
-        posicionBracket: i / 2,
-        estado: isBye ? 'finalizado' : datosBase.estado,
-        marcadorLocal: (local && !visitante) ? 1 : 0,
-        marcadorVisitante: (!local && visitante) ? 1 : 0,
-        equipoLocal: local?.participacionTemporada?.equipo?._id || local?.participacionTemporada?.equipo || null,
-        equipoVisitante: visitante?.participacionTemporada?.equipo?._id || visitante?.participacionTemporada?.equipo || null,
+        llave: 'ganadores',
+        ronda,
+        posicionBracket: pos,
+        etapa: determinarEtapa(tamanio / 2 ** (ronda - 1)),
+        marcadorLocal: 0,
+        marcadorVisitante: 0,
+        equipoLocal: equipoDe(local),
+        equipoVisitante: equipoDe(visitante),
         participacionFaseLocal: local?._id || null,
         participacionFaseVisitante: visitante?._id || null,
-        etapa: determinarEtapa(powerOfTwo),
+        avanzaGanadorA: ronda < rondas ? { llave: 'ganadores', ronda: ronda + 1, posicion: Math.floor(pos / 2), slot: lado(pos) } : null,
+        avanzaPerdedorA: conTercero && ronda === rondas - 1 ? { llave: 'perdedores', ronda: 1, posicion: 0, slot: lado(pos) } : null,
       });
     }
   }
-
-  return partidos;
+  if (conTercero) {
+    partidos.push({
+      ...datosBase,
+      llave: 'perdedores',
+      ronda: 1,
+      posicionBracket: 0,
+      etapa: 'tercer_puesto',
+      marcadorLocal: 0,
+      marcadorVisitante: 0,
+      equipoLocal: null,
+      equipoVisitante: null,
+      participacionFaseLocal: null,
+      participacionFaseVisitante: null,
+      avanzaGanadorA: null,
+      avanzaPerdedorA: null,
+    });
+  }
+  return enlazarLlave(partidos);
 }
 
 export function determinarEtapa(numParticipantes) {

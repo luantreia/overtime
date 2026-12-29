@@ -61,13 +61,13 @@ describe('generarDobleEliminacion: primera ronda', () => {
     ]);
   });
 
-  test('con BYE (5 participantes): los partidos sin rival quedan finalizados con 1-0', () => {
+  test('5 participantes: sólo se juega 4vs5 y los otros tres entran directo en la segunda ronda', () => {
     const partidos = generarDobleEliminacion(crearParticipantes(5), datosBase, faseDoble);
     const r1 = llave(partidos, 'ganadores').filter(p => p.ronda === 1);
-    expect(r1).toHaveLength(4);
-    const byes = r1.filter(p => p.estado === 'finalizado');
-    expect(byes).toHaveLength(3);
-    byes.forEach(p => expect(p.marcadorLocal + p.marcadorVisitante).toBe(1));
+    expect(r1.map(p => [p.equipoLocal, p.equipoVisitante])).toEqual([['eq4', 'eq5']]);
+    const r2 = llave(partidos, 'ganadores').filter(p => p.ronda === 2);
+    expect(r2.map(p => [p.equipoLocal, p.equipoVisitante])).toEqual([['eq1', null], ['eq2', 'eq3']]);
+    expect(partidos.every(p => p.estado === 'programado')).toBe(true);
   });
 });
 
@@ -109,6 +109,45 @@ describe('generarDobleEliminacion: perdedor de ganadores pasa a perdedores', () 
   });
 });
 
+describe('la llave cierra con cualquier cantidad de equipos', () => {
+  const cantidades = Array.from({ length: 39 }, (_, i) => i + 2);
+  const revisar = (partidos, n) => {
+    const entradas = new Map(partidos.map((p) => [String(p._id), [p.equipoLocal, p.equipoVisitante].filter(Boolean).length]));
+    const lugares = new Set();
+    partidos.forEach((p) => [p.avanzaGanadorA, p.avanzaPerdedorA].filter(Boolean).forEach((e) => {
+      const destino = partidos.find((q) => String(q._id) === String(e.partido));
+      expect(destino).toBeDefined();
+      // Nadie avanza a un lugar ya ocupado.
+      expect(e.slot === 'local' ? destino.equipoLocal : destino.equipoVisitante).toBeNull();
+      const lugar = `${e.partido}/${e.slot}`;
+      expect(lugares.has(lugar)).toBe(false);
+      lugares.add(lugar);
+      entradas.set(String(e.partido), entradas.get(String(e.partido)) + 1);
+    }));
+    partidos.filter((p) => !p.condicional).forEach((p) => expect({ n, entran: entradas.get(String(p._id)) }).toEqual({ n, entran: 2 }));
+    expect(new Set(partidos.flatMap((p) => [p.equipoLocal, p.equipoVisitante]).filter(Boolean)).size).toBe(n);
+  };
+
+  test('eliminación simple: n-1 partidos, y uno más con tercer puesto (desde 4 equipos)', () => {
+    for (const n of cantidades) {
+      const simple = generarFixturePorTipo({ tipo: 'playoff' }, crearParticipantes(n), datosBase);
+      expect(simple).toHaveLength(n - 1);
+      revisar(simple, n);
+      const conTercero = generarFixturePorTipo({ tipo: 'playoff', configuracion: { playoff: { tercerPuesto: true } } }, crearParticipantes(n), datosBase);
+      expect(conTercero).toHaveLength(n < 4 ? n - 1 : n);
+      revisar(conTercero, n);
+    }
+  });
+
+  test('doble eliminación: 2n-2 partidos más el desempate', () => {
+    for (const n of cantidades) {
+      const partidos = generarDobleEliminacion(crearParticipantes(n), datosBase, faseDoble);
+      expect(partidos).toHaveLength(2 * n - 1);
+      revisar(partidos, n);
+    }
+  });
+});
+
 describe('generarFixturePorTipo: despacho por formato', () => {
   test('playoff con formato doble_eliminacion usa el generador de doble eliminación', () => {
     const partidos = generarFixturePorTipo(faseDoble, crearParticipantes(8), datosBase);
@@ -119,6 +158,6 @@ describe('generarFixturePorTipo: despacho por formato', () => {
   test('playoff sin formato sigue siendo eliminación directa (sin llave de perdedores)', () => {
     const partidos = generarFixturePorTipo({ tipo: 'playoff', configuracion: { playoff: { formato: 'simple' } } }, crearParticipantes(8), datosBase);
     expect(partidos.some(p => p.llave === 'perdedores')).toBe(false);
-    expect(partidos).toHaveLength(4);
+    expect(partidos).toHaveLength(7);
   });
 });

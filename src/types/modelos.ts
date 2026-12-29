@@ -1015,12 +1015,14 @@ export interface Partido {
     ronda: number;
     posicion: number;
     slot: Slot;
+    partido?: Ref<Partido>;
     } | null;
   avanzaPerdedorA: {
     llave: Llave;
     ronda: number;
     posicion: number;
     slot: Slot;
+    partido?: Ref<Partido>;
     } | null;
   nombrePartido?: string;
   videoUrl: string;

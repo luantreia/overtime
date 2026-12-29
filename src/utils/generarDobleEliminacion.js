@@ -13,15 +13,12 @@
 // Supuestos a confirmar (regla estándar, no definida en DECISIONES.md):
 //  1. El campeón de perdedores fuerza una segunda final solo si gana la primera (reset condicional).
 //  2. Partido de reset marcado `condicional: true`: el sistema no lo juega salvo que se dé ese caso.
-//  3. Los BYE de la primera ronda de ganadores se marcan finalizados (igual que eliminación directa).
-//     Los BYE no se propagan todavía a la llave de perdedores: un partido de perdedores con un solo
-//     participante real se juega o se resuelve a mano (pendiente).
-//  4. Los partidos de perdedores y de gran final se generan sin equipos (se completan al avanzar).
-//
-// Los partidos incluyen metadatos de enlace (`llave`, `ronda`, `avanzaGanadorA`, `avanzaPerdedorA`)
-// para que el avance de ganadores/perdedores sea explícito. El schema de Partido todavía no
-// persiste `llave` ni los enlaces: ver pendientes en el reporte.
+//  3. Quien queda libre pasa directo: su partido no se genera, ni en ganadores ni en perdedores
+//     (ver utils/enlacesLlave.js). Con cantidades que no son potencia de 2 hay menos de 2N-1.
+//  4. Los partidos de perdedores y de gran final se generan sin equipos; los pone
+//     services/avanceLlaveService.js al terminar cada partido.
 
+import { enlazarLlave } from './enlacesLlave.js';
 import { ordenBracket, ordenarParticipantes, determinarEtapa } from './generarEliminatoria.js';
 
 const enlace = (llave, ronda, posicion, slot) => ({ llave, ronda, posicion, slot });
@@ -65,18 +62,12 @@ export function generarDobleEliminacion(participaciones, datosBase, fase) {
       if (r === 1) {
         const local = padded[order[2 * pos]];
         const visitante = padded[order[2 * pos + 1]];
-        const isBye = (!local) !== (!visitante);
         Object.assign(partido, {
           equipoLocal: local?.participacionTemporada?.equipo?._id || local?.participacionTemporada?.equipo || null,
           equipoVisitante: visitante?.participacionTemporada?.equipo?._id || visitante?.participacionTemporada?.equipo || null,
           participacionFaseLocal: local?._id || null,
           participacionFaseVisitante: visitante?._id || null,
-          estado: isBye ? 'finalizado' : datosBase.estado,
-          marcadorLocal: local && !visitante ? 1 : 0,
-          marcadorVisitante: !local && visitante ? 1 : 0,
         });
-        // Un partido sin ningún participante real no se guarda (no existe en la llave).
-        if (!local && !visitante) continue;
       }
       partidos.push(partido);
     }
@@ -153,5 +144,5 @@ export function generarDobleEliminacion(participaciones, datosBase, fase) {
   const reset = base({ ...granFinal, ronda: 2, condicional: true });
   partidos.push(granFinal, reset);
 
-  return partidos;
+  return enlazarLlave(partidos);
 }

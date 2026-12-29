@@ -786,6 +786,8 @@ router.post(
       ...(await lugarDePartido(req.body)),
       creadoPor: req.user.uid,
     };
+    // Los enlaces de una llave los arma sólo el generador de fixture.
+    for (const campo of ['llave', 'ronda', 'condicional', 'avanzaGanadorA', 'avanzaPerdedorA']) delete data[campo];
     // Un amistoso (sin competencia) no pasó por ningún chequeo de permisos más que estar
     // logueado: no puede nacer ya finalizado ni con resultado o rating cargado. El resultado se
     // carga después por PUT, que exige match.resultado. Los de competencia ya exigieron permiso
@@ -1016,7 +1018,8 @@ router.put(
           return res.status(e.status || 500).json({ message: e.message });
         }
       }
-      res.json(partido);
+      const { avisoLlave } = partido.$locals;
+      res.json(avisoLlave ? { ...partido.toJSON(), avisoLlave } : partido);
       // Finalizado con la consola: cierra el inicio/fin del partido en vivo.
       if (req.body.estado === 'finalizado') {
         cerrarVentanaEnVivo(partido._id).catch((e) => console.error('[ventana] no se pudo cerrar', e.message));

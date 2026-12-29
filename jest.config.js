@@ -1,5 +1,7 @@
 export default {
   testEnvironment: 'node',
+  // Arrancar la base en memoria tarda más de 5 s cuando corren todas las suites juntas.
+  testTimeout: 60000,
   transform: {},
   moduleNameMapper: {
     '^(\\.{1,2}/.*)\\.js$': '$1',

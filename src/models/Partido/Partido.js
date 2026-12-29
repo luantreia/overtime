@@ -4,12 +4,14 @@ import '../Equipo/Equipo.js';
 import { videoPartidoSchema, relojEnVivoSchema, ventanaPartidoSchema } from './tiempoVideo.js';
 const Schema = mongoose.Schema;
 
-// A dónde avanza el ganador o el perdedor de un partido de llave (doble eliminación).
+// A dónde avanza el ganador o el perdedor de un partido de llave.
 const enlaceBracketSchema = new Schema({
   llave: { type: String, enum: ['ganadores', 'perdedores', 'gran_final'], required: true },
   ronda: { type: Number, required: true },
   posicion: { type: Number, required: true },
   slot: { type: String, enum: ['local', 'visitante'], required: true },
+  // El partido destino. Manda sobre la posición, que la organización puede reordenar.
+  partido: { type: Schema.Types.ObjectId, ref: 'Partido' },
 }, { _id: false });
 
 const PartidoSchema = new Schema({
@@ -27,7 +29,9 @@ const PartidoSchema = new Schema({
   division: { type: String, default: null },
   jornada: { type: String, trim: true, default: null }, // ej. "5ª Fecha" — agrupa partidos de una fecha de liga sin importar cuántas competencias jueguen ese día
 
-  // Llave de doble eliminación (ver utils/generarDobleEliminacion.js). Null en los demás formatos.
+  // Llave generada por el sistema (utils/generarEliminatoria.js y generarDobleEliminacion.js). En
+  // eliminación simple todo es 'ganadores' y el tercer puesto es 'perdedores'. Null en los partidos
+  // cargados a mano y en las llaves viejas: esos no avanzan solos.
   llave: { type: String, enum: ['ganadores', 'perdedores', 'gran_final'], default: null },
   ronda: { type: Number, default: null },
   posicionBracket: { type: Number, default: null },
@@ -334,6 +338,15 @@ PartidoSchema.pre('save', async function (next) {
   }
 });
 
+// En una llave, el ganador pasa solo a la ronda siguiente. Se acumula en $locals porque el hook de
+// abajo puede volver a guardar el partido (recalcularMarcador) antes de que se llegue a avanzar.
+PartidoSchema.pre('save', function (next) {
+  if (this.llave && ['estado', 'marcadorLocal', 'marcadorVisitante'].some((c) => this.isModified(c))) {
+    this.$locals.tocaLlave = true;
+  }
+  next();
+});
+
 // La convocatoria de cada equipo sigue al partido: si cambia de día, vuelve a preguntar.
 const CAMPOS_CONVOCATORIA = ['fecha', 'estado', 'sede', 'cancha', 'ubicacion'];
 const avisarConvocatorias = (id) =>
@@ -457,6 +470,19 @@ PartidoSchema.post('save', async function () {
   }
 });
 
+
+PartidoSchema.post('save', async function () {
+  if (!this.$locals.tocaLlave || this.estado !== 'finalizado') return;
+  this.$locals.tocaLlave = false;
+  try {
+    const { avanzarLlave } = await import('../../services/avanceLlaveService.js');
+    this.$locals.avisoLlave = await avanzarLlave(this._id);
+  } catch (err) {
+    // El resultado ya está guardado: un problema al avanzar no puede hacerlo fallar.
+    console.error('[llave] no se pudo avanzar', String(this._id), err.message);
+    this.$locals.avisoLlave = 'El resultado se guardó, pero no pudimos pasar al ganador a la ronda siguiente. Volvé a guardarlo.';
+  }
+});
 
 /**
  * Hasta acá la colección no tenía ningún índice más allá de `_id`: toda consulta por equipo,

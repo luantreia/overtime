@@ -56,6 +56,6 @@ export async function crearFixture({ fase, competencia, temporadaId, uid, fecha 
     }
     throw error;
   }
-  // Los que pasan de ronda sin jugar se guardan ya finalizados: no son partidos a jugar.
-  return guardados.filter((p) => p.estado !== 'finalizado').length;
+  // El desempate de la gran final se juega sólo en un caso: no se cuenta.
+  return guardados.filter((p) => !p.condicional).length;
 }
