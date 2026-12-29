@@ -1,6 +1,7 @@
 // services/chatService.js
 //
-// Chat público (Overtime TV). Escribir y reportar pide cuenta con email verificado; leer, no.
+// Chat público (Overtime TV). Leer es libre y escribir pide cuenta. Reportar pide además el email
+// verificado: si no, una sola persona con tres cuentas inventadas borra lo que quiera.
 // Modera la comunidad: con 1 reporte el mensaje queda con aviso y con 3 se borra.
 
 import MensajeChat, { LARGO_MAXIMO_CHAT } from '../models/Chat/MensajeChat.js';
@@ -32,10 +33,9 @@ const aPublico = (m, uid) => ({
   yaReporte: Boolean(uid) && m.reportes.includes(uid),
 });
 
-async function usuarioVerificado(uid) {
+async function buscarCuenta(uid) {
   const usuario = await Usuario.findById(uid).select('nombre emailVerificado').lean();
   if (!usuario) throw falla(401, 'Tu cuenta ya no existe', 'sin_cuenta');
-  if (!usuario.emailVerificado) throw falla(403, 'Confirmá tu email para participar del chat', 'email_sin_verificar');
   return usuario;
 }
 
@@ -53,7 +53,7 @@ export async function publicar({ sala, uid, texto }) {
   if (!limpio) throw falla(400, 'Escribí un mensaje', 'vacio');
   if (limpio.length > LARGO_MAXIMO_CHAT) throw falla(400, `El mensaje puede tener hasta ${LARGO_MAXIMO_CHAT} caracteres`, 'largo');
 
-  const usuario = await usuarioVerificado(uid);
+  const usuario = await buscarCuenta(uid);
   const reciente = await MensajeChat.exists({ usuario: uid, createdAt: { $gt: new Date(Date.now() - ESPERA_ENTRE_MENSAJES_MS) } });
   if (reciente) throw falla(429, 'Esperá unos segundos antes de mandar otro mensaje', 'muy_seguido');
 
@@ -64,7 +64,8 @@ export async function publicar({ sala, uid, texto }) {
 
 /** Suma el reporte de una cuenta (una vez por mensaje) → { estado }. */
 export async function reportar({ id, uid }) {
-  await usuarioVerificado(uid);
+  const { emailVerificado } = await buscarCuenta(uid);
+  if (!emailVerificado) throw falla(403, 'Confirmá tu email para reportar mensajes', 'email_sin_verificar');
   // En una sola operación: dos reportes simultáneos no pueden pisarse ni contar mal.
   const mensaje = await MensajeChat.findOneAndUpdate(
     { _id: id, estado: { $ne: 'borrado' }, usuario: { $ne: uid }, reportes: { $ne: uid } },

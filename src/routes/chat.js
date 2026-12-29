@@ -51,14 +51,12 @@ async function salaAbierta(sala) {
  *       200:
  *         description: Mensajes, del más viejo al más nuevo
  *   post:
- *     summary: "Escribe en la sala: { texto }. Pide email verificado."
+ *     summary: "Escribe en la sala: { texto }. Pide cuenta."
  *     tags: [Chat]
  *     security: [{ bearerAuth: [] }]
  *     responses:
  *       201:
  *         description: El mensaje creado
- *       403:
- *         description: "Email sin verificar (codigo: email_sin_verificar)"
  *       429:
  *         description: Mensajes demasiado seguidos
  */
@@ -83,6 +81,8 @@ router.post('/:sala/mensajes', verificarToken, conErrores(async (req, res) => {
  *     responses:
  *       200:
  *         description: "{ estado: 'reportado' | 'borrado' }"
+ *       403:
+ *         description: "Email sin verificar (codigo: email_sin_verificar)"
  */
 router.post('/mensajes/:id/reportes', verificarToken, conErrores(async (req, res) => {
   res.json(await reportar({ id: req.params.id, uid: req.user.uid }));

@@ -54,11 +54,9 @@ test('se lee sin cuenta y nunca se exponen uids', async () => {
   }
 });
 
-test('escribir pide cuenta, email verificado, texto válido y no ir muy seguido', async () => {
+test('escribir pide cuenta (no email verificado), texto válido y no ir muy seguido', async () => {
   expect((await request(app).post('/api/chat/tv/mensajes').send({ texto: 'x' })).status).toBe(401);
-  const sinMail = await escribir('sinmail', 'hola');
-  expect(sinMail.status).toBe(403);
-  expect(sinMail.body.codigo).toBe('email_sin_verificar');
+  expect((await escribir('sinmail', 'hola')).status).toBe(201);
   expect((await escribir('ana', '   ')).status).toBe(400);
   expect((await escribir('ana', { $gt: '' })).status).toBe(400);
   expect((await escribir('ana', 'x'.repeat(301))).status).toBe(400);
@@ -74,7 +72,9 @@ test('salas: rechaza las inválidas y los vivos que no están al aire', async ()
 test('1 reporte deja aviso, repetir no suma, 3 cuentas lo borran', async () => {
   const id = (await escribir('ana', 'algo feo')).body._id;
   expect((await reportar('ana', id)).status).toBe(400);
-  expect((await reportar('sinmail', id)).status).toBe(403);
+  const sinMail = await reportar('sinmail', id);
+  expect(sinMail.status).toBe(403);
+  expect(sinMail.body.codigo).toBe('email_sin_verificar');
 
   expect((await reportar('beto', id)).body.estado).toBe('reportado');
   expect((await reportar('beto', id)).body.estado).toBe('reportado');
