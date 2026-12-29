@@ -14,6 +14,7 @@ import { verificarEntidad } from '../../middleware/verificarEntidad.js';
 import Usuario from '../../models/Usuario.js';
 import { puedeSumarGenteACompetencia } from '../../services/competenciaPermissionService.js';
 import { hasOrgPermission } from '../../services/orgPermissionService.js';
+import { crearAltaGuiada, datosParaAlta } from '../../services/altaGuiadaService.js';
 import { sinCamposProtegidos } from '../../utils/camposProtegidos.js';
 
 const router = express.Router();
@@ -161,6 +162,65 @@ router.get( '/:id',
     }
   }
 );
+
+const responderAlta = (res, error) => {
+  if (error.status) return res.status(error.status).json({ message: error.message, codigo: error.codigo });
+  console.error('Error en el alta guiada:', error);
+  return res.status(500).json({ message: 'No se pudo completar. No se guardó nada: probá de nuevo.' });
+};
+
+/**
+ * @swagger
+ * /api/competencias/{id}/alta-guiada:
+ *   get:
+ *     summary: Datos para abrir otra temporada de una liga (formato anterior, equipos y divisiones)
+ *     tags: [Competencias]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - in: path
+ *         name: id
+ *         required: true
+ *         schema:
+ *           type: string
+ *           format: ObjectId
+ *     responses:
+ *       200:
+ *         description: Liga, temporada anterior y equipos que ya la jugaron
+ *       403:
+ *         description: Sin permiso para gestionar la liga
+ * /api/competencias/alta-guiada:
+ *   post:
+ *     summary: Crea de una vez liga (opcional), temporada, fases, equipos y partidos
+ *     description: Todo o nada. Los equipos que ya jugaron la liga entran directo; los demás reciben una solicitud.
+ *     tags: [Competencias]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       201:
+ *         description: Temporada creada
+ *       400:
+ *         $ref: '#/components/responses/BadRequest'
+ *       403:
+ *         description: Sin permiso, o hay equipos sin verificar
+ *       409:
+ *         description: Ya existe una temporada o liga con ese nombre
+ */
+router.get('/:id/alta-guiada', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
+  try {
+    res.json(await datosParaAlta({ competenciaId: req.params.id, usuarioId: req.user.uid, rolGlobal: req.user.rol }));
+  } catch (error) {
+    responderAlta(res, error);
+  }
+});
+
+router.post('/alta-guiada', verificarToken, cargarRolDesdeBD, async (req, res) => {
+  try {
+    res.status(201).json(await crearAltaGuiada({ body: req.body, usuarioId: req.user.uid, rolGlobal: req.user.rol }));
+  } catch (error) {
+    responderAlta(res, error);
+  }
+});
 
 // GET /competencias/:id/detalle — árbol completo en 1 request (reemplaza loadAll N+1)
 router.get(

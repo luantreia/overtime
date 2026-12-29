@@ -8,6 +8,7 @@ import EquipoCompetencia from '../../models/Equipo/EquipoCompetencia.js';
 import Temporada from '../../models/Competencia/Temporada.js';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
+import { reconocerEquipos } from '../../services/reconocerEquiposService.js';
 import { crearEquipoCompetenciaAuto } from '../../services/equipoCompetenciaService.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import ParticipacionFase from '../../models/Equipo/ParticipacionFase.js';
@@ -323,8 +324,10 @@ router.get('/:id', verificarToken, validarObjectId, async (req, res) => {
  *       500:
  *         description: Error del servidor
  */
+// Sólo quien gestiona la competencia inscribe directo. El equipo pide entrar con una solicitud
+// (participacion-temporada-crear): si no, cualquiera se metería solo en cualquier liga.
 router.post('/', verificarToken, cargarRolDesdeBD, validarCamposManual,
-  requierePermisoInscripcion((req) => contextoEquipoTemporada(req.body?.equipo, req.body?.temporada)),
+  requierePermisoInscripcion((req) => contextoEquipoTemporada(req.body?.equipo, req.body?.temporada), { soloCompetencia: true }),
   async (req, res) => {
   try {
 
@@ -342,13 +345,6 @@ router.post('/', verificarToken, cargarRolDesdeBD, validarCamposManual,
     if (!equipoDB) return res.status(400).json({ message: 'Equipo no encontrado' });
     if (!temporadaDB) return res.status(400).json({ message: 'Temporada no encontrada' });
 
-    if (!equipoDB.verificado) {
-      return res.status(403).json({
-        message: 'El equipo no está verificado y no puede inscribirse a una competencia.',
-        codigo: 'EQUIPO_NO_VERIFICADO',
-      });
-    }
-
     // Verificar que no exista ya una participación con el mismo equipo-temporada
     const existe = await ParticipacionTemporada.findOne({ equipo, temporada });
     if (existe) {
@@ -361,6 +357,7 @@ router.post('/', verificarToken, cargarRolDesdeBD, validarCamposManual,
     });
 
     await nueva.save();
+    await reconocerEquipos([equipo], req.user.uid);
 
     // Crear automáticamente la relación en EquipoCompetencia y ParticipacionesFase
     if (temporadaDB.competencia) {
@@ -438,6 +435,12 @@ router.post('/', verificarToken, cargarRolDesdeBD, validarCamposManual,
  */
 router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, validarCamposManual,
   requierePermisoInscripcion((req) => contextoDeParticipacionTemporada(req.params.id)),
+  // Cambiar el equipo o pasarla a otra temporada es una inscripción nueva: lo decide esa competencia.
+  (req, res, next) => (req.body?.temporada || req.body?.equipo
+    ? requierePermisoInscripcion(() => (req.body.temporada
+        ? contextoEquipoTemporada(null, req.body.temporada)
+        : contextoDeParticipacionTemporada(req.params.id)), { soloCompetencia: true })(req, res, next)
+    : next()),
   async (req, res) => {
   try {
     const item = await ParticipacionTemporada.findById(req.params.id);

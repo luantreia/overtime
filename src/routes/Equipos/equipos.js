@@ -85,7 +85,7 @@ router.post('/', verificarToken, async (req, res) => {
       tipo: tipo || 'club',
       pais: pais || '',
       // Alta self-service desde el panel del DT: opera enseguida, pero sin verificar.
-      // Solo un Super Admin puede pasarlo a verificado (PUT /equipos/:id/verificacion).
+      // Pasa a verificado cuando una liga lo acepta, o a mano desde Admin (PUT /equipos/:id/verificacion).
       verificado: false,
       creadoPor: req.user.uid,
       administradores: [req.user.uid],

@@ -17,6 +17,9 @@ import { seleccionLote, seleccionCamposContrato, seleccionSegunAlcance } from '.
 import { obtenerAdminsParaSolicitud } from '../services/obtenerAdminsParaSolicitud.js';
 import { esReclamo, limpiarMotivo, pasarFicha, tieneOtroDuenio } from '../utils/reclamosJugador.js';
 import { avisarReclamoNuevo, escalarPorDesacuerdo, mandarMailReclamoResuelto, reclamosEnManosDeLaComunidad } from '../services/reclamosJugadorService.js';
+import { hasCompetenciaPermission } from '../services/competenciaPermissionService.js';
+import { reconocerEquipos } from '../services/reconocerEquiposService.js';
+import { sumarAFaseInicial } from '../services/altaGuiadaService.js';
 import JugadorEquipo from '../models/Jugador/JugadorEquipo.js';
 import Jugador from '../models/Jugador/Jugador.js';
 import EquipoCompetencia from '../models/Equipo/EquipoCompetencia.js';
@@ -908,26 +911,6 @@ router.post('/', verificarToken, async (req, res) => {
       }
     }
 
-    // Un equipo creado self-service arranca sin verificar: puede gestionar plantilla,
-    // amistosos y estadísticas, pero no entrar a una competencia hasta que un Super
-    // Admin lo valide. Ver PUT /api/equipos/:id/verificacion.
-    const tiposQueExigenEquipoVerificado = [
-      'participacion-temporada-crear',
-      'contratoEquipoCompetencia',
-    ];
-    if (tiposQueExigenEquipoVerificado.includes(tipo)) {
-      const equipoId = datosPropuestos.equipo || datosPropuestos.equipoId;
-      if (equipoId) {
-        const equipo = await Equipo.findById(equipoId).select('verificado nombre').lean();
-        if (equipo && !equipo.verificado) {
-          return res.status(403).json({
-            message: 'Tu equipo todavía no está verificado. Un administrador de Overtime tiene que validarlo antes de que puedas inscribirlo a una competencia.',
-            codigo: 'EQUIPO_NO_VERIFICADO',
-          });
-        }
-      }
-    }
-
     // Para equipos: rechazar si ya tiene suficientes admins
     const MAX_ADMINS_EQUIPO = 3;
     if (tipo === 'usuario-solicitar-admin-equipo' && entidad) {
@@ -1136,7 +1119,19 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
 
     } else if (solicitud.tipo.startsWith('participacion-temporada-')) {
       // 2. Torneos (Equipo <-> Competencia)
-      admins = (grupos.equipo?.length || grupos.competencia?.length)
+      // Quien organiza puede no figurar en la competencia (es admin de la organización): si invita
+      // un equipo, tiene que aceptar el equipo y no la propia liga.
+      const creador = solicitud.creadoPor?.toString();
+      const { equipoId, temporadaId } = solicitud.datosPropuestos ?? {};
+      const invitaLaOrganizacion = solicitud.tipo === 'participacion-temporada-crear' && equipoId && temporadaId
+        && grupos.equipo?.length && !grupos.equipo.includes(creador) && !grupos.competencia?.includes(creador)
+        && await hasCompetenciaPermission({
+          competenciaId: String((await Temporada.findById(temporadaId).select('competencia').lean())?.competencia ?? ''),
+          usuarioId: creador,
+          permission: 'teams.manage',
+        });
+      if (invitaLaOrganizacion) admins = grupos.equipo;
+      else admins = (grupos.equipo?.length || grupos.competencia?.length)
         ? resolverAprobadores(solicitud.creadoPor?.toString(), grupos.equipo || [], grupos.competencia || [])
         : (grupos.global || []); // equipo y competencia huérfanos: fallback a admins globales
 
@@ -1326,7 +1321,8 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
       }
 
       // Actualizar datosPropuestos si vienen
-      if (datosPropuestos) {
+      // Una inscripción se aprueba tal como se pidió: quien la acepta no puede cambiarle el equipo ni la liga.
+      if (datosPropuestos && solicitud.tipo !== 'participacion-temporada-crear') {
         solicitud.datosPropuestos = datosPropuestos;
       }
 
@@ -1745,6 +1741,11 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
               creadoPor: solicitud.creadoPor,
             });
             await nuevaPT.save({ session });
+            // Lo aceptó una liga: con eso alcanza. Del lado de la organización está quien invitó o quien aprueba.
+            const laPidioElEquipo = grupos.equipo?.includes(String(solicitud.creadoPor));
+            await reconocerEquipos([equipoId], laPidioElEquipo ? uid : solicitud.creadoPor, session);
+            // El alta guiada manda la fase que abre la temporada: el equipo entra también a la tabla.
+            if (dp.faseId) await sumarAFaseInicial({ participacion: nuevaPT, faseId: dp.faseId, zona: dp.zona, session });
           } else if (solicitud.tipo === 'jugador-temporada-crear') {
             const { jugadorEquipoId, participacionTemporadaId, estado, rol, numeroCamiseta } = solicitud.datosPropuestos || {};
             if (!jugadorEquipoId || !participacionTemporadaId) throw new Error('jugadorEquipoId y participacionTemporadaId requeridos');

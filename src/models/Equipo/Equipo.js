@@ -30,8 +30,8 @@ const equipoSchema = new Schema({
   },
 
   // Verificacion: un equipo creado por un DT desde su propio panel nace sin verificar.
-  // Puede operar (plantilla, amistosos, estadisticas) pero no inscribirse a
-  // competencias hasta que un Super Admin lo valide.
+  // Opera e inscribe sin restricciones: queda verificado solo cuando una liga lo acepta
+  // (services/reconocerEquiposService.js), sin que intervenga un admin de Overtime.
   verificado: { type: Boolean, default: false, index: true },
   verificadoPor: { type: String, ref: 'Usuario', default: null },
   verificadoEn: { type: Date, default: null },

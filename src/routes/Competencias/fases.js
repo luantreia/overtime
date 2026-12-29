@@ -8,8 +8,7 @@ import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import ParticipacionFase from '../../models/Equipo/ParticipacionFase.js';
 import Partido from '../../models/Partido/Partido.js';
 import { generarRoundRobinPorDivision } from '../../utils/fixtureGenerator.js';
-import EquipoPartido from '../../models/Equipo/EquipoPartido.js';
-import { generarFixturePorTipo } from '../../utils/generadorFixturePorTipo.js';
+import { crearFixture } from '../../services/fixtureService.js';
 import { StandingsService } from '../../services/StandingsService.js';
 import { recalcularFase } from '../../services/participacionFaseService.js';
 import { requireCompetenciaPermission } from '../../middleware/requireCompetenciaPermission.js';
@@ -136,16 +135,6 @@ router.post(
         });
       }
 
-      const participaciones = await ParticipacionFase.find({ fase: faseId })
-        .populate({
-          path: 'participacionTemporada',
-          populate: {
-            path: 'equipo',
-            select: 'nombre escudo tipo pais', // opcional
-          },
-        })
-        .lean();
-
       // Lock por fase: el chequeo "ya existen partidos" + insertMany no es atómico, y un doble
       // clic (o dos pestañas) generaba el fixture dos veces. Una transacción no alcanza (con
       // snapshot isolation las dos ven 0 partidos). El backend corre en una sola instancia, así
@@ -165,85 +154,18 @@ router.post(
         });
       }
 
-      if (participaciones.length < 2) {
-        return res.status(400).json({
-          error: 'Se necesitan al menos 2 equipos para generar partidos',
-        });
-      }
-
-      // Datos base para cada partido
-      const datosBase = {
-        competencia: competencia._id,
-        temporada: fase.temporada?._id,
-        fase: faseId,
-        estado: 'programado',
-        creadoPor: req.user.uid,
-        categoria,
-        modalidad,
-        fecha: new Date(), // Fecha por defecto, se puede ajustar
-      };
-
-      let partidos;
-      try {
-        partidos = generarFixturePorTipo(fase, participaciones, datosBase);
-      } catch (errorTipo) {
-        if (errorTipo.status === 422) {
-          return res.status(422).json({ error: errorTipo.message, codigo: errorTipo.codigo, detalle: errorTipo.tipo });
-        }
-        throw errorTipo;
-      }
-
-      // Validación de estructura de partidos antes de guardar
-      const partidosValidos = partidos.filter(p =>
-        (p.equipoLocal || p.equipoVisitante || p.llave) && p.fecha && p.categoria && p.modalidad
-      );
-
-      if (partidosValidos.length === 0) {
-        return res.status(400).json({ error: 'No se generaron partidos válidos' });
-      }
-
-      const partidosGuardados = await Partido.insertMany(partidosValidos);
-
-      // Si falla la creación de EquipoPartido a mitad de camino, se borra lo insertado: antes
-      // quedaban partidos sin EquipoPartido y el chequeo de arriba impedía regenerar.
-      try {
-      for (const partido of partidosGuardados) {
-        const batch = [];
-        if (partido.equipoLocal) {
-          batch.push({
-            partido: partido._id,
-            equipo: partido.equipoLocal,
-            participacionFase: partido.participacionFaseLocal,
-            esLocal: true,
-            creadoPor: req.user.uid,
-          });
-        }
-        if (partido.equipoVisitante) {
-          batch.push({
-            partido: partido._id,
-            equipo: partido.equipoVisitante,
-            participacionFase: partido.participacionFaseVisitante,
-            esLocal: false,
-            creadoPor: req.user.uid,
-          });
-        }
-        
-        if (batch.length > 0) {
-           await EquipoPartido.create(batch);
-        }
-      }
-      } catch (errorEquipos) {
-        const ids = partidosGuardados.map((p) => p._id);
-        await EquipoPartido.deleteMany({ partido: { $in: ids } }).catch(() => {});
-        await Partido.deleteMany({ _id: { $in: ids } }).catch(() => {});
-        throw errorEquipos;
-      }
+      const cantidad = await crearFixture({
+        fase, competencia, temporadaId: fase.temporada._id, uid: req.user.uid, fecha: fase.temporada.fechaInicio || undefined,
+      });
 
       res.status(201).json({
         mensaje: 'Fixture generado con éxito',
-        cantidad: partidosGuardados.length,
+        cantidad,
       });
     } catch (error) {
+      if (error.status) {
+        return res.status(error.status).json({ error: error.message, codigo: error.codigo, detalle: error.tipo });
+      }
       console.error('Error generando fixture:', error);
       res.status(500).json({ error: 'Error al generar fixture' });
     } finally {
