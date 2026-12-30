@@ -40,6 +40,7 @@ export type AsistenciaEntrenamientoEstado = 'convocado' | 'presente' | 'tarde' |
 export type AsistenciaEntrenamientoMotivoFalta = 'lesion' | 'trabajo_estudio' | 'otro';
 export type AsistenciaEntrenamientoRespuesta = 'sin_respuesta' | 'voy' | 'no_voy';
 export type AuditoriaAccion = 'CREATE' | 'UPDATE' | 'DELETE' | 'APPROVE';
+export type CertamenTipo = 'liga' | 'torneo' | 'otro';
 export type CompetenciaCategoria = 'Masculino' | 'Femenino' | 'Mixto' | 'Libre';
 export type CompetenciaEstado = 'programada' | 'en_curso' | 'finalizada' | 'cancelada' | 'en_creacion';
 export type CompetenciaModalidad = 'Foam' | 'Cloth';
@@ -317,10 +318,23 @@ export interface CanalYoutube {
   updatedAt?: string;
 }
 
+export interface Certamen {
+  nombre: string;
+  descripcion: string;
+  tipo: CertamenTipo;
+  foto: string | null;
+  organizacion: Ref<Organizacion>;
+  creadoPor: string;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface Competencia {
   nombre?: string;
   descripcion?: string;
   organizacion: Ref<Organizacion>;
+  certamen: Ref<Certamen> | null;
   modalidad: CompetenciaModalidad;
   categoria: CompetenciaCategoria;
   tipo: CompetenciaTipo;
@@ -387,6 +401,14 @@ export interface Convocatoria {
   fechaPartido: string | null;
   lugarPartido: string;
   creadoPor: string;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface Edicion {
+  certamen: Ref<Certamen>;
+  nombre: string;
   _id: string;
   createdAt?: string;
   updatedAt?: string;
@@ -1482,6 +1504,7 @@ export interface SolicitudEdicion {
 
 export interface Temporada {
   competencia: Ref<Competencia>;
+  edicion: Ref<Edicion> | null;
   nombre: string;
   descripcion?: string;
   fechaInicio?: string;

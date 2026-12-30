@@ -3,12 +3,18 @@ import Actividad from '../../models/Actividad/Actividad.js';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
+import { actualizar, crear, eliminar, visiblesPara } from '../../services/actividadesService.js';
 
 const router = express.Router();
 
-// Lo oculto lo ve sólo quien lo administra.
-const visiblePara = (user) =>
-  user.rol === 'admin' ? {} : { $or: [{ visibilidadPublica: { $ne: false } }, { creadoPor: user.uid }, { administradores: user.uid }] };
+const manejar = (fn, porDefecto) => async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (error) {
+    if (!error.status) console.error(porDefecto, error);
+    res.status(error.status ?? 500).json({ error: error.status ? error.message : porDefecto });
+  }
+};
 
 /**
  * @swagger
@@ -60,7 +66,7 @@ const visiblePara = (user) =>
 router.get('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
     const { sede, organizacion, tipo, desde, hasta } = req.query;
-    const filtro = visiblePara(req.user);
+    const filtro = await visiblesPara(req.user, organizacion);
     if (sede) filtro.sede = sede;
     if (organizacion) filtro.organizacion = organizacion;
     if (tipo) filtro.tipo = tipo;
@@ -131,7 +137,7 @@ router.get('/publicas', async (req, res) => {
  */
 router.get('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
-    const actividad = await Actividad.findOne({ _id: req.params.id, ...visiblePara(req.user) }).lean();
+    const actividad = await Actividad.findOne({ _id: req.params.id, ...(await visiblesPara(req.user)) }).lean();
     if (!actividad) return res.status(404).json({ error: 'Actividad no encontrada' });
     res.json(actividad);
   } catch (error) {
@@ -139,7 +145,7 @@ router.get('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req
   }
 });
 
-// Crear actividad (solo admin global, por ahora)
+// Crear actividad (quien carga actividades de esa organización, o el admin de Overtime)
 /**
  * @swagger
  * /api/actividades:
@@ -192,46 +198,11 @@ router.get('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req
  *       403:
  *         $ref: '#/components/responses/ForbiddenError'
  */
-router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
-  try {
-    if (req.user.rol !== 'admin') {
-      return res.status(403).json({ error: 'No tenés permisos para crear actividades' });
-    }
+router.post('/', verificarToken, cargarRolDesdeBD, manejar(async (req, res) => {
+  res.status(201).json(await crear(Actividad, 'unica', req.body, req.user));
+}, 'Error al crear actividad'));
 
-    const {
-      nombre, tipo, sede, ubicacion, organizacion,
-      fechaInicio, fechaFin, abiertoA, permiteEspectadores,
-      descripcion, visibilidadPublica,
-    } = req.body;
-
-    if (!nombre || !tipo || !fechaInicio || !fechaFin) {
-      return res.status(400).json({ error: 'Faltan datos obligatorios' });
-    }
-
-    const nuevaActividad = new Actividad({
-      nombre,
-      tipo,
-      sede: sede || null,
-      ubicacion,
-      organizacion: organizacion || null,
-      fechaInicio,
-      fechaFin,
-      abiertoA,
-      permiteEspectadores,
-      descripcion,
-      visibilidadPublica,
-      creadoPor: req.user.uid,
-      administradores: [req.user.uid],
-    });
-
-    const guardada = await nuevaActividad.save();
-    res.status(201).json(guardada);
-  } catch (error) {
-    res.status(400).json({ error: error.message || 'Error al crear actividad' });
-  }
-});
-
-// Actualizar actividad (solo admin global, por ahora)
+// Actualizar actividad (quien carga actividades de esa organización, o el admin de Overtime)
 /**
  * @swagger
  * /api/actividades/{id}:
@@ -257,24 +228,11 @@ router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
  *       404:
  *         $ref: '#/components/responses/NotFound'
  */
-router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
-  try {
-    if (req.user.rol !== 'admin') {
-      return res.status(403).json({ error: 'No tenés permisos para modificar actividades' });
-    }
+router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, manejar(async (req, res) => {
+  res.json(await actualizar(Actividad, 'unica', req.params.id, req.body, req.user));
+}, 'Error al actualizar actividad'));
 
-    const actividad = await Actividad.findById(req.params.id);
-    if (!actividad) return res.status(404).json({ error: 'Actividad no encontrada' });
-
-    Object.assign(actividad, req.body);
-    const actualizada = await actividad.save();
-    res.json(actualizada);
-  } catch (error) {
-    res.status(400).json({ error: error.message || 'Error al actualizar actividad' });
-  }
-});
-
-// Eliminar actividad (solo admin global, por ahora)
+// Eliminar actividad (quien carga actividades de esa organización, o el admin de Overtime)
 /**
  * @swagger
  * /api/actividades/{id}:
@@ -298,18 +256,9 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req
  *       404:
  *         $ref: '#/components/responses/NotFound'
  */
-router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
-  try {
-    if (req.user.rol !== 'admin') {
-      return res.status(403).json({ error: 'No tenés permisos para eliminar actividades' });
-    }
-
-    const actividad = await Actividad.findByIdAndDelete(req.params.id);
-    if (!actividad) return res.status(404).json({ error: 'Actividad no encontrada' });
-    res.json({ mensaje: 'Actividad eliminada' });
-  } catch (error) {
-    res.status(500).json({ error: 'Error al eliminar actividad' });
-  }
-});
+router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, manejar(async (req, res) => {
+  await eliminar(Actividad, 'unica', req.params.id, req.user);
+  res.json({ mensaje: 'Actividad eliminada' });
+}, 'Error al eliminar actividad'));
 
 export default router;

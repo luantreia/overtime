@@ -66,7 +66,7 @@ router.get('/',
       if (!mongoose.Types.ObjectId.isValid(org)) return res.status(400).json({ error: 'organizacion inválida' });
       filtro.organizacion = org;
     }
-    const competencias = await Competencia.find(filtro).populate('organizacion', 'nombre logo').lean();
+    const competencias = await Competencia.find(filtro).populate('organizacion', 'nombre logo').populate('certamen', 'nombre tipo foto').lean();
     res.json(competencias);
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener competencias' });
@@ -233,6 +233,7 @@ router.get(
 
       const competencia = await Competencia.findById(id)
         .populate('organizacion', 'nombre')
+        .populate('certamen', 'nombre')
         .populate('administradores', 'email nombre')
         .lean();
       if (!competencia) return res.status(404).json({ error: 'Competencia no encontrada' });
@@ -334,7 +335,8 @@ router.post( '/',
   cargarRolDesdeBD,
   async (req, res) => {
     try {
-      const { nombre, ...datosCompetencia } = req.body;
+      // De qué certamen es se elige por /api/certamenes, que además ubica sus temporadas.
+      const { nombre, certamen, ...datosCompetencia } = req.body;
 
       const organizacion = await Organizacion.findById(datosCompetencia.organizacion).lean();
 
@@ -405,7 +407,7 @@ router.put( '/:id',
     try {
       // Quién la administra se cambia por su ruta, y a qué organización pertenece no se edita acá:
       // si no, quien organiza una competencia podría sumar gente o llevársela.
-      const protegidos = req.user.rol === 'admin' ? [] : ['administradores', 'organizacion'];
+      const protegidos = ['certamen', ...(req.user.rol === 'admin' ? [] : ['administradores', 'organizacion'])];
       Object.assign(req.competencia, sinCamposProtegidos(req.body, protegidos));
       const actualizada = await req.competencia.save();
       res.json(actualizada);

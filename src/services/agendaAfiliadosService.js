@@ -44,10 +44,10 @@ export async function agendaDeOrganizacion(organizacionId, ahora = new Date()) {
   const [semanales, eventos, sedes] = await Promise.all([
     ActividadRecurrente.find({
       ...publica, equipo: null, tipo: { $ne: 'entrenamiento' }, activa: { $ne: false }, $or: [{ hasta: null }, { hasta: { $gte: hoy } }],
-    }).select('nombre tipo organizacion sede ubicacion diaSemana horaInicio horaFin').populate('sede', 'nombre').lean(),
+    }).select('nombre tipo organizacion sede ubicacion descripcion abiertoA diaSemana horaInicio horaFin').populate('sede', 'nombre').lean(),
     // Las fechas que nacen de una actividad semanal ya están en `semanales`.
     Actividad.find({ ...publica, origenRecurrente: null, fechaFin: { $gte: ahora } })
-      .select('nombre tipo organizacion sede ubicacion fechaInicio fechaFin').sort({ fechaInicio: 1 }).limit(MAX_EVENTOS).populate('sede', 'nombre').lean(),
+      .select('nombre tipo organizacion sede ubicacion descripcion abiertoA fechaInicio fechaFin').sort({ fechaInicio: 1 }).limit(MAX_EVENTOS).populate('sede', 'nombre').lean(),
     Sede.find({ $or: [{ organizacion: { $in: [...deSedes.organizaciones.keys()] } }, { equipo: { $in: [...deSedes.equipos.keys()] } }] })
       .select('organizacion equipo').lean(),
   ]);

@@ -10,6 +10,9 @@ const CompetenciaSchema = new mongoose.Schema({
     required: true
   },
 
+  // De qué certamen es esta categoría ("el Nacional"). null = va sola. Se cambia por /api/certamenes.
+  certamen: { type: mongoose.Schema.Types.ObjectId, ref: 'Certamen', default: null, index: true },
+
   modalidad: {
     type: String,
     enum: ['Foam', 'Cloth'],

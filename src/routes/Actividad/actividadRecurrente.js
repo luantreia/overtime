@@ -6,17 +6,22 @@ import { diaEnZona, ZONA_POR_DEFECTO } from '../../utils/horarioSemanal.js';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
+import { actualizar, crear, eliminar, visiblesPara } from '../../services/actividadesService.js';
 
 const router = express.Router();
+
+const manejar = (fn, porDefecto) => async (req, res) => {
+  try {
+    await fn(req, res);
+  } catch (error) {
+    if (!error.status) console.error(porDefecto, error);
+    res.status(error.status ?? 500).json({ error: error.status ? error.message : porDefecto });
+  }
+};
 
 // Los horarios de entrenamiento de un equipo se crean y se cambian por /api/entrenamientos/horarios,
 // nunca por acá. Los que el equipo abrió a gente nueva se pueden ver.
 const DEL_EQUIPO_ABIERTOS = { equipo: { $ne: null }, abierto: true };
-// Lo oculto lo ve sólo quien lo administra.
-const visiblePara = (user) => ({
-  equipo: null,
-  ...(user.rol === 'admin' ? {} : { $or: [{ visibilidadPublica: { $ne: false } }, { creadoPor: user.uid }, { administradores: user.uid }] }),
-});
 
 /**
  * @swagger
@@ -40,6 +45,12 @@ const visiblePara = (user) => ({
  *         schema:
  *           type: string
  *           format: ObjectId
+ *       - in: query
+ *         name: organizacion
+ *         description: Con permiso para cargar sus actividades, trae también las ocultas
+ *         schema:
+ *           type: string
+ *           format: ObjectId
  *     responses:
  *       200:
  *         description: Lista de plantillas
@@ -48,8 +59,10 @@ const visiblePara = (user) => ({
  */
 router.get('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
-    const filtro = req.user.rol === 'admin' ? { $or: [{ equipo: null }, DEL_EQUIPO_ABIERTOS] } : visiblePara(req.user);
-    if (req.query.sede) filtro.sede = req.query.sede;
+    const { sede, organizacion } = req.query;
+    const filtro = req.user.rol === 'admin' ? { $or: [{ equipo: null }, DEL_EQUIPO_ABIERTOS] } : { equipo: null, ...(await visiblesPara(req.user, organizacion)) };
+    if (sede) filtro.sede = sede;
+    if (organizacion) filtro.organizacion = organizacion;
     const plantillas = await ActividadRecurrente.find(filtro).populate('equipo', 'nombre').lean();
     res.json(plantillas.map((p) => ({ ...p, nombre: nombrePublico(p) })));
   } catch (error) {
@@ -119,7 +132,7 @@ router.get('/publicas', async (req, res) => {
  */
 router.get('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
-    const plantilla = await ActividadRecurrente.findOne({ _id: req.params.id, ...visiblePara(req.user) }).lean();
+    const plantilla = await ActividadRecurrente.findOne({ _id: req.params.id, equipo: null, ...(await visiblesPara(req.user)) }).lean();
     if (!plantilla) return res.status(404).json({ error: 'Plantilla no encontrada' });
     res.json(plantilla);
   } catch (error) {
@@ -127,7 +140,7 @@ router.get('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req
   }
 });
 
-// Crear plantilla recurrente (solo admin global, por ahora)
+// Crear plantilla recurrente (quien carga actividades de esa organización, o el admin de Overtime)
 /**
  * @swagger
  * /api/actividades-recurrentes:
@@ -183,48 +196,11 @@ router.get('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req
  *       403:
  *         $ref: '#/components/responses/ForbiddenError'
  */
-router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
-  try {
-    if (req.user.rol !== 'admin') {
-      return res.status(403).json({ error: 'No tenés permisos para crear plantillas recurrentes' });
-    }
+router.post('/', verificarToken, cargarRolDesdeBD, manejar(async (req, res) => {
+  res.status(201).json(await crear(ActividadRecurrente, 'semanal', req.body, req.user));
+}, 'Error al crear actividad'));
 
-    const {
-      nombre, tipo, sede, ubicacion, organizacion,
-      diaSemana, horaInicio, horaFin, abiertoA, permiteEspectadores,
-      descripcion, visibilidadPublica, activa,
-    } = req.body;
-
-    if (!nombre || !tipo || !diaSemana || !horaInicio || !horaFin) {
-      return res.status(400).json({ error: 'Faltan datos obligatorios' });
-    }
-
-    const nuevaPlantilla = new ActividadRecurrente({
-      nombre,
-      tipo,
-      sede: sede || null,
-      ubicacion,
-      organizacion: organizacion || null,
-      diaSemana,
-      horaInicio,
-      horaFin,
-      abiertoA,
-      permiteEspectadores,
-      descripcion,
-      visibilidadPublica,
-      activa,
-      creadoPor: req.user.uid,
-      administradores: [req.user.uid],
-    });
-
-    const guardada = await nuevaPlantilla.save();
-    res.status(201).json(guardada);
-  } catch (error) {
-    res.status(400).json({ error: error.message || 'Error al crear plantilla' });
-  }
-});
-
-// Actualizar plantilla recurrente (solo admin global, por ahora)
+// Actualizar plantilla recurrente (quien carga actividades de esa organización, o el admin de Overtime)
 /**
  * @swagger
  * /api/actividades-recurrentes/{id}:
@@ -250,24 +226,11 @@ router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
  *       404:
  *         $ref: '#/components/responses/NotFound'
  */
-router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
-  try {
-    if (req.user.rol !== 'admin') {
-      return res.status(403).json({ error: 'No tenés permisos para modificar plantillas recurrentes' });
-    }
+router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, manejar(async (req, res) => {
+  res.json(await actualizar(ActividadRecurrente, 'semanal', req.params.id, req.body, req.user));
+}, 'Error al actualizar actividad'));
 
-    const plantilla = await ActividadRecurrente.findOne({ _id: req.params.id, equipo: null });
-    if (!plantilla) return res.status(404).json({ error: 'Plantilla no encontrada' });
-
-    Object.assign(plantilla, req.body);
-    const actualizada = await plantilla.save();
-    res.json(actualizada);
-  } catch (error) {
-    res.status(400).json({ error: error.message || 'Error al actualizar plantilla' });
-  }
-});
-
-// Eliminar plantilla recurrente (solo admin global, por ahora)
+// Eliminar plantilla recurrente (quien carga actividades de esa organización, o el admin de Overtime)
 /**
  * @swagger
  * /api/actividades-recurrentes/{id}:
@@ -291,18 +254,9 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req
  *       404:
  *         $ref: '#/components/responses/NotFound'
  */
-router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
-  try {
-    if (req.user.rol !== 'admin') {
-      return res.status(403).json({ error: 'No tenés permisos para eliminar plantillas recurrentes' });
-    }
-
-    const plantilla = await ActividadRecurrente.findOneAndDelete({ _id: req.params.id, equipo: null });
-    if (!plantilla) return res.status(404).json({ error: 'Plantilla no encontrada' });
-    res.json({ mensaje: 'Plantilla eliminada' });
-  } catch (error) {
-    res.status(500).json({ error: 'Error al eliminar plantilla' });
-  }
-});
+router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, manejar(async (req, res) => {
+  await eliminar(ActividadRecurrente, 'semanal', req.params.id, req.user);
+  res.json({ mensaje: 'Actividad eliminada' });
+}, 'Error al eliminar actividad'));
 
 export default router;

@@ -24,6 +24,8 @@ import { crear as crearAviso, avisarSinBloquear, adminsDelEquipo } from './notif
 import { textoSolicitudPendiente } from '../utils/avisosPuros.js';
 import { reconocerEquipos } from './reconocerEquiposService.js';
 import { equiposAfiliados } from './afiliacionService.js';
+import { crearCertamen, exigirCategoriaLibre, ordenarCategorias } from './certamenService.js';
+import Certamen from '../models/Competencia/Certamen.js';
 import { shuffleArray } from '../utils/helpers.js';
 import {
   AltaGuiadaError, leerPedido, ordenarFases, fasesDeFormato, fasesCopiadas, preguntaClasificados,
@@ -128,6 +130,32 @@ export async function datosParaAlta({ competenciaId, usuarioId, rolGlobal }) {
   return { competencia, temporadas: temporadas.map((t) => t.nombre), anterior, equipos };
 }
 
+/** Lo que necesita el asistente para la próxima edición: los datos de cada categoría que puede armar. */
+export async function datosParaEdicion({ certamenId, usuarioId, rolGlobal }) {
+  const certamen = await Certamen.findById(certamenId).select('nombre tipo organizacion').lean();
+  if (!certamen) throw new AltaGuiadaError(404, 'No encontramos esa competencia.');
+  const suyas = ordenarCategorias(await Competencia.find({ certamen: certamenId }).select('modalidad categoria').lean());
+  const categorias = [];
+  for (const c of suyas) {
+    try {
+      categorias.push(await datosParaAlta({ competenciaId: String(c._id), usuarioId, rolGlobal }));
+    } catch (error) {
+      if (error.status !== 403) throw error;
+    }
+  }
+  if (!categorias.length) throw new AltaGuiadaError(403, 'No tenés permiso para armar esta competencia. Pedíselo a un admin de la organización.');
+  // Las que existen pero no maneja: no se ofrecen como nuevas.
+  const ajenas = suyas.filter((c) => !categorias.some((d) => String(d.competencia._id) === String(c._id)))
+    .map(({ modalidad, categoria }) => ({ modalidad, categoria }));
+  // Se proponen las que se jugaron la última vez, no una que se dejó de hacer hace años.
+  const ultima = await Temporada.findOne({ competencia: { $in: suyas.map((c) => c._id) } }).sort({ fechaInicio: -1, createdAt: -1 }).select('nombre').lean();
+  return {
+    certamen,
+    ajenas,
+    categorias: categorias.map((c) => ({ ...c, enUltima: !ultima || c.temporadas.includes(ultima.nombre) })),
+  };
+}
+
 async function crearFases({ plan, temporadaId, uid, session }) {
   const ids = plan.map(() => new mongoose.Types.ObjectId());
   const en = (i) => (Number.isInteger(i) ? ids[i] : undefined);
@@ -185,6 +213,94 @@ export async function crearAltaGuiada({ body, usuarioId, rolGlobal }) {
   }
 }
 
+const MAX_CATEGORIAS = 8;
+
+/**
+ * Abre una edición con varias categorías. Todas o ninguna: si una falla, no queda nada a medias.
+ * Body: { certamenId | certamen: { organizacion, nombre, tipo }, temporada, categorias: [...] }, donde
+ * cada categoría lleva `competenciaId` (una que ya existe) o `modalidad` y `categoria`, más lo mismo
+ * que el alta de una liga: copiarDe o formato, clasifican, equipos y generarFixture.
+ */
+export async function crearAltaEdicion({ body = {}, usuarioId, rolGlobal }) {
+  if (!Array.isArray(body.categorias) || !body.categorias.length) throw new AltaGuiadaError(400, 'Elegí al menos una categoría.');
+  if (body.categorias.length > MAX_CATEGORIAS) throw new AltaGuiadaError(400, 'Hay categorías de más.');
+
+  let certamen = null;
+  if (body.certamenId) {
+    certamen = mongoose.isObjectIdOrHexString(body.certamenId) ? await Certamen.findById(body.certamenId).lean() : null;
+    if (!certamen) throw new AltaGuiadaError(404, 'No encontramos esa competencia.');
+  }
+  const base = certamen ?? body.certamen ?? {};
+  const nombre = typeof base.nombre === 'string' ? base.nombre.trim() : '';
+  if (!nombre) throw new AltaGuiadaError(400, 'Ponele un nombre a la competencia.');
+  const organizacion = String(base.organizacion ?? '');
+  const tipo = base.tipo === 'torneo' ? 'torneo' : 'liga';
+
+  const existentes = await Competencia.find({ _id: { $in: body.categorias.map((c) => c?.competenciaId).filter((v) => mongoose.isObjectIdOrHexString(v)) } })
+    .select('certamen modalidad categoria').lean();
+  const pedidos = body.categorias.map((c) => {
+    const ya = c?.competenciaId ? existentes.find((e) => String(e._id) === c.competenciaId) : null;
+    if (c?.competenciaId && (!ya || !certamen || String(ya.certamen) !== String(certamen._id))) {
+      throw new AltaGuiadaError(400, 'Hay una categoría que no es de esta competencia.');
+    }
+    const { modalidad, categoria } = ya ?? c ?? {};
+    const etiqueta = `${modalidad} ${categoria}`;
+    return { etiqueta, pedido: enCategoria(etiqueta, () => leerPedido({
+      ...c,
+      temporada: body.temporada,
+      competencia: { organizacion, nombre: `${nombre} ${etiqueta}`, modalidad, categoria, tipo },
+    })) };
+  });
+  if (new Set(pedidos.map((p) => p.etiqueta)).size !== pedidos.length) throw new AltaGuiadaError(400, 'Hay una categoría repetida.');
+
+  for (const { pedido: p } of pedidos) if (p.competenciaId) await exigirPermiso({ competenciaId: p.competenciaId, usuarioId, rolGlobal });
+  if (!certamen || pedidos.some(({ pedido: p }) => p.nueva)) await exigirPermiso({ organizacionId: organizacion, usuarioId, rolGlobal });
+
+  const claves = [certamen ? `certamen:${certamen._id}` : `org:${organizacion}`, ...pedidos.flatMap(({ pedido: p }) => p.competenciaId ?? [])];
+  if (claves.some((c) => enCurso.has(c))) throw new AltaGuiadaError(409, 'Ya se está creando. Esperá unos segundos.', 'EN_CURSO');
+  claves.forEach((c) => enCurso.add(c));
+  const session = await mongoose.startSession();
+  try {
+    let salidas;
+    let certamenId;
+    await session.withTransaction(async () => {
+      certamenId = certamen?._id ?? (await crearCertamen({ organizacion, nombre, tipo, creadoPor: usuarioId }, session))._id;
+      salidas = [];
+      for (const { etiqueta, pedido } of pedidos) {
+        try {
+          salidas.push(await guardar({ pedido, usuarioId, session, certamenId }));
+        } catch (error) {
+          throw conCategoria(etiqueta, error);
+        }
+      }
+    });
+    salidas.forEach((s, i) => avisar({ ...s, temporada: pedidos[i].pedido.temporada, usuarioId }));
+    return {
+      certamenId,
+      categorias: salidas.map((s, i) => ({
+        competenciaId: s.competencia._id,
+        temporadaId: s.temporadaId,
+        nombre: pedidos[i].etiqueta,
+        inscriptos: s.directos.length,
+        invitados: s.invitados.length,
+        partidos: s.partidos,
+      })),
+    };
+  } finally {
+    claves.forEach((c) => enCurso.delete(c));
+    await session.endSession();
+  }
+}
+
+/** Dice en qué categoría está el problema. Los errores de Mongo se dejan como vienen: la transacción los reintenta. */
+const conCategoria = (etiqueta, error) => {
+  if (error.status) error.message = `${etiqueta}: ${error.message}`;
+  return error;
+};
+const enCategoria = (etiqueta, fn) => {
+  try { return fn(); } catch (error) { throw conCategoria(etiqueta, error); }
+};
+
 /** Al aceptar la invitación, suma el equipo a la fase con la que arranca la temporada. */
 export async function sumarAFaseInicial({ participacion, faseId, zona, session }) {
   if (!mongoose.isValidObjectId(faseId)) return;
@@ -200,7 +316,7 @@ export async function sumarAFaseInicial({ participacion, faseId, zona, session }
   }], { session });
 }
 
-async function guardar({ pedido, usuarioId, session }) {
+async function guardar({ pedido, usuarioId, session, certamenId = null }) {
   const { competenciaId, nueva, temporada, copiarDe, formato, clasifican, equipos, generarFixture } = pedido;
 
   let competencia;
@@ -212,11 +328,13 @@ async function guardar({ pedido, usuarioId, session }) {
     if (repetida) throw new AltaGuiadaError(409, `Esta liga ya tiene una temporada "${temporada.nombre}".`, 'TEMPORADA_REPETIDA');
   } else {
     if (!(await Organizacion.exists({ _id: nueva.organizacion }).session(session))) throw new AltaGuiadaError(404, 'No encontramos la organización.');
+    if (certamenId) await exigirCategoriaLibre({ certamenId, ...nueva }, session);
     const repetida = await Competencia.findOne({ organizacion: nueva.organizacion, nombre: nueva.nombre })
       .collation(sinDistinguirMayusculas).session(session).lean();
     if (repetida) throw new AltaGuiadaError(409, `Ya tenés una liga que se llama "${nueva.nombre}".`, 'LIGA_REPETIDA');
     competencia = new Competencia({
       ...nueva,
+      certamen: certamenId,
       fechaInicio: temporada.fechaInicio,
       fechaFin: temporada.fechaFin,
       creadoPor: usuarioId,

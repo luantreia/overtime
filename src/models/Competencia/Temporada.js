@@ -1,4 +1,6 @@
 import mongoose from 'mongoose';
+import { edicionPara } from '../../services/edicionService.js';
+import './Competencia.js';
 
 const TemporadaSchema = new mongoose.Schema({
   competencia: {
@@ -6,6 +8,8 @@ const TemporadaSchema = new mongoose.Schema({
     ref: 'Competencia',
     required: true,
   },
+  // La edición del certamen ("Nacional 2027"). La pone el hook de abajo.
+  edicion: { type: mongoose.Schema.Types.ObjectId, ref: 'Edicion', default: null, index: true },
   nombre: {
     type: String,
     required: true,
@@ -37,5 +41,12 @@ const TemporadaSchema = new mongoose.Schema({
     ref: 'Usuario',
   }]
 }, { timestamps: true });
+
+TemporadaSchema.pre('save', async function ubicarEnSuEdicion() {
+  if (!this.isNew && !this.isModified('nombre') && !this.isModified('competencia')) return;
+  const session = this.$session();
+  const competencia = await mongoose.model('Competencia').findById(this.competencia).select('certamen').session(session).lean();
+  this.edicion = await edicionPara({ temporada: this, certamenId: competencia?.certamen, session });
+});
 
 export default mongoose.model('Temporada', TemporadaSchema);

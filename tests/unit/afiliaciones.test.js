@@ -197,7 +197,7 @@ describe('actividades y sedes de los afiliados', () => {
     const dia = 86400000;
     const recurrente = { tipo: 'recreativo', diaSemana: 'viernes', horaInicio: '20:00', horaFin: '22:00', creadoPor: 'clubista' };
     await M.Recurrente.create([
-      { ...recurrente, nombre: 'Viernes del club', organizacion: club._id },
+      { ...recurrente, nombre: 'Viernes del club', organizacion: club._id, descripcion: 'Traer agua' },
       { ...recurrente, nombre: 'Oculta', organizacion: club._id, visibilidadPublica: false },
       { ...recurrente, nombre: 'Pausada', organizacion: club._id, activa: false },
       { ...recurrente, nombre: 'Terminada', organizacion: club._id, hasta: '2020-01-01' },
@@ -226,6 +226,7 @@ describe('actividades y sedes de los afiliados', () => {
   it('llega lo público de toda la cadena con su origen; los entrenamientos, nunca', async () => {
     const a = await agenda(asociacion);
     expect(nombres(a)).toEqual([[['Viernes del club', 'Club']], [['Copa propia', null]]]);
+    expect(a.semanales[0].descripcion).toBe('Traer agua');
     expect(a.sedes.map((s) => s.de).sort()).toEqual(['Club', 'Equipo 0']);
     expect(JSON.stringify(a)).not.toMatch(/Entreno|creadoPor|administradores|jugadores|clubista/);
     // No sube: el club no muestra lo de la asociación.
