@@ -58,6 +58,7 @@ export type EstadisticasJugadorSetEstadoPublicacion = 'privada' | 'pendiente_apr
 export type EstadisticasJugadorSetVisibilidadObjetivo = 'organizacion' | 'publica';
 export type Estado = 'pendiente' | 'confirmado' | 'reclamado';
 export type EstadoFisicoNivel = 'verde' | 'amarillo' | 'rojo';
+export type EtapaStaffRol = 'jugador' | 'entrenador' | 'video_analista' | 'preparador_fisico' | 'community_manager' | 'sponsor_manager' | 'staff' | 'otro';
 export type EtiquetasJugadorEtiquetas = 'corner' | 'center' | 'tirador' | 'catcher' | 'bloqueador' | 'simultaneo' | 'contraataque' | 'lider';
 export type EventoSetMotivo = 'hit' | 'catch' | 'linea' | 'otro';
 export type EventoSetOrigen = 'manual' | 'cv' | 'en_vivo';
@@ -546,6 +547,17 @@ export interface EstadoFisico {
   nivel: EstadoFisicoNivel;
   nota: string;
   creadoPor: string;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface EtapaStaff {
+  equipo: Ref<Equipo>;
+  usuarioId: string;
+  rol: EtapaStaffRol;
+  desde: string;
+  hasta: string | null;
   _id: string;
   createdAt?: string;
   updatedAt?: string;

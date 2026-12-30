@@ -15,6 +15,7 @@ import JugadorEquipo from '../../models/Jugador/JugadorEquipo.js';
 import JugadorTemporada from '../../models/Jugador/JugadorTemporada.js';
 import { mergePermissions, permissionImplies } from '../../constants/teamPermissions.js';
 import { rolesDe } from '../../utils/rolesDeMiembro.js';
+import { errorDeInicios, fijarInicios, iniciosDe } from '../../services/etapasStaffService.js';
 import { datosDeUsuarios } from '../../services/staffService.js';
 import { administradoresVisibles, usuarioOpcional } from '../../services/privacidadEmails.js';
 import { hasTeamPermission } from '../../services/teamPermissionService.js';
@@ -814,9 +815,9 @@ router.get(
         .sort({ createdAt: -1 })
         .lean();
 
-      const personas = await datosDeUsuarios(miembros.map((m) => m.usuarioId));
+      const [personas, inicios] = await Promise.all([datosDeUsuarios(miembros.map((m) => m.usuarioId)), iniciosDe(miembros)]);
       return res.status(200).json({
-        miembros: miembros.map((m) => ({ ...m, roles: rolesDe(m), usuario: personas.get(String(m.usuarioId)) || null })),
+        miembros: miembros.map((m, i) => ({ ...m, roles: rolesDe(m), inicios: inicios[i], usuario: personas.get(String(m.usuarioId)) || null })),
       });
     } catch (error) {
       console.error('Error al listar miembros del equipo:', error);
@@ -833,11 +834,13 @@ router.post(
   esAdminDeEntidad(Equipo, 'equipo'),
   async (req, res) => {
     try {
-      const { usuarioId, rol = 'otro', roles, permisos = [], estado = 'activo', notas = '' } = req.body;
+      const { usuarioId, rol = 'otro', roles, permisos = [], estado = 'activo', notas = '', inicios } = req.body;
 
       if (!usuarioId || typeof usuarioId !== 'string') {
         return res.status(400).json({ message: 'usuarioId es obligatorio' });
       }
+      const fechaMal = errorDeInicios(inicios);
+      if (fechaMal) return res.status(400).json({ message: fechaMal });
 
       const yaExiste = await MiembroEquipo.findOne({ equipo: req.params.id, usuarioId });
       if (yaExiste) {
@@ -855,6 +858,7 @@ router.post(
         creadoPor: req.user.uid,
         actualizadoPor: req.user.uid,
       });
+      await fijarInicios(miembro, inicios);
 
       return res.status(201).json(miembro);
     } catch (error) {
@@ -872,8 +876,10 @@ router.put(
   esAdminDeEntidad(Equipo, 'equipo'),
   async (req, res) => {
     try {
-      const { rol, roles, permisos, estado, notas } = req.body;
+      const { rol, roles, permisos, estado, notas, inicios } = req.body;
       const { id: equipoId, usuarioId } = req.params;
+      const fechaMal = errorDeInicios(inicios);
+      if (fechaMal) return res.status(400).json({ message: fechaMal });
 
       const miembro = await MiembroEquipo.findOne({ equipo: equipoId, usuarioId });
       if (!miembro) {
@@ -892,6 +898,7 @@ router.put(
       miembro.actualizadoPor = req.user.uid;
 
       await miembro.save();
+      await fijarInicios(miembro, inicios);
       return res.status(200).json(miembro);
     } catch (error) {
       console.error('Error al actualizar miembro del equipo:', error);
