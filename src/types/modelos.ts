@@ -225,6 +225,16 @@ export interface Afiliacion {
   cortadaPor: string | null;
   cortadaPorLado: AfiliacionCortadaPorLado | null;
   cortadaEn: string | null;
+  oculta?: {
+    afiliado?: {
+      actividades: boolean;
+      sedes: boolean;
+    };
+    organizacion?: {
+      actividades: boolean;
+      sedes: boolean;
+    };
+  };
   clave: string;
   vigente: boolean;
   _id: string;

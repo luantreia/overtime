@@ -9,6 +9,12 @@ const { Schema, model } = mongoose;
 export const ESTADOS_AFILIACION = ['pendiente', 'activa', 'rechazada', 'cancelada', 'vencida', 'cortada'];
 export const LADOS_AFILIACION = ['afiliado', 'organizacion'];
 
+/** Lo que un lado eligió que no se muestre por esta afiliación. Alcanza con que oculte uno. */
+const ocultaDe = () => ({
+  actividades: { type: Boolean, default: false },
+  sedes: { type: Boolean, default: false },
+});
+
 const afiliacionSchema = new Schema({
   // La que recibe afiliados.
   organizacion: { type: Schema.Types.ObjectId, ref: 'Organizacion', required: true },
@@ -28,6 +34,8 @@ const afiliacionSchema = new Schema({
   cortadaPor: { type: String, ref: 'Usuario', default: null },
   cortadaPorLado: { type: String, enum: [...LADOS_AFILIACION, null], default: null },
   cortadaEn: { type: Date, default: null },
+
+  oculta: { afiliado: ocultaDe(), organizacion: ocultaDe() },
 
   // `clave` identifica al par y `vigente` acompaña a pendiente/activa: juntas garantizan que haya
   // una sola a la vez, aunque los dos lados la pidan en el mismo momento.

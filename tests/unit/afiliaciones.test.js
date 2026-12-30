@@ -60,6 +60,9 @@ beforeAll(async () => {
   M.EP = await cargar('models/Equipo/EquipoPartido.js');
   M.Solicitud = await cargar('models/SolicitudEdicion.js');
   M.Aviso = await cargar('models/Notificacion.js');
+  M.Actividad = await cargar('models/Actividad/Actividad.js');
+  M.Recurrente = await cargar('models/Actividad/ActividadRecurrente.js');
+  M.Sede = await cargar('models/Sede/Sede.js');
   app = express();
   app.use(express.json());
   app.use('/afiliaciones', await cargar('routes/Organizaciones/afiliaciones.js'));
@@ -181,6 +184,78 @@ describe('lo que se ve', () => {
     expect((await pedir('get', ruta, null, 'jefa')).body.recibidas).toMatchObject([{ lado: 'organizacion', otro: { nombre: 'Equipo 0', tipo: 'equipo' } }]);
     const suyo = (await pedir('get', `/afiliaciones/gestion?equipo=${id(equipos[0])}`, null, 'dt0')).body;
     expect(suyo.enviadas).toMatchObject([{ lado: 'afiliado', otro: { nombre: 'Asociación', tipo: 'organizacion' } }]);
+  });
+});
+
+describe('actividades y sedes de los afiliados', () => {
+  const agenda = async (org) => (await pedir('get', `/afiliaciones/agenda?organizacion=${id(org)}`)).body;
+  const nombres = (a) => [a.semanales, a.eventos].map((l) => l.map((x) => [x.nombre, x.de]));
+  const ocultar = (user, a, lado, oculta) => pedir('put', `/afiliaciones/${a._id}/visibilidad`, { lado, oculta: { actividades: false, sedes: false, ...oculta } }, user);
+  let delClub, delEquipo;
+
+  beforeEach(async () => {
+    const dia = 86400000;
+    const recurrente = { tipo: 'recreativo', diaSemana: 'viernes', horaInicio: '20:00', horaFin: '22:00', creadoPor: 'clubista' };
+    await M.Recurrente.create([
+      { ...recurrente, nombre: 'Viernes del club', organizacion: club._id },
+      { ...recurrente, nombre: 'Oculta', organizacion: club._id, visibilidadPublica: false },
+      { ...recurrente, nombre: 'Pausada', organizacion: club._id, activa: false },
+      { ...recurrente, nombre: 'Terminada', organizacion: club._id, hasta: '2020-01-01' },
+      { ...recurrente, nombre: 'Entreno abierto', tipo: 'entrenamiento', organizacion: club._id, equipo: equipos[0]._id, abierto: true },
+      { ...recurrente, nombre: 'Entreno sin equipo', tipo: 'entrenamiento', organizacion: club._id },
+      { ...recurrente, nombre: 'Ajena', organizacion: federacion._id },
+    ]);
+    const evento = { tipo: 'evento', creadoPor: 'jefa', fechaInicio: new Date(Date.now() + dia), fechaFin: new Date(Date.now() + 2 * dia) };
+    const semanal = await M.Recurrente.findOne({ nombre: 'Viernes del club' });
+    await M.Actividad.create([
+      { ...evento, nombre: 'Copa propia', organizacion: asociacion._id },
+      { ...evento, nombre: 'Taller privado', organizacion: club._id, visibilidadPublica: false },
+      { ...evento, nombre: 'Pasado', organizacion: club._id, fechaInicio: new Date(0), fechaFin: new Date(1) },
+      { ...evento, nombre: 'Fecha del viernes', organizacion: club._id, origenRecurrente: semanal._id },
+    ]);
+    await M.Sede.create([
+      { nombre: 'Cancha del club', organizacion: club._id, creadoPor: 'clubista' },
+      { nombre: 'Cancha del equipo', equipo: equipos[0]._id, creadoPor: 'dt0' },
+      { nombre: 'Sin dueño', creadoPor: 'x' },
+    ]);
+    delEquipo = await afiliar(0, club, 'clubista');
+    delClub = (await solicitar('clubista', asociacion, { afiliada: id(club) }, 'afiliado')).body;
+    await responder('jefa', delClub);
+  });
+
+  it('llega lo público de toda la cadena con su origen; los entrenamientos, nunca', async () => {
+    const a = await agenda(asociacion);
+    expect(nombres(a)).toEqual([[['Viernes del club', 'Club']], [['Copa propia', null]]]);
+    expect(a.sedes.map((s) => s.de).sort()).toEqual(['Club', 'Equipo 0']);
+    expect(JSON.stringify(a)).not.toMatch(/Entreno|creadoPor|administradores|jugadores|clubista/);
+    // No sube: el club no muestra lo de la asociación.
+    expect(nombres(await agenda(club))[1]).toEqual([]);
+    expect((await pedir('get', `/afiliaciones/agenda?organizacion=${id(equipos[0])}`)).status).toBe(404);
+  });
+
+  it('si oculta cualquiera de los dos no aparece, y el otro no lo puede deshacer', async () => {
+    expect((await ocultar('ajeno', delClub, 'afiliado', { actividades: true })).status).toBe(403);
+    expect((await ocultar('jefa', delClub, 'afiliado', { actividades: true })).status).toBe(403);
+    expect((await pedir('put', `/afiliaciones/${delClub._id}/visibilidad`, { lado: 'afiliado', oculta: { sedes: 'si' } }, 'clubista')).status).toBe(400);
+
+    expect((await ocultar('clubista', delClub, 'afiliado', { actividades: true })).status).toBe(200);
+    await ocultar('jefa', delClub, 'organizacion', {});
+    let a = await agenda(asociacion);
+    expect([a.semanales.length, a.sedes.length]).toEqual([0, 2]);
+    const [item] = (await pedir('get', `/afiliaciones/gestion?organizacion=${id(asociacion)}`, null, 'jefa')).body.activas;
+    expect(item).toMatchObject({ oculta: { actividades: false, sedes: false }, ocultaElOtro: { actividades: true, sedes: false } });
+
+    // Las sedes ocultas en el medio de la cadena tampoco traen lo de más abajo.
+    await ocultar('jefa', delClub, 'organizacion', { sedes: true });
+    a = await agenda(asociacion);
+    expect(a.sedes).toEqual([]);
+    expect((await agenda(club)).sedes).toHaveLength(2);
+  });
+
+  it('al cortar deja de verse', async () => {
+    await cortar('dt0', delEquipo, 'afiliado');
+    expect((await agenda(asociacion)).sedes.map((s) => s.de)).toEqual(['Club']);
+    expect((await ocultar('dt0', delEquipo, 'afiliado', { sedes: true })).status).toBe(409);
   });
 });
 

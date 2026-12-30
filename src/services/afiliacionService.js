@@ -189,6 +189,19 @@ export async function terminar({ id, lado, uid, rol }) {
   return cortada;
 }
 
+/** Un lado elige qué se muestra de esta afiliación. No cambia lo que eligió el otro. */
+export async function elegirVisibilidad({ id, lado, oculta, uid, rol }) {
+  const a = await traer(id);
+  if (!(await administra(a, lado, { uid, rol }))) throw new AfiliacionError(403, 'Sólo quien administra puede hacer esto.');
+  const cambiada = await Afiliacion.findOneAndUpdate(
+    { _id: id, estado: 'activa' },
+    { $set: { [`oculta.${lado}.actividades`]: oculta.actividades, [`oculta.${lado}.sedes`]: oculta.sedes } },
+    { new: true },
+  );
+  if (!cambiada) throw new AfiliacionError(409, 'Esa afiliación ya había terminado. Actualizá la página.');
+  return cambiada;
+}
+
 /** Para inscribir: equipos con afiliación directa activa, y los que la cortaron y no la retomaron. */
 export async function equiposAfiliados(organizacionId, session = null) {
   const filas = await Afiliacion.find({ organizacion: organizacionId, equipo: { $ne: null }, estado: { $in: ['activa', 'cortada'] } })
@@ -236,6 +249,8 @@ export async function cadena(organizacionId) {
   return { equipos: [...equipos.values()].sort(porNombre), organizaciones: [...organizaciones.values()].sort(porNombre) };
 }
 
+const ocultaPor = (a, lado) => ({ actividades: !!a.oculta?.[lado]?.actividades, sedes: !!a.oculta?.[lado]?.sedes });
+
 /** Lo que ve quien administra: pedidos por responder, pedidos enviados y afiliaciones activas. */
 export async function paraGestionar({ organizacion = null, equipo = null, uid, rol }) {
   const permitido = equipo
@@ -262,6 +277,8 @@ export async function paraGestionar({ organizacion = null, equipo = null, uid, r
       otro: { ...ficha(otro), tipo: lado === 'organizacion' && f.equipo ? 'equipo' : 'organizacion' },
       desde: f.respondidaEn ?? f.createdAt,
       vence: f.vence,
+      oculta: ocultaPor(f, lado),
+      ocultaElOtro: ocultaPor(f, otroLado(lado)),
     };
     if (f.estado === 'activa') salida.activas.push(item);
     else if (new Date(f.vence) > new Date()) (f.iniciadaPor === lado ? salida.enviadas : salida.recibidas).push(item);

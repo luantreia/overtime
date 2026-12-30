@@ -4,7 +4,8 @@ import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import { LADOS_AFILIACION } from '../../models/Organizacion/Afiliacion.js';
-import { AfiliacionError, afiliadoA, cadena, paraGestionar, pedir, responder, terminar } from '../../services/afiliacionService.js';
+import { AfiliacionError, afiliadoA, cadena, elegirVisibilidad, paraGestionar, pedir, responder, terminar } from '../../services/afiliacionService.js';
+import { agendaDeOrganizacion } from '../../services/agendaAfiliadosService.js';
 
 const router = express.Router();
 
@@ -55,6 +56,23 @@ router.get('/', manejar(async (req) => {
   if (equipo) return { afiliadoA: await afiliadoA({ equipo }) };
   const [arriba, abajo] = await Promise.all([afiliadoA({ afiliada: organizacion }), cadena(organizacion)]);
   return { afiliadoA: arriba, ...abajo };
+}));
+
+/**
+ * @swagger
+ * /api/afiliaciones/agenda:
+ *   get:
+ *     summary: Actividades públicas y sedes de una organización y de sus afiliados, con su origen
+ *     tags: [Afiliaciones]
+ *     parameters:
+ *       - { in: query, name: organizacion, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "semanales, eventos y sedes (de null = propia)" }
+ */
+router.get('/agenda', manejar(async (req) => {
+  const agenda = await agendaDeOrganizacion(idDe(req.query.organizacion, 'la organización'));
+  if (!agenda) throw new AfiliacionError(404, 'No encontramos la organización.');
+  return agenda;
 }));
 
 router.use(verificarToken, cargarRolDesdeBD);
@@ -140,6 +158,26 @@ router.post('/:id/respuesta', validarObjectId, manejar(async (req, quien) => {
 router.post('/:id/fin', validarObjectId, manejar(async (req, quien) => {
   const a = await terminar({ id: req.params.id, lado: ladoDe(req.body?.lado), ...quien });
   return { _id: a._id, estado: a.estado };
+}));
+
+/**
+ * @swagger
+ * /api/afiliaciones/{id}/visibilidad:
+ *   put:
+ *     summary: Un lado elige si por esta afiliación se muestran las actividades y las sedes
+ *     tags: [Afiliaciones]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "Guardado. Si cualquiera de los dos oculta, no se muestra" }
+ *       409: { description: La afiliación ya terminó }
+ */
+router.put('/:id/visibilidad', validarObjectId, manejar(async (req, quien) => {
+  const { actividades, sedes } = req.body?.oculta ?? {};
+  if (typeof actividades !== 'boolean' || typeof sedes !== 'boolean') throw new AfiliacionError(400, 'Indicá qué querés ocultar');
+  await elegirVisibilidad({ id: req.params.id, lado: ladoDe(req.body.lado), oculta: { actividades, sedes }, ...quien });
+  return { ok: true };
 }));
 
 export default router;
