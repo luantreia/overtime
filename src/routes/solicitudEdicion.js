@@ -1751,8 +1751,10 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
             const observaciones = dp.observaciones ?? dp.mensaje;
             if (!equipoId || !temporadaId) throw new Error('equipoId y temporadaId requeridos');
             const existe = await ParticipacionTemporada.findOne({ equipo: equipoId, temporada: temporadaId }).session(session);
-            if (existe) throw new Error('Ya existe una participación para este equipo y temporada');
-            const nuevaPT = new ParticipacionTemporada({
+            if (existe && existe.estado !== 'baja') throw new Error('Ya existe una participación para este equipo y temporada');
+            // Se había bajado y ahora los dos lados quieren que vuelva: se reactiva la misma inscripción.
+            if (existe) existe.set({ estado: 'activo', ...(observaciones ? { observaciones } : {}) });
+            const nuevaPT = existe ?? new ParticipacionTemporada({
               equipo: equipoId,
               temporada: temporadaId,
               estado: estado || 'activo',

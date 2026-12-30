@@ -7,6 +7,10 @@ import Notificacion from '../models/Notificacion.js';
 import Jugador from '../models/Jugador/Jugador.js';
 import Equipo from '../models/Equipo/Equipo.js';
 import MiembroEquipo from '../models/Equipo/MiembroEquipo.js';
+import Organizacion from '../models/Organizacion.js';
+import MiembroOrganizacion from '../models/Organizacion/MiembroOrganizacion.js';
+import { orgPermissionImplies, mergeOrgPermissions } from '../constants/orgPermissions.js';
+import { rolesDe } from '../utils/rolesDeMiembro.js';
 import logger from '../utils/logger.js';
 import { getIo, roomUsuario } from './socketRegistry.js';
 import { destinatariosUnicos, adminsDeEquipo } from '../utils/avisosPuros.js';
@@ -17,7 +21,7 @@ export const EVENTO_NOTIFICACION = 'notificacion:nueva';
  * Guarda una notificación por destinatario y la emite a su room.
  *
  * @param {string[]} destinatarios uids. Se deduplican y se ignoran vacíos.
- * @param {{tipo: string, titulo: string, mensaje?: string, link?: string, app?: 'manager'|'dt',
+ * @param {{tipo: string, titulo: string, mensaje?: string, link?: string, app?: 'manager'|'dt'|'organizaciones',
  *          entidad?: string, entidadId?: string, excluir?: string[]}} payload
  * @returns {Promise<Array>} las notificaciones creadas (vacío si falló o no había destinatarios)
  */
@@ -98,4 +102,15 @@ export async function adminsDelEquipo(equipoId, permiso = 'trainings.manage') {
     .select('usuarioId rol permisos estado')
     .lean();
   return adminsDeEquipo(equipo, miembros, permiso);
+}
+
+/** uids que administran la organización: creador, admins y miembros con control total. */
+export async function adminsDeLaOrganizacion(organizacionId) {
+  const org = await Organizacion.findById(organizacionId).select('creadoPor administradores').lean();
+  if (!org) return [];
+  const miembros = await MiembroOrganizacion.find({ organizacion: organizacionId, estado: 'activo' })
+    .select('usuarioId rol roles permisos')
+    .lean();
+  const conControl = miembros.filter((m) => orgPermissionImplies(mergeOrgPermissions(rolesDe(m), m.permisos ?? []), 'org.*'));
+  return destinatariosUnicos([org.creadoPor, ...(org.administradores ?? []), ...conControl.map((m) => m.usuarioId)]);
 }

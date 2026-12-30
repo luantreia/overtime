@@ -6,6 +6,7 @@ import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import { sinCamposProtegidos } from '../../utils/camposProtegidos.js';
+import { ordenarTemporadas } from '../../utils/ordenarTemporadas.js';
 import { esAdminDeEntidad } from '../../middleware/esAdminDeEntidad.js';
 
 const router = express.Router();
@@ -55,7 +56,7 @@ router.get('/', async (req, res) => {
 
   try {
     const temporadas = await Temporada.find({ competencia }).lean();
-    res.json(temporadas);
+    res.json(ordenarTemporadas(temporadas));
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener temporadas' });
   }

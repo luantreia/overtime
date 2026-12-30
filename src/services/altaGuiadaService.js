@@ -3,8 +3,9 @@
 // Alta guiada: abre una temporada (de una liga nueva o de una existente) con sus fases, equipos y,
 // si se pide, los partidos. Es todo o nada: si un paso falla no queda una liga a medio armar.
 //
-// Inscripción: el equipo que ya jugó esa liga entra directo y se le avisa; el que nunca la jugó
-// recibe una solicitud y se suma cuando la acepta.
+// Inscripción: el equipo afiliado a la organización o que ya jugó esa liga entra directo y se le
+// avisa (puede bajarse hasta que empiece). El resto recibe una solicitud y se suma cuando la acepta;
+// también quien cortó su afiliación, aunque haya jugado antes.
 import mongoose from 'mongoose';
 import Organizacion from '../models/Organizacion.js';
 import Competencia from '../models/Competencia/Competencia.js';
@@ -22,6 +23,7 @@ import { crearFixture } from './fixtureService.js';
 import { crear as crearAviso, avisarSinBloquear, adminsDelEquipo } from './notificacionService.js';
 import { textoSolicitudPendiente } from '../utils/avisosPuros.js';
 import { reconocerEquipos } from './reconocerEquiposService.js';
+import { equiposAfiliados } from './afiliacionService.js';
 import { shuffleArray } from '../utils/helpers.js';
 import {
   AltaGuiadaError, leerPedido, ordenarFases, fasesDeFormato, fasesCopiadas, preguntaClasificados,
@@ -32,6 +34,13 @@ import {
 // el lock de generar-fixture.
 const enCurso = new Set();
 const sinDistinguirMayusculas = { locale: 'es', strength: 2 };
+
+/** Equipos que entran sin confirmar: los que ya jugaron la liga y los afiliados directos a la organización. */
+async function equiposDirectos({ competenciaId, organizacionId }, session = null) {
+  const jugaron = competenciaId ? await equiposConocidos(competenciaId, session) : new Set();
+  const { activos, cortados } = organizacionId ? await equiposAfiliados(organizacionId, session) : { activos: new Set(), cortados: new Set() };
+  return new Set([...jugaron, ...activos].filter((e) => !cortados.has(e)));
+}
 
 /** Equipos que ya jugaron la liga: estuvieron en alguna temporada o tienen el vínculo aceptado. */
 async function equiposConocidos(competenciaId, session = null) {
@@ -89,12 +98,12 @@ export async function datosParaAlta({ competenciaId, usuarioId, rolGlobal }) {
   temporadas.sort((a, b) => new Date(b.fechaInicio ?? b.createdAt) - new Date(a.fechaInicio ?? a.createdAt));
 
   const ids = temporadas.map((t) => t._id);
-  const [fases, participaciones, conocidos] = await Promise.all([
+  const [fases, participaciones, directos] = await Promise.all([
     Fase.find({ temporada: { $in: ids } }).sort({ orden: 1, createdAt: 1 }).lean(),
     ParticipacionTemporada.find({ temporada: { $in: ids }, estado: 'activo' }).select('equipo temporada').lean(),
-    equiposConocidos(competenciaId),
+    equiposDirectos({ competenciaId, organizacionId: competencia.organizacion }),
   ]);
-  const equipos = await Equipo.find({ _id: { $in: [...conocidos] } }).select('nombre escudo verificado').sort({ nombre: 1 }).lean();
+  const equipos = await Equipo.find({ _id: { $in: [...directos] } }).select('nombre escudo verificado').sort({ nombre: 1 }).lean();
 
   // La última que tiene fases y equipos: una temporada recién abierta y vacía no sirve de modelo.
   const base = temporadas.find((t) =>
@@ -105,7 +114,7 @@ export async function datosParaAlta({ competenciaId, usuarioId, rolGlobal }) {
     const ordenadas = ordenarFases(deBase);
     const zonas = await zonasParaRepetir(deBase);
     const enBase = new Set(participaciones.filter((p) => String(p.temporada) === String(base._id)).map((p) => String(p.equipo)));
-    // En el orden de `equipos` (por nombre), sin los que ya no existen.
+    // En el orden de `equipos` (por nombre), sin los que ya no existen ni los que ahora necesitan invitación.
     const jugaron = equipos.map((e) => String(e._id)).filter((e) => enBase.has(e));
     anterior = {
       _id: base._id,
@@ -217,7 +226,7 @@ async function guardar({ pedido, usuarioId, session }) {
   }
 
   // Se mira antes de crear la temporada nueva; los equipos tampoco cambian nada acá.
-  const conocidos = competenciaId ? await equiposConocidos(competenciaId, session) : new Set();
+  const entranDirecto = await equiposDirectos({ competenciaId, organizacionId: competencia.organizacion }, session);
   const enBase = await Equipo.find({ _id: { $in: equipos.map((e) => e.equipo) } }).select('_id').session(session).lean();
   if (enBase.length !== equipos.length) throw new AltaGuiadaError(400, 'Hay un equipo que ya no existe. Volvé a elegir los equipos.');
 
@@ -241,8 +250,8 @@ async function guardar({ pedido, usuarioId, session }) {
   const fases = await crearFases({ plan, temporadaId: nuevaTemporada._id, uid: usuarioId, session });
   const primera = fases[0];
 
-  const directos = equipos.filter((e) => conocidos.has(e.equipo));
-  const invitados = equipos.filter((e) => !conocidos.has(e.equipo));
+  const directos = equipos.filter((e) => entranDirecto.has(e.equipo));
+  const invitados = equipos.filter((e) => !entranDirecto.has(e.equipo));
 
   if (directos.length) {
     await reconocerEquipos(directos.map((e) => e.equipo), usuarioId, session);
@@ -284,8 +293,8 @@ function avisar({ competencia, directos, solicitudes, temporada, usuarioId }) {
     avisarSinBloquear(async () => crearAviso(await adminsDelEquipo(equipo), {
       tipo: 'solicitud-resuelta',
       titulo: `Tu equipo ya está en ${liga}`.slice(0, 160),
-      mensaje: `La organización lo inscribió en la temporada ${temporada.nombre}. Si no van a jugar, avisale a la organización.`,
-      link: '/partidos',
+      mensaje: `La organización lo inscribió en la temporada ${temporada.nombre}. Si no van a jugar, quien administra el equipo puede tocar «No participamos» hasta que empiece.`,
+      link: '/dashboard',
       app: 'dt',
       entidad: 'equipo',
       entidadId: equipo,

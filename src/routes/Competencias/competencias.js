@@ -251,7 +251,8 @@ router.get(
 
       const [fases, ptsTemporada] = await Promise.all([
         Fase.find({ temporada: { $in: temporadaIds } }).sort({ orden: 1, createdAt: 1 }).lean(),
-        ParticipacionTemporada.find({ temporada: { $in: temporadaIds } })
+        // Quien se bajó antes de empezar no figura en la temporada.
+        ParticipacionTemporada.find({ temporada: { $in: temporadaIds }, estado: { $ne: 'baja' } })
           .populate('equipo', 'nombre escudo')
           .lean(),
       ]);

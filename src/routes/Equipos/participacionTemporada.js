@@ -13,6 +13,9 @@ import { crearEquipoCompetenciaAuto } from '../../services/equipoCompetenciaServ
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import ParticipacionFase from '../../models/Equipo/ParticipacionFase.js';
 import Fase from '../../models/Competencia/Fase.js';
+import Competencia from '../../models/Competencia/Competencia.js';
+import { equiposAfiliados } from '../../services/afiliacionService.js';
+import { BajaError, darDeBaja, temporadasPorEmpezar } from '../../services/bajaTemporadaService.js';
 
 const router = express.Router();
 const { Types } = mongoose;
@@ -170,7 +173,7 @@ router.get('/opciones', verificarToken, async (req, res) => {
       if (!Types.ObjectId.isValid(temporada)) return res.status(400).json({ message: 'temporada inválida' });
 
       // Equipos ya participantes
-      const part = await ParticipacionTemporada.find({ temporada }).select('equipo').lean();
+      const part = await ParticipacionTemporada.find({ temporada, estado: { $ne: 'baja' } }).select('equipo').lean();
       const ocupados = new Set(part.map(p => p.equipo?.toString()));
 
       // Filtro base de equipos
@@ -209,7 +212,7 @@ router.get('/opciones', verificarToken, async (req, res) => {
     const esAdminEquipo = rol === 'admin' || eq.creadoPor?.toString() === uid || (eq.administradores || []).map(id => id?.toString?.()).includes(uid);
     if (!esAdminEquipo) return res.status(403).json({ message: 'No autorizado' });
 
-    const existentes = await ParticipacionTemporada.find({ equipo }).select('temporada').lean();
+    const existentes = await ParticipacionTemporada.find({ equipo, estado: { $ne: 'baja' } }).select('temporada').lean();
     const ocupadas = new Set(existentes.map(p => p.temporada?.toString()));
 
     const filtroTemporadas = { _id: { $nin: Array.from(ocupadas) } };
@@ -232,6 +235,49 @@ router.get('/opciones', verificarToken, async (req, res) => {
   }
 });
 
+
+const conErrores = (accion) => async (req, res) => {
+  try {
+    res.json(await accion(req, { uid: req.user.uid, rol: req.user.rol }));
+  } catch (error) {
+    if (error instanceof BajaError) return res.status(error.status).json({ message: error.message });
+    console.error('[participacion-temporada]', error);
+    return res.status(500).json({ message: 'No pudimos completar la operación' });
+  }
+};
+
+/**
+ * @swagger
+ * /api/participacion-temporada/por-empezar:
+ *   get:
+ *     summary: Temporadas sin empezar en las que está el equipo y de las que todavía se puede bajar
+ *     tags: [ParticipacionTemporada]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: query, name: equipo, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: Lista (vacía si la persona no administra el equipo) }
+ */
+router.get('/por-empezar', verificarToken, cargarRolDesdeBD, conErrores((req, quien) => {
+  if (!Types.ObjectId.isValid(req.query.equipo)) throw new BajaError(400, 'Indicá el equipo');
+  return temporadasPorEmpezar({ equipoId: String(req.query.equipo), ...quien });
+}));
+
+/**
+ * @swagger
+ * /api/participacion-temporada/{id}/baja:
+ *   post:
+ *     summary: El equipo avisa que no participa (sólo hasta que empiece la temporada)
+ *     tags: [ParticipacionTemporada]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: Baja registrada y partidos programados cancelados }
+ *       409: { description: La temporada ya empezó o el equipo ya no está }
+ */
+router.post('/:id/baja', verificarToken, cargarRolDesdeBD, validarObjectId,
+  conErrores((req, quien) => darDeBaja({ participacionId: req.params.id, ...quien })));
 
 // GET /api/participacion-temporada/:id
 /**
@@ -345,6 +391,12 @@ router.post('/', verificarToken, cargarRolDesdeBD, validarCamposManual,
     if (!equipoDB) return res.status(400).json({ message: 'Equipo no encontrado' });
     if (!temporadaDB) return res.status(400).json({ message: 'Temporada no encontrada' });
 
+    // Quien cortó la afiliación con la organización vuelve sólo si acepta una invitación.
+    const { organizacion } = (await Competencia.findById(temporadaDB.competencia).select('organizacion').lean()) ?? {};
+    if (organizacion && (await equiposAfiliados(organizacion)).cortados.has(String(equipo))) {
+      return res.status(409).json({ message: 'Este equipo ya no está afiliado a la organización: mandale una invitación.' });
+    }
+
     // Verificar que no exista ya una participación con el mismo equipo-temporada
     const existe = await ParticipacionTemporada.findOne({ equipo, temporada });
     if (existe) {
@@ -436,7 +488,8 @@ router.post('/', verificarToken, cargarRolDesdeBD, validarCamposManual,
 router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, validarCamposManual,
   requierePermisoInscripcion((req) => contextoDeParticipacionTemporada(req.params.id)),
   // Cambiar el equipo o pasarla a otra temporada es una inscripción nueva: lo decide esa competencia.
-  (req, res, next) => (req.body?.temporada || req.body?.equipo
+  // El estado también: si no, un equipo expulsado se reactivaría solo. Para bajarse tiene /:id/baja.
+  (req, res, next) => (req.body?.temporada || req.body?.equipo || req.body?.estado
     ? requierePermisoInscripcion(() => (req.body.temporada
         ? contextoEquipoTemporada(null, req.body.temporada)
         : contextoDeParticipacionTemporada(req.params.id)), { soloCompetencia: true })(req, res, next)

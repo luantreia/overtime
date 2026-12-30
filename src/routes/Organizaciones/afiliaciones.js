@@ -1,0 +1,145 @@
+import express from 'express';
+import mongoose from 'mongoose';
+import verificarToken from '../../middleware/authMiddleware.js';
+import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
+import { validarObjectId } from '../../middleware/validacionObjectId.js';
+import { LADOS_AFILIACION } from '../../models/Organizacion/Afiliacion.js';
+import { AfiliacionError, afiliadoA, cadena, paraGestionar, pedir, responder, terminar } from '../../services/afiliacionService.js';
+
+const router = express.Router();
+
+const manejar = (accion, status = 200) => async (req, res) => {
+  try {
+    res.status(status).json(await accion(req, { uid: req.user?.uid, rol: req.user?.rol }));
+  } catch (error) {
+    if (error instanceof AfiliacionError) return res.status(error.status).json({ message: error.message });
+    console.error('[afiliaciones]', error);
+    return res.status(500).json({ message: 'No pudimos completar la operación' });
+  }
+};
+const idDe = (valor, que) => {
+  if (typeof valor !== 'string' || !mongoose.isValidObjectId(valor)) throw new AfiliacionError(400, `Indicá ${que}`);
+  return valor;
+};
+const ladoDe = (valor) => {
+  if (!LADOS_AFILIACION.includes(valor)) throw new AfiliacionError(400, 'Indicá de qué lado pedís');
+  return valor;
+};
+/** Exactamente uno: el equipo o la organización por la que se pregunta. */
+const unoDe = (datos, a, b) => {
+  if (!!datos?.[a] === !!datos?.[b]) throw new AfiliacionError(400, `Indicá ${a} u ${b}, uno solo`);
+  return datos[a] ? { [a]: idDe(datos[a], a) } : { [b]: idDe(datos[b], b) };
+};
+
+/**
+ * @swagger
+ * tags:
+ *   name: Afiliaciones
+ *   description: Equipos y organizaciones que pertenecen a una organización
+ */
+
+/**
+ * @swagger
+ * /api/afiliaciones:
+ *   get:
+ *     summary: Afiliaciones activas de un equipo o de una organización, con las que hereda
+ *     tags: [Afiliaciones]
+ *     parameters:
+ *       - { in: query, name: organizacion, schema: { type: string } }
+ *       - { in: query, name: equipo, schema: { type: string } }
+ *     responses:
+ *       200: { description: "afiliadoA y, para una organización, equipos y organizaciones (via null = directo)" }
+ */
+router.get('/', manejar(async (req) => {
+  const { equipo, organizacion } = unoDe(req.query, 'equipo', 'organizacion');
+  if (equipo) return { afiliadoA: await afiliadoA({ equipo }) };
+  const [arriba, abajo] = await Promise.all([afiliadoA({ afiliada: organizacion }), cadena(organizacion)]);
+  return { afiliadoA: arriba, ...abajo };
+}));
+
+router.use(verificarToken, cargarRolDesdeBD);
+
+/**
+ * @swagger
+ * /api/afiliaciones/gestion:
+ *   get:
+ *     summary: Pedidos recibidos, enviados y afiliaciones activas, para quien administra
+ *     tags: [Afiliaciones]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: query, name: organizacion, schema: { type: string } }
+ *       - { in: query, name: equipo, schema: { type: string } }
+ *     responses:
+ *       200: { description: "recibidas, enviadas y activas" }
+ *       403: { description: No administra ese lado }
+ */
+router.get('/gestion', manejar((req, quien) => paraGestionar({ ...unoDe(req.query, 'equipo', 'organizacion'), ...quien })));
+
+/**
+ * @swagger
+ * /api/afiliaciones:
+ *   post:
+ *     summary: Pide afiliarse (lado afiliado) o invita a afiliarse (lado organizacion)
+ *     tags: [Afiliaciones]
+ *     security: [{ bearerAuth: [] }]
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required: [organizacion, lado]
+ *             properties:
+ *               organizacion: { type: string, description: La que recibe al afiliado }
+ *               equipo: { type: string }
+ *               afiliada: { type: string, description: La organización que se afilia }
+ *               lado: { type: string, enum: [afiliado, organizacion] }
+ *     responses:
+ *       201: { description: Queda pendiente, o activa si el otro lado ya lo había pedido }
+ *       409: { description: Ya existe o cierra un círculo }
+ */
+router.post('/', manejar((req, quien) => pedir({
+  organizacion: idDe(req.body?.organizacion, 'la organización'),
+  ...unoDe(req.body, 'equipo', 'afiliada'),
+  lado: ladoDe(req.body?.lado),
+  ...quien,
+}).then((a) => ({ _id: a._id, estado: a.estado })), 201));
+
+/**
+ * @swagger
+ * /api/afiliaciones/{id}/respuesta:
+ *   post:
+ *     summary: El otro lado acepta o rechaza el pedido
+ *     tags: [Afiliaciones]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: Respondido }
+ *       409: { description: Ya no está pendiente o cierra un círculo }
+ */
+router.post('/:id/respuesta', validarObjectId, manejar(async (req, quien) => {
+  if (typeof req.body?.acepta !== 'boolean') throw new AfiliacionError(400, 'Indicá si aceptás o no');
+  const a = await responder({ id: req.params.id, acepta: req.body.acepta, ...quien });
+  return { _id: a._id, estado: a.estado };
+}));
+
+/**
+ * @swagger
+ * /api/afiliaciones/{id}/fin:
+ *   post:
+ *     summary: Retira un pedido propio o corta una afiliación activa
+ *     tags: [Afiliaciones]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: Terminada. Las temporadas ya inscriptas siguen igual }
+ *       409: { description: Ya había terminado }
+ */
+router.post('/:id/fin', validarObjectId, manejar(async (req, quien) => {
+  const a = await terminar({ id: req.params.id, lado: ladoDe(req.body?.lado), ...quien });
+  return { _id: a._id, estado: a.estado };
+}));
+
+export default router;

@@ -7,8 +7,8 @@ const { Schema, model } = mongoose;
  * `usuario` es el uid de la cuenta destinataria (no la ficha de jugador). Las fichas sin dueño
  * no reciben avisos porque no tienen cuenta a la que llegar.
  *
- * `app` indica en qué frontend abre el `link`: 'manager' (panel del jugador) o 'dt'
- * (dodgeballmanager). El link es una ruta relativa de esa app.
+ * `app` indica en qué frontend abre el `link`: 'manager' (panel del jugador), 'dt'
+ * (dodgeballmanager) u 'organizaciones'. El link es una ruta relativa de esa app.
  */
 export const TIPOS_NOTIFICACION = [
   'entrenamiento-convocado',
@@ -25,9 +25,13 @@ export const TIPOS_NOTIFICACION = [
   'arbitraje-cambiado',
   'resultado-confirmar',
   'resultado-resuelto',
+  'afiliacion-pedida',
+  'afiliacion-resuelta',
+  'afiliacion-cortada',
+  'equipo-no-participa',
 ];
 
-export const APPS_NOTIFICACION = ['manager', 'dt'];
+export const APPS_NOTIFICACION = ['manager', 'dt', 'organizaciones'];
 
 const notificacionSchema = new Schema(
   {

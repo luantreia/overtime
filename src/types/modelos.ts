@@ -30,6 +30,9 @@ export type ActividadRecurrenteDiaSemana = 'lunes' | 'martes' | 'miercoles' | 'j
 export type ActividadRecurrenteTipo = 'lod' | 'recreativo' | 'jornada' | 'evento' | 'taller' | 'entrenamiento';
 export type ActividadRecurrenteTipoEntrenamiento = 'general' | 'fisico' | 'tactico' | 'tecnico' | 'amistoso_interno' | 'otro';
 export type ActividadTipo = 'lod' | 'recreativo' | 'jornada' | 'evento' | 'taller';
+export type AfiliacionCortadaPorLado = 'afiliado' | 'organizacion';
+export type AfiliacionEstado = 'pendiente' | 'activa' | 'rechazada' | 'cancelada' | 'vencida' | 'cortada';
+export type AfiliacionIniciadaPor = 'afiliado' | 'organizacion';
 export type AsignacionPartidoEstado = 'activa' | 'revocada';
 export type AsignacionPartidoPermisos = 'match.lineup' | 'match.sets' | 'match.resultado' | 'match.stats' | 'match.view_private' | 'match.video' | 'match.broadcast' | 'match.*';
 export type AsignacionPartidoRol = 'planillero' | 'arbitro' | 'arbitro_segundo' | 'arbitro_linea' | 'cronometrista' | 'mesa' | 'transmision' | 'veedor';
@@ -105,8 +108,8 @@ export type MiembroOrganizacionRol = 'organizador' | 'video_analista' | 'planill
 export type MiembroOrganizacionRoles = 'organizador' | 'video_analista' | 'planillero' | 'arbitro' | 'presidente' | 'secretario' | 'tesorero' | 'delegado' | 'coordinador' | 'staff';
 export type Motivo = 'time_out' | 'revision' | 'otro';
 export type NotasRivalEstilo = 'contraataque' | 'posesion' | 'mixto';
-export type NotificacionApp = 'manager' | 'dt';
-export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'convocatoria-convocado' | 'convocatoria-cambiada' | 'convocatoria-respuesta' | 'convocatoria-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta' | 'arbitraje-asignado' | 'arbitraje-cambiado' | 'resultado-confirmar' | 'resultado-resuelto';
+export type NotificacionApp = 'manager' | 'dt' | 'organizaciones';
+export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'convocatoria-convocado' | 'convocatoria-cambiada' | 'convocatoria-respuesta' | 'convocatoria-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta' | 'arbitraje-asignado' | 'arbitraje-cambiado' | 'resultado-confirmar' | 'resultado-resuelto' | 'afiliacion-pedida' | 'afiliacion-resuelta' | 'afiliacion-cortada' | 'equipo-no-participa';
 export type Origen = 'inscripcion_web' | 'ranked' | 'partido' | 'manual';
 export type Outcome = 'win' | 'loss' | 'draw';
 export type ParticipacionTemporadaEstado = 'activo' | 'baja' | 'expulsado';
@@ -204,6 +207,26 @@ export interface ActividadRecurrente {
   activa: boolean;
   creadoPor: string;
   administradores?: Array<string>;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface Afiliacion {
+  organizacion: Ref<Organizacion>;
+  equipo: Ref<Equipo> | null;
+  afiliada: Ref<Organizacion> | null;
+  estado: AfiliacionEstado;
+  iniciadaPor: AfiliacionIniciadaPor;
+  pedidaPor: string;
+  vence: string;
+  respondidaPor: string | null;
+  respondidaEn: string | null;
+  cortadaPor: string | null;
+  cortadaPorLado: AfiliacionCortadaPorLado | null;
+  cortadaEn: string | null;
+  clave: string;
+  vigente: boolean;
   _id: string;
   createdAt?: string;
   updatedAt?: string;
