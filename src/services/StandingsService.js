@@ -1,6 +1,7 @@
 import ParticipacionFase from '../models/Equipo/ParticipacionFase.js';
 import Fase from '../models/Competencia/Fase.js';
 import Partido from '../models/Partido/Partido.js';
+import { coronarPorTabla } from './campeonService.js';
 
 /**
  * Servicio para gestionar las tablas de posiciones y progresiones de las competencias.
@@ -274,6 +275,11 @@ export const StandingsService = {
     // Marcar fase como finalizada
     fase.estado = 'finalizada';
     await fase.save();
+
+    const partidos = await Partido.find({ fase: faseId, estado: 'finalizado' }).lean();
+    resultados.campeon = await coronarPorTabla(fase, standings, (a, b) =>
+      ['puntos', 'diferenciaPuntos'].every((c) => (a[c] || 0) === (b[c] || 0))
+      && (a.statsSets?.diferencia || 0) === (b.statsSets?.diferencia || 0) && this._compareHeadToHead(a, b, partidos) === 0);
 
     console.log(`[PROGRESION] Fase ${faseId} finalizada. Ganadores: ${resultados.ganadores}, Perdedores: ${resultados.perdedores}`);
     return resultados;

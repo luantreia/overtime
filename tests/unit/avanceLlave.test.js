@@ -60,6 +60,58 @@ const verificarLados = async () => {
   }
 };
 
+describe('el campeón sale solo', () => {
+  const estado = async () => {
+    const t = await M.Temporada.findById(fase.temporada).lean();
+    return [nombre(t.ganador), t.estado];
+  };
+  const jugarHastaLaFinal = async () => {
+    for (const s of await buscar('semifinal')) await cargarResultado(s, 3, 0);
+    return (await buscar('final'))[0];
+  };
+
+  it('gana la final, y si se corrige el resultado cambia', async () => {
+    await armar(4, { tercerPuesto: true });
+    expect(await estado()).toEqual([null, 'en_creacion']);
+    const final = await jugarHastaLaFinal();
+    expect(await estado()).toEqual([null, 'en_curso']);
+    expect((await cargarResultado(final, 2, 2)).body.avisoLlave).toMatch(/final terminó empatada/);
+    expect((await estado())[0]).toBeNull();
+    await cargarResultado(final, 3, 1);
+    expect((await estado())[0]).toBe('E1');
+    await cargarResultado(final, 1, 3);
+    expect((await estado())[0]).toBe('E2');
+  });
+
+  it('respeta al que puso la organización y no corona la copa de consuelo', async () => {
+    await armar(4);
+    await M.Temporada.updateOne({ _id: fase.temporada }, { ganador: equipos[3]._id });
+    await cargarResultado(await jugarHastaLaFinal(), 3, 1);
+    expect((await estado())[0]).toBe('E4');
+
+    await armar(4);
+    await M.Fase.create({ temporada: fase.temporada, nombre: 'Liga', tipo: 'liga', orden: 0, creadoPor: 'jefa', configuracion: { progresion: { destinoPerdedores: fase._id } } });
+    await cargarResultado(await jugarHastaLaFinal(), 3, 1);
+    expect((await estado())[0]).toBeNull();
+  });
+
+  it('en doble eliminación espera al desempate', async () => {
+    await armar(4, { formato: 'doble_eliminacion' });
+    for (let i = 0; i < 6; i += 1) {
+      const p = await M.Partido.findOne({ fase: fase._id, llave: { $ne: 'gran_final' }, estado: 'programado', equipoLocal: { $ne: null }, equipoVisitante: { $ne: null } }).lean();
+      if (p) await cargarResultado(p, 3, 0);
+    }
+    const gran = (ronda) => M.Partido.findOne({ fase: fase._id, llave: 'gran_final', ronda }).lean();
+    const primera = await gran(1);
+    await cargarResultado(primera, 3, 0);
+    expect((await estado())[0]).toBe(nombre(primera.equipoLocal));
+    await cargarResultado(primera, 0, 3);
+    expect((await estado())[0]).toBeNull();
+    await cargarResultado(await gran(2), 0, 3);
+    expect((await estado())[0]).toBe(nombre(primera.equipoVisitante));
+  });
+});
+
 describe('eliminación simple', () => {
   it('arma la llave entera y el ganador pasa solo hasta la final, con tercer puesto', async () => {
     expect(await armar(8, { tercerPuesto: true })).toBe(8);

@@ -9,6 +9,7 @@ import ParticipacionFase from '../../models/Equipo/ParticipacionFase.js';
 import Partido from '../../models/Partido/Partido.js';
 import { generarRoundRobinPorDivision } from '../../utils/fixtureGenerator.js';
 import { crearFixture } from '../../services/fixtureService.js';
+import { descoronarPorTabla } from '../../services/campeonService.js';
 import { StandingsService } from '../../services/StandingsService.js';
 import { recalcularFase } from '../../services/participacionFaseService.js';
 import { requireCompetenciaPermission } from '../../middleware/requireCompetenciaPermission.js';
@@ -435,8 +436,11 @@ router.put(
   esAdminDeEntidad(Fase, 'fase'),
   async (req, res) => {
     try {
+      // `req.fase` trae sólo los campos del permiso.
+      const antes = await Fase.findById(req.fase._id).select('estado tipo temporada').lean();
       Object.assign(req.fase, sinCamposProtegidos(req.body, ['temporada']));
       const actualizada = await req.fase.save();
+      if (antes.estado === 'finalizada' && ['programada', 'en_curso'].includes(req.body?.estado)) await descoronarPorTabla(antes);
       res.json(actualizada);
     } catch (error) {
       console.error('Error al actualizar fase:', error);
@@ -498,6 +502,11 @@ router.post(
   esAdminDeEntidad(Fase, 'fase'),
   async (req, res) => {
     try {
+      // Cerrarla antes de tiempo clasifica con la tabla por la mitad: hay que pedirlo a propósito.
+      const pendientes = await Partido.countDocuments({ fase: req.params.id, estado: { $in: ['programado', 'en_juego'] } });
+      if (pendientes && !req.body?.forzar) {
+        return res.status(409).json({ error: pendientes === 1 ? 'Falta jugar 1 partido de esta fase' : `Faltan jugar ${pendientes} partidos de esta fase`, pendientes });
+      }
       const resultados = await StandingsService.processProgression(req.params.id);
       res.json({ 
         mensaje: 'Fase finalizada y equipos promovidos con éxito',

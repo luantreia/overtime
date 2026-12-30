@@ -9,8 +9,10 @@ import Convocatoria from '../models/Equipo/Convocatoria.js';
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import Fase from '../models/Competencia/Fase.js';
 import { ponerEquipo } from '../utils/enlacesLlave.js';
+import { coronarPorLlave } from './campeonService.js';
 
 const AVISO_EMPATE = 'Terminó empatado: nadie pasa de ronda. Corregí el resultado para que avance el ganador.';
+const AVISO_FINAL_EMPATADA = 'La final terminó empatada: falta saber quién salió campeón. Corregí el resultado.';
 const AVISO_JUGADO = 'El partido que sigue ya empezó con otro equipo, así que no lo cambiamos. Revisalo a mano.';
 
 const iguales = (a, b) => String(a ?? '') === String(b ?? '');
@@ -90,19 +92,21 @@ async function avanzar(partidoId) {
   const p = await Partido.findById(partidoId).lean();
   if (!p?.llave || !p.fase || p.estado !== 'finalizado' || !p.equipoLocal || !p.equipoVisitante) return null;
   const desempata = p.llave === 'gran_final' && p.ronda === 1;
-  if (!p.avanzaGanadorA && !p.avanzaPerdedorA && !desempata) return null;
+  const final = !p.avanzaGanadorA && (p.llave === 'gran_final' || (p.llave === 'ganadores' && p.etapa === 'final'));
+  if (!p.avanzaGanadorA && !p.avanzaPerdedorA && !final) return null;
 
   // A ida y vuelta el que pasa sale de los dos partidos: no se decide con uno.
-  const fase = await Fase.findById(p.fase).select('configuracion.playoff').lean();
+  const fase = await Fase.findById(p.fase).select('temporada tipo configuracion.playoff configuracion.progresion').lean();
   if (fase?.configuracion?.playoff?.idaYVuelta) return null;
-  if (p.marcadorLocal === p.marcadorVisitante) return AVISO_EMPATE;
+  if (p.marcadorLocal === p.marcadorVisitante) return final ? AVISO_FINAL_EMPATADA : AVISO_EMPATE;
 
   const ganaLocal = p.marcadorLocal > p.marcadorVisitante;
   const local = { equipo: p.equipoLocal, pf: p.participacionFaseLocal };
   const visitante = { equipo: p.equipoVisitante, pf: p.participacionFaseVisitante };
-  if (desempata) return resolverDesempate(p, ganaLocal, local, visitante);
-
   const [ganador, perdedor] = ganaLocal ? [local, visitante] : [visitante, local];
+  // En la primera gran final, si gana quien venía de perdedores todavía no hay campeón.
+  if (final) await coronarPorLlave(fase, desempata && !ganaLocal ? null : ganador.equipo, perdedor.equipo);
+  if (desempata) return resolverDesempate(p, ganaLocal, local, visitante);
   // Con dos equipos en doble eliminación, los dos van al mismo partido: se cambian juntos.
   const destinos = new Map();
   for (const [enlace, entra, sale] of [[p.avanzaGanadorA, ganador, perdedor], [p.avanzaPerdedorA, perdedor, ganador]]) {

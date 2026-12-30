@@ -488,6 +488,20 @@ PartidoSchema.post('save', async function () {
 });
 
 
+PartidoSchema.pre('save', function (next) {
+  this.$locals.empezo = this.isModified('estado') && ['en_juego', 'finalizado'].includes(this.estado);
+  next();
+});
+PartidoSchema.post('save', async function () {
+  if (!this.$locals.empezo || !this.temporada) return;
+  try {
+    const { empezarTemporada } = await import('../../services/campeonService.js');
+    await empezarTemporada(this.temporada);
+  } catch (err) {
+    console.error('[temporada] no se pudo marcar en curso', String(this.temporada), err.message);
+  }
+});
+
 PartidoSchema.post('save', async function () {
   if (!this.$locals.tocaLlave || this.estado !== 'finalizado') return;
   this.$locals.tocaLlave = false;
