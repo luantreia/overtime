@@ -5,6 +5,7 @@
 import AsignacionPartido from '../models/Partido/AsignacionPartido.js';
 import Partido from '../models/Partido/Partido.js';
 import Usuario from '../models/Usuario.js';
+import Jugador from '../models/Jugador/Jugador.js';
 import { CUERPO_ARBITRAL, NOMBRE_ROL_PARTIDO } from '../constants/matchPermissions.js';
 import { avisarSinBloquear, crear } from './notificacionService.js';
 import { esSoloDia, textoAsignado, textoAsignacionCambiada } from '../utils/avisosPuros.js';
@@ -133,13 +134,51 @@ export async function sincronizarAsignaciones(partidoId) {
   });
 }
 
-/** Para la ficha pública: puesto y nombre, nada más. */
+/** Para la ficha pública: puesto, nombre y, si reclamó su ficha de jugador, cuál es. Nada de la cuenta. */
 export async function cuerpoPublico(partidoId) {
   const roles = Object.keys(CUERPO_ARBITRAL);
   const lista = await AsignacionPartido.find({ partido: partidoId, estado: 'activa', rol: { $in: roles } })
     .populate('usuarioId', 'nombre').lean();
+  const fichas = await Jugador.find({ userId: { $in: lista.map((a) => a.usuarioId?._id).filter(Boolean) } }).select('userId').lean();
+  const fichaDe = new Map(fichas.map((j) => [String(j.userId), String(j._id)]));
   return lista
     .filter((a) => a.usuarioId?.nombre)
     .sort((a, b) => roles.indexOf(a.rol) - roles.indexOf(b.rol))
-    .map((a) => ({ rol: a.rol, puesto: NOMBRE_ROL_PARTIDO[a.rol], nombre: a.usuarioId.nombre }));
+    .map((a) => ({ rol: a.rol, puesto: NOMBRE_ROL_PARTIDO[a.rol], nombre: a.usuarioId.nombre, jugador: fichaDe.get(String(a.usuarioId._id)) ?? null }));
+}
+
+/**
+ * Los partidos terminados en los que esta persona dirigió o estuvo en la mesa, para su ficha pública.
+ * `dirigidos` cuenta sólo los puestos de árbitro. Las asignaciones a una fase entera no suman: no
+ * dicen en qué partidos estuvo.
+ */
+export async function arbitrajeDeJugador(userId) {
+  const vacio = { dirigidos: 0, puestos: [], partidos: [] };
+  if (!userId) return vacio;
+  const roles = Object.keys(CUERPO_ARBITRAL);
+  const asignaciones = await AsignacionPartido.find({ usuarioId: String(userId), partido: { $ne: null }, estado: 'activa', rol: { $in: roles } })
+    .select('partido rol').lean();
+  if (!asignaciones.length) return vacio;
+
+  const partidos = await Partido.find({ _id: { $in: asignaciones.map((a) => a.partido) }, estado: 'finalizado' })
+    .select('fecha fechaConfirmada estado marcadorLocal marcadorVisitante modalidad categoria equipoLocal equipoVisitante competencia')
+    .populate('equipoLocal', 'nombre escudo')
+    .populate('equipoVisitante', 'nombre escudo')
+    .populate('competencia', 'nombre')
+    .sort({ fecha: -1, _id: -1 })
+    .lean();
+
+  const rolesDe = new Map(partidos.map((p) => [String(p._id), new Set()]));
+  for (const a of asignaciones) rolesDe.get(String(a.partido))?.add(a.rol);
+  const conjuntos = [...rolesDe.values()];
+  return {
+    dirigidos: conjuntos.filter((s) => ROLES_ARBITRO.some((r) => s.has(r))).length,
+    puestos: roles
+      .map((rol) => ({ rol, puesto: NOMBRE_ROL_PARTIDO[rol], cantidad: conjuntos.filter((s) => s.has(rol)).length }))
+      .filter((p) => p.cantidad),
+    partidos: partidos.map(({ _id, ...p }) => ({
+      partido: { id: _id, ...p },
+      puestos: roles.filter((r) => rolesDe.get(String(_id)).has(r)).map((r) => NOMBRE_ROL_PARTIDO[r]),
+    })),
+  };
 }

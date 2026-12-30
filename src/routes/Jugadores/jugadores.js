@@ -30,6 +30,7 @@ import { administradoresVisibles, usuarioOpcional } from '../../services/privaci
 import { signAccessToken, signRefreshToken } from '../../utils/jwt.js';
 import { AuditoriaService } from '../../services/auditoriaService.js';
 import { limpiarMotivo, tieneOtroDuenio } from '../../utils/reclamosJugador.js';
+import { arbitrajeDeJugador } from '../../services/cuerpoArbitralService.js';
 import { avisarReclamoNuevo, estadoReclamo, vincularFichaLibre } from '../../services/reclamosJugadorService.js';
 
 /**
@@ -756,6 +757,29 @@ router.get('/:id', validarObjectId, async (req, res) => {
   } catch (error) {
     console.error('Error al obtener jugador:', error);
     res.status(500).json({ message: 'Error al obtener jugador' });
+  }
+});
+
+/**
+ * @swagger
+ * /api/jugadores/{id}/arbitraje:
+ *   get:
+ *     summary: Partidos terminados que dirigió o en los que estuvo en la mesa
+ *     tags: [Jugadores]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "Cantidad de dirigidos, total por puesto y lista de partidos" }
+ *       404: { description: Jugador no encontrado }
+ */
+router.get('/:id/arbitraje', validarObjectId, async (req, res) => {
+  try {
+    const jugador = await Jugador.findById(req.params.id).select('userId').lean();
+    if (!jugador) return res.status(404).json({ message: 'Jugador no encontrado' });
+    return res.json(await arbitrajeDeJugador(jugador.userId));
+  } catch (error) {
+    console.error('Error al obtener los partidos dirigidos:', error);
+    return res.status(500).json({ message: 'Error al obtener los partidos dirigidos' });
   }
 });
 

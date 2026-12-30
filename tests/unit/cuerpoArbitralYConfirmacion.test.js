@@ -24,13 +24,14 @@ beforeAll(async () => {
   const rutas = {
     Org: 'Organizacion', Competencia: 'Competencia/Competencia', Temporada: 'Competencia/Temporada', Fase: 'Competencia/Fase', Equipo: 'Equipo/Equipo',
     EP: 'Equipo/EquipoPartido', PF: 'Equipo/ParticipacionFase', Partido: 'Partido/Partido', Set: 'Partido/SetPartido', Sede: 'Sede/Sede',
-    Asignacion: 'Partido/AsignacionPartido', Confirmacion: 'Partido/ConfirmacionResultado', Usuario: 'Usuario', Aviso: 'Notificacion', Conv: 'Equipo/Convocatoria',
+    Asignacion: 'Partido/AsignacionPartido', Confirmacion: 'Partido/ConfirmacionResultado', Usuario: 'Usuario', Jugador: 'Jugador/Jugador', Aviso: 'Notificacion', Conv: 'Equipo/Convocatoria',
   };
   for (const [k, v] of Object.entries(rutas)) M[k] = await cargar(`models/${v}.js`);
   app = express();
   app.use(express.json());
   app.use('/partidos', await cargar('routes/partidos.js'));
   app.use('/asignaciones', await cargar('routes/Partido/asignacionesPartido.js'));
+  app.use('/jugadores', await cargar('routes/Jugadores/jugadores.js'));
   app.use('/confirmaciones', await cargar('routes/Partido/confirmacionesResultado.js'));
   await Promise.all(Object.values(M).map((m) => m.syncIndexes()));
   jest.spyOn(console, 'log').mockImplementation(() => {});
@@ -140,12 +141,41 @@ describe('cuerpo arbitral', () => {
     expect(aviso.mensaje).toMatch(/09.0?3/);
   });
 
-  it('la ficha pública muestra puesto y nombre, sin email ni id', async () => {
+  it('la ficha pública muestra puesto y nombre, sin email ni cuenta, y enlaza a su ficha', async () => {
     const p = await partido();
+    const ficha = await M.Jugador.create({ nombre: 'Ana', creadoPor: 'jefa', userId: 'ana' });
     await guardar([p], COMPLETO.slice(0, 2));
     expect((await pedir('get', `/asignaciones/publico/${p._id}`)).body).toEqual([
-      { rol: 'arbitro', puesto: 'Árbitro principal', nombre: 'ANA' }, { rol: 'arbitro_segundo', puesto: 'Segundo árbitro', nombre: 'BETO' },
+      { rol: 'arbitro', puesto: 'Árbitro principal', nombre: 'ANA', jugador: ficha.id }, { rol: 'arbitro_segundo', puesto: 'Segundo árbitro', nombre: 'BETO', jugador: null },
     ]);
+  });
+
+  it('los partidos terminados suman en la ficha del jugador', async () => {
+    const ficha = await M.Jugador.create({ nombre: 'Ana', creadoPor: 'jefa', userId: 'ana' });
+    const libre = await M.Jugador.create({ nombre: 'Otra', creadoPor: 'jefa' });
+    const [viejo, nuevo, mesa, futuro, corregido] = [
+      await partido({ fecha: new Date('2026-03-01T18:00:00Z') }), await partido({ fecha: new Date('2026-04-01T18:00:00Z') }),
+      await partido({ fecha: new Date('2026-02-01T18:00:00Z') }), await partido({ fecha: new Date('2030-01-01T18:00:00Z') }), await partido({ fecha: new Date('2026-01-01T18:00:00Z') }),
+    ];
+    await guardar([viejo, futuro, corregido], [{ rol: 'arbitro', usuarioId: 'ana' }]);
+    await guardar([nuevo], [{ rol: 'arbitro_linea', usuarioId: 'ana' }, { rol: 'planillero', usuarioId: 'ana' }, { rol: 'arbitro', usuarioId: 'beto' }]);
+    await guardar([mesa], [{ rol: 'planillero', usuarioId: 'ana' }]);
+    await M.Asignacion.create({ partido: viejo._id, usuarioId: 'ana', rol: 'transmision', creadoPor: 'jefa' });
+    await M.Partido.updateMany({ _id: { $ne: futuro._id } }, { $set: { estado: 'finalizado' } });
+    // Al final dirigió otra persona: la organización lo corrige y deja de sumar.
+    await guardar([corregido], [{ rol: 'arbitro', usuarioId: 'beto' }]);
+
+    const { body } = await pedir('get', `/jugadores/${ficha._id}/arbitraje`);
+    expect(body.dirigidos).toBe(2);
+    expect(body.puestos.map((p) => [p.puesto, p.cantidad])).toEqual([['Árbitro principal', 1], ['Juez de línea', 1], ['Planillero', 2]]);
+    expect(body.partidos.map((p) => [p.partido.id, p.puestos])).toEqual([
+      [nuevo.id, ['Juez de línea', 'Planillero']], [viejo.id, ['Árbitro principal']], [mesa.id, ['Planillero']],
+    ]);
+    expect(body.partidos[0].partido).toMatchObject({ equipoLocal: { nombre: 'Osos' }, competencia: { nombre: 'Liga' } });
+    expect(JSON.stringify(body)).not.toContain('@');
+
+    expect((await pedir('get', `/jugadores/${libre._id}/arbitraje`)).body).toEqual({ dirigidos: 0, puestos: [], partidos: [] });
+    expect((await pedir('get', `/jugadores/${org._id}/arbitraje`)).status).toBe(404);
   });
 });
 
