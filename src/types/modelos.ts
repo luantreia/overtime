@@ -33,6 +33,7 @@ export type ActividadTipo = 'lod' | 'recreativo' | 'jornada' | 'evento' | 'talle
 export type AfiliacionCortadaPorLado = 'afiliado' | 'organizacion';
 export type AfiliacionEstado = 'pendiente' | 'activa' | 'rechazada' | 'cancelada' | 'vencida' | 'cortada';
 export type AfiliacionIniciadaPor = 'afiliado' | 'organizacion';
+export type AnfitrionaEstado = 'pendiente' | 'activa' | 'rechazada' | 'cancelada' | 'vencida' | 'terminada';
 export type AsignacionPartidoEstado = 'activa' | 'revocada';
 export type AsignacionPartidoPermisos = 'match.lineup' | 'match.sets' | 'match.resultado' | 'match.stats' | 'match.view_private' | 'match.video' | 'match.broadcast' | 'match.*';
 export type AsignacionPartidoRol = 'planillero' | 'arbitro' | 'arbitro_segundo' | 'arbitro_linea' | 'cronometrista' | 'mesa' | 'transmision' | 'veedor';
@@ -110,7 +111,7 @@ export type MiembroOrganizacionRoles = 'organizador' | 'video_analista' | 'plani
 export type Motivo = 'time_out' | 'revision' | 'otro';
 export type NotasRivalEstilo = 'contraataque' | 'posesion' | 'mixto';
 export type NotificacionApp = 'manager' | 'dt' | 'organizaciones';
-export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'convocatoria-convocado' | 'convocatoria-cambiada' | 'convocatoria-respuesta' | 'convocatoria-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta' | 'arbitraje-asignado' | 'arbitraje-cambiado' | 'resultado-confirmar' | 'resultado-resuelto' | 'afiliacion-pedida' | 'afiliacion-resuelta' | 'afiliacion-cortada' | 'equipo-no-participa';
+export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'convocatoria-convocado' | 'convocatoria-cambiada' | 'convocatoria-respuesta' | 'convocatoria-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta' | 'arbitraje-asignado' | 'arbitraje-cambiado' | 'resultado-confirmar' | 'resultado-resuelto' | 'afiliacion-pedida' | 'afiliacion-resuelta' | 'afiliacion-cortada' | 'equipo-no-participa' | 'anfitriona-pedida' | 'anfitriona-resuelta' | 'anfitriona-terminada';
 export type Origen = 'inscripcion_web' | 'ranked' | 'partido' | 'manual';
 export type Outcome = 'win' | 'loss' | 'draw';
 export type ParticipacionTemporadaEstado = 'activo' | 'baja' | 'expulsado';
@@ -236,6 +237,25 @@ export interface Afiliacion {
       sedes: boolean;
     };
   };
+  clave: string;
+  vigente: boolean;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface Anfitriona {
+  edicion: Ref<Edicion> | null;
+  temporada: Ref<Temporada> | null;
+  duenia: Ref<Organizacion>;
+  anfitriona: Ref<Organizacion>;
+  estado: AnfitrionaEstado;
+  pedidaPor: string;
+  vence: string;
+  respondidaPor: string | null;
+  respondidaEn: string | null;
+  terminadaPor: string | null;
+  terminadaEn: string | null;
   clave: string;
   vigente: boolean;
   _id: string;

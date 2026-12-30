@@ -29,6 +29,9 @@ export const TIPOS_NOTIFICACION = [
   'afiliacion-resuelta',
   'afiliacion-cortada',
   'equipo-no-participa',
+  'anfitriona-pedida',
+  'anfitriona-resuelta',
+  'anfitriona-terminada',
 ];
 
 export const APPS_NOTIFICACION = ['manager', 'dt', 'organizaciones'];

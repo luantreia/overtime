@@ -2,10 +2,12 @@
 //
 // Los partidos en los que alguien trabaja, con qué puede hacer en cada uno. Es la lista de entrada
 // de Overtime-Partido: junta los que creó o administra, los de las competencias que gestiona y los
-// que le asignaron (de a uno o por fase).
+// que le asignaron (de a uno o por fase), más los de las ediciones que recibe su organización.
 import Partido from '../models/Partido/Partido.js';
 import Competencia from '../models/Competencia/Competencia.js';
 import Organizacion from '../models/Organizacion.js';
+import { PERMISOS_ANFITRIONA, temporadasQueReciben } from './anfitrionaService.js';
+import Fase from '../models/Competencia/Fase.js';
 import { getAsignacionesVigentes } from './matchPermissionService.js';
 import { mergeMatchPermissions } from '../constants/matchPermissions.js';
 
@@ -33,6 +35,9 @@ export async function partidosParaTrabajar({ uid, rol }) {
     $or: [{ creadoPor: uid }, { administradores: uid }, { organizacion: { $in: organizaciones } }],
   }).distinct('_id');
 
+  const recibidas = await temporadasQueReciben(organizaciones);
+  const fasesRecibidas = recibidas.length ? await Fase.find({ temporada: { $in: recibidas.map((t) => t._id) } }).distinct('_id') : [];
+
   const idDe = (ref) => String(ref?._id || ref || '');
   const partidoIds = asignaciones.map((a) => idDe(a.partido)).filter(Boolean);
   const faseIds = asignaciones.map((a) => idDe(a.fase)).filter(Boolean);
@@ -46,11 +51,12 @@ export async function partidosParaTrabajar({ uid, rol }) {
       { _id: { $in: partidoIds }, estado: { $ne: 'finalizado' } },
       { fase: { $in: faseIds }, estado: { $ne: 'finalizado' } },
       // De una competencia que gestiona no hace falta la historia: lo que falta jugar y lo reciente.
-      { competencia: { $in: competencias }, $or: [{ estado: { $nin: ['finalizado', 'cancelado'] } }, { fecha: { $gte: reciente } }] },
+      { $and: [{ $or: [{ competencia: { $in: competencias } }, { fase: { $in: fasesRecibidas } }] }], $or: [{ estado: { $nin: ['finalizado', 'cancelado'] } }, { fecha: { $gte: reciente } }] },
     ],
   });
 
   const gestionadas = new Set(competencias.map(String));
+  const recibe = new Set(fasesRecibidas.map(String));
   return partidos.map((p) => {
     const gestiona = String(p.creadoPor || '') === uid
       || (p.administradores || []).some((a) => String(a) === uid)
@@ -59,7 +65,10 @@ export async function partidosParaTrabajar({ uid, rol }) {
     return {
       ...p,
       misRoles: [...new Set(suyas.map((a) => a.rol))],
-      misPermisos: gestiona ? ['match.*'] : [...new Set(suyas.flatMap((a) => mergeMatchPermissions(a.rol, a.permisos)))],
+      misPermisos: gestiona ? ['match.*'] : [...new Set([
+        ...(recibe.has(idDe(p.fase)) ? PERMISOS_ANFITRIONA : []),
+        ...suyas.flatMap((a) => mergeMatchPermissions(a.rol, a.permisos)),
+      ])],
     };
   });
 }

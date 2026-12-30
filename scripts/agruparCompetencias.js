@@ -16,10 +16,13 @@ import Edicion from '../src/models/Competencia/Edicion.js';
 import { crearCertamen, ordenarCategorias, ubicarCategoria } from '../src/services/certamenService.js';
 
 const COMMIT = process.argv.includes('--commit');
+// --solo="Torneo Nacional": sólo esa.
+const SOLO = process.argv.find((a) => a.startsWith('--solo='))?.slice(7);
 
+// `sinLibres`: las Libres viejas de la liga y del Nacional quedan sueltas (decisión del dueño).
 const PLAN = [
-  { organizacion: 'Dodgeball Buenos Aires', nombre: 'Liga Dodgeball Buenos Aires', tipo: 'liga', son: /^Liga /i },
-  { organizacion: 'Dodgeball Argentina', nombre: 'Torneo Nacional', tipo: 'torneo', son: /^Torneo Nacional /i },
+  { organizacion: 'Dodgeball Buenos Aires', nombre: 'Liga Dodgeball Buenos Aires', tipo: 'liga', son: /^Liga /i, sinLibres: true },
+  { organizacion: 'Dodgeball Argentina', nombre: 'Torneo Nacional', tipo: 'torneo', son: /^Torneo Nacional /i, sinLibres: true },
   { organizacion: 'Latinoamérica Dodgeball', nombre: 'Torneo Panamericano', tipo: 'torneo', son: /^Torneo Panamericano /i },
   { organizacion: 'World Dodgeball Federation', nombre: 'World Championship', tipo: 'torneo', son: /World Championship$/i },
 ];
@@ -31,11 +34,13 @@ const main = async () => {
   console.log(`Modo: ${COMMIT ? 'COMMIT (escribe)' : 'PRUEBA (no escribe)'}`);
   if (COMMIT) for (const m of [Certamen, Edicion]) { await m.createCollection(); await m.createIndexes(); }
 
-  for (const p of PLAN) {
+  const plan = PLAN.filter((p) => !SOLO || p.nombre === SOLO);
+  if (!plan.length) throw new Error(`No hay nada en el plan que se llame "${SOLO}".`);
+  for (const p of plan) {
     const orgs = await Organizacion.find({ nombre: p.organizacion }).select('_id').lean();
     if (orgs.length !== 1) throw new Error(`"${p.organizacion}": se esperaba una organización y hay ${orgs.length}.`);
     const suyas = ordenarCategorias((await Competencia.find({ organizacion: orgs[0]._id })
-      .select('nombre modalidad categoria certamen creadoPor').lean()).filter((c) => p.son.test(c.nombre)));
+      .select('nombre modalidad categoria certamen creadoPor').lean()).filter((c) => p.son.test(c.nombre) && !(p.sinLibres && c.categoria === 'Libre')));
     const claves = suyas.map((c) => `${c.modalidad} ${c.categoria}`);
     if (new Set(claves).size !== claves.length) throw new Error(`"${p.nombre}": hay dos competencias de la misma categoría.`);
 

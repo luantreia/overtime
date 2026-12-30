@@ -8,6 +8,7 @@ import ConfirmacionResultado from '../models/Partido/ConfirmacionResultado.js';
 import Partido from '../models/Partido/Partido.js';
 import { hasTeamPermission } from './teamPermissionService.js';
 import { hasCompetenciaPermission } from './competenciaPermissionService.js';
+import { operaTemporada, temporadaDePartido } from './anfitrionaService.js';
 import { adminsDelEquipo, avisarSinBloquear, crear } from './notificacionService.js';
 
 export const HORAS_PARA_RESPONDER = 48;
@@ -143,15 +144,15 @@ export async function responder({ partidoId, equipoId, respuesta, motivo, marcad
   return actualizada;
 }
 
-const puedeResolver = (competenciaId, uid, rol) => hasCompetenciaPermission({
-  competenciaId: String(competenciaId), usuarioId: uid, rolGlobal: rol, permission: 'matches.approve',
-});
+const puedeResolver = async (partido, uid, rol) => (await hasCompetenciaPermission({
+  competenciaId: String(partido.competencia), usuarioId: uid, rolGlobal: rol, permission: 'matches.approve',
+})) || operaTemporada({ temporadaId: await temporadaDePartido(partido), usuarioId: uid });
 
 /** Quien organiza mantiene el resultado o lo corrige. Cierra el reclamo. */
 export async function resolver({ partidoId, accion, marcadorLocal, marcadorVisitante, nota, uid, rol }) {
   if (!['mantenido', 'corregido'].includes(accion)) throw new ConfirmacionError(400, 'Indicá si mantenés o corregís el resultado');
   const { c, partido } = await buscar(partidoId);
-  if (!(await puedeResolver(c.competencia, uid, rol))) throw new ConfirmacionError(403, 'Lo resuelve quien organiza la competencia');
+  if (!(await puedeResolver(partido, uid, rol))) throw new ConfirmacionError(403, 'Lo resuelve quien organiza la competencia');
   if (estadoDeConfirmacion(c) !== 'reclamado') throw new ConfirmacionError(409, 'Este resultado no tiene un reclamo abierto');
 
   const corrige = accion === 'corregido';
@@ -187,7 +188,7 @@ const listar = async (filtro) => {
   const docs = await ConfirmacionResultado.find({ resolucion: null, ...filtro })
     .populate({
       path: 'partido',
-      select: 'fecha estado equipoLocal equipoVisitante',
+      select: 'fecha estado equipoLocal equipoVisitante temporada fase',
       populate: { path: 'equipoLocal equipoVisitante', select: 'nombre escudo' },
     })
     .populate('competencia', 'nombre')
@@ -222,13 +223,22 @@ export async function pendientesDeEquipo({ equipoId, uid, rol }) {
   });
 }
 
-/** Reclamos abiertos de estas competencias, con lo que dijo cada equipo. */
-export async function reclamosDeCompetencias(competencias) {
+/**
+ * Reclamos abiertos de estas competencias, con lo que dijo cada equipo. `recibidas` son temporadas
+ * de otra organización que ésta recibe: de esas competencias, sólo los de esa temporada.
+ */
+export async function reclamosDeCompetencias(competencias, recibidas = []) {
   const docs = await listar({
-    competencia: { $in: competencias },
+    competencia: { $in: [...competencias, ...recibidas.map((t) => t.competencia)] },
     $or: LADOS.map((l) => ({ [`${l}.estado`]: 'reclamado' })),
   });
-  return docs.map((d) => ({
+  const propias = new Set(competencias.map(String));
+  const abiertas = new Set(recibidas.map((t) => String(t._id)));
+  const suyos = [];
+  for (const d of docs) {
+    if (propias.has(String(d.competencia?._id)) || abiertas.has(String(await temporadaDePartido(d.partido)))) suyos.push(d);
+  }
+  return suyos.map((d) => ({
     ...ficha(d),
     respuestas: LADOS.map((l) => ({ lado: l, estado: d[l].estado, motivo: d[l].motivo })),
   }));

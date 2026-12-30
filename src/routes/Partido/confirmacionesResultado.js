@@ -5,6 +5,8 @@ import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import mongoose from 'mongoose';
 import Competencia from '../../models/Competencia/Competencia.js';
 import { hasCompetenciaPermission } from '../../services/competenciaPermissionService.js';
+import { hasOrgPermission } from '../../services/orgPermissionService.js';
+import { temporadasQueReciben } from '../../services/anfitrionaService.js';
 import { ConfirmacionError, pendientesDeEquipo, reclamosDeCompetencias, resolver, responder } from '../../services/confirmacionResultadoService.js';
 
 const router = express.Router();
@@ -59,11 +61,13 @@ router.get('/', manejar((req, quien) => pendientesDeEquipo({ equipoId: idValido(
  *       200: { description: Lista de reclamos }
  */
 router.get('/reclamos', manejar(async (req, { uid, rol }) => {
-  const competencias = await Competencia.find({ organizacion: idValido(req.query.organizacion, 'la organización') }).distinct('_id');
+  const organizacionId = idValido(req.query.organizacion, 'la organización');
+  const competencias = await Competencia.find({ organizacion: organizacionId }).distinct('_id');
   const suyas = await Promise.all(competencias.map((id) => hasCompetenciaPermission({
     competenciaId: String(id), usuarioId: uid, rolGlobal: rol, permission: 'matches.approve',
   })));
-  return reclamosDeCompetencias(competencias.filter((_, i) => suyas[i]));
+  const opera = await hasOrgPermission({ organizacionId, usuarioId: uid, rolGlobal: rol, permission: 'matches.approve' });
+  return reclamosDeCompetencias(competencias.filter((_, i) => suyas[i]), opera ? await temporadasQueReciben([organizacionId]) : []);
 }));
 
 /**

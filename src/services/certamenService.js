@@ -10,6 +10,8 @@ import ParticipacionTemporada from '../models/Equipo/ParticipacionTemporada.js';
 import '../models/Equipo/Equipo.js';
 import '../models/Organizacion.js';
 import { hasOrgPermission } from './orgPermissionService.js';
+import Anfitriona from '../models/Competencia/Anfitriona.js';
+import { anfitrionasPorEdicion } from './anfitrionaService.js';
 import { edicionPara } from './edicionService.js';
 
 export class CertamenError extends Error {
@@ -43,6 +45,7 @@ export async function detalleCertamen(id, ahora = Date.now()) {
     Temporada.find({ competencia: { $in: categorias.map((c) => c._id) }, edicion: { $ne: null } })
       .select('competencia edicion nombre estado fechaInicio fechaFin ganador').populate('ganador', 'nombre escudo').lean(),
   ]);
+  const anfitrionas = await anfitrionasPorEdicion(ediciones.map((e) => e._id));
   const cuentas = await ParticipacionTemporada.aggregate([
     { $match: { temporada: { $in: temporadas.map((t) => t._id) }, estado: 'activo' } },
     { $group: { _id: '$temporada', n: { $sum: 1 } } },
@@ -61,6 +64,7 @@ export async function detalleCertamen(id, ahora = Date.now()) {
       fechaInicio: inicios.length ? new Date(Math.min(...inicios)) : null,
       fechaFin: fin ? new Date(fin) : null,
       estado: estadoDeEdicion(suyas, fin, ahora),
+      anfitrionas: anfitrionas.get(String(e._id)) ?? [],
       categorias: categorias.flatMap((c) => suyas.filter((t) => String(t.competencia) === String(c._id)).map((t) => ({
         competencia: c._id, temporada: t._id, modalidad: c.modalidad, categoria: c.categoria,
         estado: t.estado, ganador: t.ganador ?? null, equipos: equipos.get(String(t._id)) ?? 0,
@@ -123,6 +127,8 @@ export async function ubicarCategoria(competencia, certamenId, session = null) {
   }
   // Un certamen sin categorías no se ve en ningún lado: no se deja suelto.
   if (anterior && String(anterior) !== String(certamenId) && !(await Competencia.exists({ certamen: anterior }).session(session))) {
+    const ediciones = await Edicion.find({ certamen: anterior }).session(session).distinct('_id');
+    await Anfitriona.updateMany({ edicion: { $in: ediciones }, vigente: true }, { $set: { estado: 'terminada', vigente: false, terminadaEn: new Date() } }, { session });
     await Edicion.deleteMany({ certamen: anterior }, { session });
     await Certamen.deleteOne({ _id: anterior }, { session });
   }

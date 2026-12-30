@@ -8,6 +8,7 @@ import mongoose from 'mongoose';
 import Partido from '../models/Partido/Partido.js';
 import AsignacionPartido from '../models/Partido/AsignacionPartido.js';
 import { hasCompetenciaPermission } from './competenciaPermissionService.js';
+import { PERMISOS_ANFITRIONA, operaTemporada, temporadaDePartido } from './anfitrionaService.js';
 import { hasTeamPermission } from './teamPermissionService.js';
 import { mergeMatchPermissions, matchPermissionImplies } from '../constants/matchPermissions.js';
 
@@ -26,7 +27,7 @@ export async function hasMatchPermission({ partidoId, usuarioId, rolGlobal, perm
   if ((rolGlobal || '').toLowerCase() === 'admin') return true;
 
   const partido = await Partido.findById(partidoId)
-    .select('creadoPor administradores competencia fase estado')
+    .select('creadoPor administradores competencia temporada fase estado')
     .lean();
   if (!partido) return false;
 
@@ -51,6 +52,10 @@ export async function hasMatchPermission({ partidoId, usuarioId, rolGlobal, perm
       rolGlobal,
       permission: permisoOrg,
     })) return true;
+
+    // La anfitriona de la edición opera sus partidos, sin tocar equipos ni formato.
+    if (PERMISOS_ANFITRIONA.includes(permission)
+      && await operaTemporada({ temporadaId: await temporadaDePartido(partido), usuarioId })) return true;
   }
 
   // 3) Asignación puntual del partido o del cuerpo estable de la fase.

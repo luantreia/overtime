@@ -940,7 +940,7 @@ router.put(
           partidoId: req.params.id, usuarioId: req.user.uid, rolGlobal: req.user.rol, permission,
         });
         if (!puede) {
-          return res.status(403).json({ message: permission === 'match.gestion'
+          return res.status(403).json({ message: ['match.gestion', 'match.agenda'].includes(permission)
             ? 'Esos datos del partido los cambia quien organiza la competencia'
             : 'No tiene permiso para editar este partido' });
         }

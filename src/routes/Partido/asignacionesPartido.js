@@ -10,6 +10,8 @@ import Competencia from '../../models/Competencia/Competencia.js';
 import { hasCompetenciaPermission, getCompetenciaIdFromFase, puedeSumarGenteACompetencia } from '../../services/competenciaPermissionService.js';
 import { esAdminDeOrganizacion, getMiembroByUsuarioYOrganizacion } from '../../services/orgPermissionService.js';
 import { choquesDeHorario, cuerpoPublico, errorDeCuerpo, guardarCuerpo } from '../../services/cuerpoArbitralService.js';
+import Fase from '../../models/Competencia/Fase.js';
+import { PERMISOS_ANFITRIONA, anfitrionasQueOperan, operaTemporada, temporadaDePartido } from '../../services/anfitrionaService.js';
 import { getAsignacionesVigentes } from '../../services/matchPermissionService.js';
 import {
   MATCH_MEMBER_ROLE_VALUES,
@@ -26,15 +28,18 @@ const router = express.Router();
  *   description: Habilita planilleros, árbitros y mesa sobre partidos o fases puntuales
  */
 
-/** Solo quien gestiona la competencia dueña del partido/fase puede repartir estas asignaciones. */
+/** Quien gestiona la competencia dueña del partido o fase, o la anfitriona de esa edición. */
 async function puedeAsignar(req, { partidoId, faseId }) {
   let competenciaId = null;
+  let temporadaId = null;
 
   if (faseId) {
+    if (mongoose.isValidObjectId(faseId)) temporadaId = (await Fase.findById(faseId).select('temporada').lean())?.temporada;
     competenciaId = await getCompetenciaIdFromFase(faseId);
   } else if (partidoId && mongoose.Types.ObjectId.isValid(partidoId)) {
-    const partido = await Partido.findById(partidoId).select('competencia fase').lean();
+    const partido = await Partido.findById(partidoId).select('competencia temporada fase').lean();
     if (!partido) return { ok: false, motivo: 'Partido no encontrado', status: 404 };
+    temporadaId = await temporadaDePartido(partido);
     competenciaId = partido.competencia
       ? String(partido.competencia)
       : await getCompetenciaIdFromFase(partido.fase);
@@ -44,27 +49,46 @@ async function puedeAsignar(req, { partidoId, faseId }) {
     return { ok: false, motivo: 'El partido no pertenece a ninguna competencia', status: 400 };
   }
 
-  const ok = await hasCompetenciaPermission({
+  const gestiona = await hasCompetenciaPermission({
     competenciaId,
     usuarioId: req.user?.uid,
     rolGlobal: req.user?.rol,
     permission: 'matches.approve',
   });
+  const ok = gestiona || await operaTemporada({ temporadaId, usuarioId: req.user?.uid });
+  // Nadie reparte lo que no tiene: la anfitriona no puede dar (ni darse) permisos de la dueña.
+  const pedidos = req.body?.permisos;
+  if (ok && !gestiona && pedidos !== undefined && !(Array.isArray(pedidos) && pedidos.every((p) => PERMISOS_ANFITRIONA.includes(p)))) {
+    return { ok: false, motivo: 'La anfitriona no puede dar ese permiso', status: 403 };
+  }
 
-  return ok ? { ok: true, competenciaId } : { ok: false, motivo: 'No tenés permisos sobre esta competencia', status: 403 };
+  return ok ? { ok: true, competenciaId, temporadaId } : { ok: false, motivo: 'No tenés permisos sobre esta competencia', status: 403 };
 }
 
 /**
  * Sólo el admin suma gente: quien organiza una competencia reparte los partidos entre el staff ya
- * cargado en la organización, pero no trae a alguien de afuera.
+ * cargado en la organización, pero no trae a alguien de afuera. En una edición con anfitriona vale
+ * también el staff de ella, y su admin suma como el de la dueña.
  */
-async function esDelStaff(competenciaId, usuarioId) {
+async function puedeTraerGente({ competenciaId, temporadaId }, { uid, rol }) {
+  if (await puedeSumarGenteACompetencia({ competenciaId, usuarioId: uid, rolGlobal: rol })) return true;
+  for (const organizacionId of await anfitrionasQueOperan(temporadaId)) {
+    if (await esAdminDeOrganizacion({ organizacionId, usuarioId: uid })) return true;
+  }
+  return false;
+}
+
+const esMiembro = async (organizacionId, usuarioId) => (await esAdminDeOrganizacion({ organizacionId, usuarioId: String(usuarioId) }))
+  || (await getMiembroByUsuarioYOrganizacion(usuarioId, organizacionId))?.estado === 'activo';
+
+async function esDelStaff({ competenciaId, temporadaId }, usuarioId) {
   const competencia = await Competencia.findById(competenciaId).select('organizacion creadoPor administradores').lean();
   if (!competencia?.organizacion) return false;
   if ([competencia.creadoPor, ...(competencia.administradores || [])].some((a) => String(a) === String(usuarioId))) return true;
-  const organizacionId = String(competencia.organizacion);
-  if (await esAdminDeOrganizacion({ organizacionId, usuarioId: String(usuarioId) })) return true;
-  return (await getMiembroByUsuarioYOrganizacion(usuarioId, organizacionId))?.estado === 'activo';
+  for (const organizacionId of [String(competencia.organizacion), ...await anfitrionasQueOperan(temporadaId)]) {
+    if (await esMiembro(organizacionId, usuarioId)) return true;
+  }
+  return false;
 }
 
 /**
@@ -172,10 +196,7 @@ router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
     }
     if (!destinatarioId) return res.status(400).json({ error: 'Indicá usuarioId o email' });
 
-    const puedeTraerGente = await puedeSumarGenteACompetencia({
-      competenciaId: permiso.competenciaId, usuarioId: req.user.uid, rolGlobal: req.user.rol,
-    });
-    if (!puedeTraerGente && !(await esDelStaff(permiso.competenciaId, destinatarioId))) {
+    if (!(await puedeTraerGente(permiso, req.user)) && !(await esDelStaff(permiso, destinatarioId))) {
       return res.status(403).json({ error: 'Esa persona no está en el staff de la organización. Pedile a quien la administra que la sume.' });
     }
 
@@ -253,20 +274,20 @@ router.put('/cuerpo', verificarToken, cargarRolDesdeBD, async (req, res) => {
     // Todo se valida antes de escribir: o se guarda en todos los partidos o en ninguno.
     const partidos = await Partido.find({ _id: { $in: ids } }).select('nombrePartido fecha fechaConfirmada estado competencia fase').lean();
     if (partidos.length !== new Set(ids.map(String)).size) return res.status(404).json({ error: 'Alguno de los partidos ya no existe' });
-    const competencias = new Set();
+    const ambitos = new Map();
     for (const p of partidos) {
       const permiso = await puedeAsignar(req, { partidoId: String(p._id) });
       if (!permiso.ok) return res.status(permiso.status).json({ error: permiso.motivo });
-      competencias.add(permiso.competenciaId);
+      ambitos.set(`${permiso.competenciaId}:${permiso.temporadaId}`, permiso);
     }
     const personas = [...new Set(puestos.map((p) => String(p.usuarioId)))];
     if (await Usuario.countDocuments({ _id: { $in: personas } }) !== personas.length) {
       return res.status(400).json({ error: 'Alguna de las personas no tiene cuenta' });
     }
-    for (const competenciaId of competencias) {
-      if (await puedeSumarGenteACompetencia({ competenciaId, usuarioId: req.user.uid, rolGlobal: req.user.rol })) continue;
+    for (const ambito of ambitos.values()) {
+      if (await puedeTraerGente(ambito, req.user)) continue;
       for (const persona of personas) {
-        if (!(await esDelStaff(competenciaId, persona))) {
+        if (!(await esDelStaff(ambito, persona))) {
           return res.status(403).json({ error: 'Hay alguien que no está en el staff de la organización. Pedile a quien la administra que lo sume.' });
         }
       }
