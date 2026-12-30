@@ -11,7 +11,7 @@ import { camposAltaFaltantes } from '../utils/camposAltaFaltantes.js';
 import { agregarContexto } from '../services/contextoSolicitudes.js';
 import { explicarAprobacion } from '../utils/explicarAprobacion.js';
 import { construirJugadorDesdeSolicitud, hayDuplicadoPendiente } from '../utils/vinculoJugadorCreacion.js';
-import { avisarSinBloquear, crear as crearAviso } from '../services/notificacionService.js';
+import { avisarSinBloquear, crear as crearAviso, avisoDeInvitacion } from '../services/notificacionService.js';
 import { appParaSolicitud, textoFichaTransferida, textoSolicitudPendiente, textoSolicitudResuelta } from '../utils/avisosPuros.js';
 import { seleccionLote, seleccionCamposContrato, seleccionSegunAlcance } from '../utils/seleccionAprobacion.js';
 import { obtenerAdminsParaSolicitud } from '../services/obtenerAdminsParaSolicitud.js';
@@ -2004,12 +2004,13 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
     // Avisa al creador de la decisión final (aprobada o rechazada).
     if (solicitud.estado === 'aceptado' || solicitud.estado === 'rechazado') {
       const { estado: estadoFinal, motivoRechazo: motivo, tipo: tipoResuelto, creadoPor: autor, _id: idSolicitud } = solicitud;
-      avisarSinBloquear(() =>
+      avisarSinBloquear(async () =>
         crearAviso([autor], {
           tipo: 'solicitud-resuelta',
           ...textoSolicitudResuelta(estadoFinal, motivo),
           link: '/notificaciones',
           app: appParaSolicitud(tipoResuelto),
+          ...await avisoDeInvitacion(solicitud),
           entidad: 'solicitud',
           entidadId: idSolicitud,
           excluir: [uid],

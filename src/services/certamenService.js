@@ -29,9 +29,9 @@ export const ordenarCategorias = (lista) => [...lista].sort((a, b) => lugar(a) -
 
 const dias = (valores) => valores.filter(Boolean).map((v) => +new Date(v));
 
-/** Hay temporadas viejas que nadie cerró: si ya pasó la fecha de fin, la edición terminó. */
+/** Hay temporadas que nadie cierra: si ya hay campeón o pasó la fecha de fin, terminó. */
 function estadoDeEdicion(temporadas, fin, ahora) {
-  if (temporadas.every((t) => t.estado === 'finalizada') || (fin && fin < ahora - 86400000)) return 'finalizada';
+  if (temporadas.every((t) => t.estado === 'finalizada' || t.ganador) || (fin && fin < ahora - 86400000)) return 'finalizada';
   return temporadas.some((t) => t.estado !== 'en_creacion') ? 'en_curso' : 'proxima';
 }
 

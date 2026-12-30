@@ -3,14 +3,18 @@
 // El campeón de la temporada sale solo: del que gana la final o, si es una liga sin playoffs, del
 // primero de la tabla al cerrarla. Lo que la organización puso a mano se respeta.
 import mongoose from 'mongoose';
+import Competencia from '../models/Competencia/Competencia.js';
 import Temporada from '../models/Competencia/Temporada.js';
 import Fase from '../models/Competencia/Fase.js';
 import ParticipacionTemporada from '../models/Equipo/ParticipacionTemporada.js';
 import '../models/Equipo/Equipo.js';
 
-/** Con el primer partido jugado la temporada deja de figurar como próxima. */
-export const empezarTemporada = (temporadaId) =>
-  Temporada.updateOne({ _id: temporadaId, estado: 'en_creacion' }, { $set: { estado: 'en_curso' } });
+/** Con el primer partido jugado, la temporada y su competencia dejan de figurar como próximas. */
+export async function empezarTemporada(temporadaId) {
+  const temporada = await Temporada.findOneAndUpdate({ _id: temporadaId, estado: 'en_creacion' }, { $set: { estado: 'en_curso' } }).select('competencia').lean();
+  if (!temporada) return;
+  await Competencia.updateOne({ _id: temporada.competencia, estado: { $in: ['en_creacion', 'programada'] } }, { $set: { estado: 'en_curso' } });
+}
 
 /**
  * ¿El que gana esta llave es el campeón? No, si es la copa de consuelo o si lleva a otra fase. Con

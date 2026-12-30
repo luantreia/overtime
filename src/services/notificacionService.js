@@ -3,6 +3,7 @@
 // Crea avisos y los emite en tiempo real. NUNCA lanza: si la base o el socket fallan, se loguea y
 // la operación que lo llamó sigue igual. Quien llama lo dispara sin await (fire-and-forget).
 
+import mongoose from 'mongoose';
 import Notificacion from '../models/Notificacion.js';
 import Jugador from '../models/Jugador/Jugador.js';
 import Equipo from '../models/Equipo/Equipo.js';
@@ -92,6 +93,28 @@ export async function usuariosDeJugadores(jugadorIds = []) {
     .select('userId')
     .lean();
   return destinatariosUnicos(jugadores.map((j) => j.userId));
+}
+
+/**
+ * Un equipo contestó la invitación de una organización a jugar. Null si no era una invitación, sino
+ * un pedido del propio equipo.
+ */
+export async function avisoDeInvitacion({ tipo, estado, creadoPor, datosPropuestos }) {
+  if (tipo !== 'participacion-temporada-crear') return null;
+  const { equipoId, temporadaId } = datosPropuestos ?? {};
+  if (!equipoId || (await adminsDelEquipo(equipoId, 'team.*')).includes(String(creadoPor))) return null;
+  const [equipo, temporada] = await Promise.all([
+    Equipo.findById(equipoId).select('nombre').lean(),
+    mongoose.model('Temporada').findById(temporadaId).select('nombre competencia').populate('competencia', 'nombre').lean(),
+  ]);
+  if (!equipo || !temporada?.competencia) return null;
+  const acepto = estado === 'aceptado';
+  return {
+    titulo: `${equipo.nombre} ${acepto ? 'aceptó jugar' : 'no va a jugar'} ${temporada.competencia.nombre}`.slice(0, 160),
+    mensaje: acepto ? `Ya está en la temporada ${temporada.nombre}.` : `Rechazó la invitación a la temporada ${temporada.nombre}.`,
+    link: `/competencias/${temporada.competencia._id}`,
+    app: 'organizaciones',
+  };
 }
 
 /** uids que gestionan el equipo: creador, admins y miembros con `permiso`. */

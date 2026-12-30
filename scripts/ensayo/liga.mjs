@@ -106,6 +106,8 @@ try {
   ver('la organización no puede aceptarla por ellos', (await pedir('nora', 'PUT', `/solicitudes-edicion/${invitacion._id}`, { estado: 'aceptado' })).status === 403);
   await hacer('dtTigres', 'PUT', `/solicitudes-edicion/${invitacion._id}`, { estado: 'aceptado' });
 
+  ver('la organización se entera de que Tigres aceptó', !!(await hasta(async () => (await avisos('nora', 'solicitud-resuelta')).find((a) => a.app === 'organizaciones' && a.titulo.startsWith('Tigres aceptó')))));
+
   paso('5. Un equipo se baja antes de empezar');
   const porEmpezar = lista(await hacer('dtPumas', 'GET', `/participacion-temporada/por-empezar?equipo=${E.Pumas}`));
   ver('Pumas ve que lo inscribieron', porEmpezar.length === 1, porEmpezar);
@@ -114,6 +116,8 @@ try {
   await hacer('dtPumas', 'POST', `/participacion-temporada/${dePumas._id}/baja`, {});
   ver('quedan 5 equipos en Foam', (await inscripciones(cat.foam.temporadaId)).length === 5);
   ver('y a la organización le avisa', !!(await hasta(async () => (await avisos('nora', 'equipo-no-participa'))[0])));
+  ver('ese aviso está entre los de su app', (await hacer('nora', 'GET', '/notificaciones?app=organizaciones')).items.some((a) => a.tipo === 'equipo-no-participa')
+    && (await hacer('nora', 'GET', '/notificaciones?app=organizaciones')).items.every((a) => a.app === 'organizaciones'));
 
   paso('6. Fixture, fechas y árbitros');
   const fases = lista(await hacer(null, 'GET', `/fases?temporada=${cat.foam.temporadaId}`));
@@ -198,6 +202,7 @@ try {
   const edicion = publico.ediciones[0];
   const foam = edicion.categorias.find((c) => c.modalidad === 'Foam');
   ver('una sola competencia con una edición y 2 categorías', publico.ediciones.length === 1 && edicion.categorias.length === 2, publico.ediciones);
+  ver('con los dos campeones, la edición figura terminada', edicion.estado === 'finalizada', edicion.estado);
   ver('el campeón de Foam es Osos, por la final', foam.ganador?.nombre === 'Osos', foam);
   ver('el de Cloth también, por la tabla', edicion.categorias.find((c) => c.modalidad === 'Cloth').ganador?.nombre === 'Osos', edicion.categorias);
   const ficha = await hacer('arbi', 'POST', '/jugadores', { nombre: 'Persona arbi', genero: 'masculino' }).then((d) => d.jugador ?? d);

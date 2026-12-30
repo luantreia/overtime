@@ -1,11 +1,14 @@
 import express from 'express';
 import verificarToken from '../middleware/authMiddleware.js';
 import { validarObjectId } from '../middleware/validacionObjectId.js';
-import Notificacion from '../models/Notificacion.js';
+import Notificacion, { APPS_NOTIFICACION } from '../models/Notificacion.js';
 import { getPaginationParams } from '../utils/pagination.js';
 import { aPayloadSocket } from '../services/notificacionService.js';
 
 const router = express.Router();
+
+/** `?app=organizaciones`: sólo los avisos que se abren en esa app. */
+const deLaApp = (req) => (APPS_NOTIFICACION.includes(req.query.app) ? { app: req.query.app } : {});
 
 /**
  * @swagger
@@ -54,12 +57,12 @@ router.get('/', verificarToken, async (req, res) => {
   try {
     const { page, limit, skip } = getPaginationParams(req);
     const usuario = req.user.uid;
-    const filtro = { usuario };
+    const filtro = { usuario, ...deLaApp(req) };
     if (req.query.soloNoLeidas === 'true') filtro.leida = false;
 
     const [total, noLeidas, items] = await Promise.all([
       Notificacion.countDocuments(filtro),
-      Notificacion.countDocuments({ usuario, leida: false }),
+      Notificacion.countDocuments({ usuario, ...deLaApp(req), leida: false }),
       Notificacion.find(filtro).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
     ]);
 
@@ -97,7 +100,7 @@ router.get('/', verificarToken, async (req, res) => {
 // Declarada antes de /:id/leida por claridad; no hay colisión de rutas.
 router.patch('/leidas', verificarToken, async (req, res) => {
   try {
-    const r = await Notificacion.updateMany({ usuario: req.user.uid, leida: false }, { $set: { leida: true } });
+    const r = await Notificacion.updateMany({ usuario: req.user.uid, ...deLaApp(req), leida: false }, { $set: { leida: true } });
     res.json({ modificadas: r.modifiedCount ?? 0 });
   } catch (error) {
     console.error('Error marcando notificaciones:', error);
