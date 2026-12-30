@@ -362,6 +362,23 @@ PartidoSchema.post('save', function () {
   if (this.$locals.tocaConvocatoria) void avisarConvocatorias(this._id);
 });
 
+// El cuerpo arbitral sigue a la fecha, y al terminar cada equipo confirma o reclama el resultado.
+const enSegundoPlano = (tarea, que) => void tarea().catch((e) => console.error(`No se pudo ${que}:`, e.message));
+PartidoSchema.pre('save', function (next) {
+  this.$locals.cambiaFecha = !this.isNew && this.isModified('fecha');
+  this.$locals.tocaResultado = ['estado', 'marcadorLocal', 'marcadorVisitante', 'equipoLocal', 'equipoVisitante'].some((c) => this.isModified(c));
+  next();
+});
+PartidoSchema.post('save', function () {
+  const id = this._id;
+  if (this.$locals.cambiaFecha) {
+    enSegundoPlano(async () => (await import('../../services/cuerpoArbitralService.js')).sincronizarAsignaciones(id), 'actualizar el cuerpo arbitral');
+  }
+  if (this.$locals.tocaResultado && this.estado === 'finalizado') {
+    enSegundoPlano(async () => (await import('../../services/confirmacionResultadoService.js')).abrirConfirmacion(id), 'pedir la confirmación del resultado');
+  }
+});
+
 PartidoSchema.post('save', async function () {
   if (this.estado !== 'finalizado') return;
 

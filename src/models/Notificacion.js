@@ -21,6 +21,10 @@ export const TIPOS_NOTIFICACION = [
   'convocatoria-recordatorio',
   'solicitud-pendiente',
   'solicitud-resuelta',
+  'arbitraje-asignado',
+  'arbitraje-cambiado',
+  'resultado-confirmar',
+  'resultado-resuelto',
 ];
 
 export const APPS_NOTIFICACION = ['manager', 'dt'];

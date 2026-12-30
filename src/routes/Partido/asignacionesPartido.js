@@ -9,6 +9,7 @@ import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import Competencia from '../../models/Competencia/Competencia.js';
 import { hasCompetenciaPermission, getCompetenciaIdFromFase, puedeSumarGenteACompetencia } from '../../services/competenciaPermissionService.js';
 import { esAdminDeOrganizacion, getMiembroByUsuarioYOrganizacion } from '../../services/orgPermissionService.js';
+import { choquesDeHorario, cuerpoPublico, errorDeCuerpo, guardarCuerpo } from '../../services/cuerpoArbitralService.js';
 import { getAsignacionesVigentes } from '../../services/matchPermissionService.js';
 import {
   MATCH_MEMBER_ROLE_VALUES,
@@ -205,6 +206,77 @@ router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
   } catch (error) {
     console.error('Error al crear asignación:', error);
     res.status(400).json({ error: error.message || 'Error al crear la asignación' });
+  }
+});
+
+/**
+ * @swagger
+ * /api/asignaciones-partido/publico/{id}:
+ *   get:
+ *     summary: Cuerpo arbitral de un partido (puesto y nombre). No requiere sesión.
+ *     tags: [AsignacionPartido]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: Lista de puestos }
+ */
+router.get('/publico/:id', validarObjectId, async (req, res) => {
+  try {
+    res.json(await cuerpoPublico(req.params.id));
+  } catch (error) {
+    console.error('Error al obtener el cuerpo arbitral:', error);
+    res.status(500).json({ error: 'Error al obtener el cuerpo arbitral' });
+  }
+});
+
+/**
+ * @swagger
+ * /api/asignaciones-partido/cuerpo:
+ *   put:
+ *     summary: Deja el cuerpo arbitral de uno o varios partidos tal como se envía
+ *     tags: [AsignacionPartido]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200: { description: "Guardado. `avisos` trae a quienes tienen dos partidos a la misma hora" }
+ *       403: { description: Sin permisos sobre algún partido, o alguien no es del staff }
+ */
+router.put('/cuerpo', verificarToken, cargarRolDesdeBD, async (req, res) => {
+  try {
+    const { partidos: ids, puestos } = req.body ?? {};
+    if (!Array.isArray(ids) || !ids.length || ids.length > 60 || !ids.every((id) => mongoose.isValidObjectId(id))) {
+      return res.status(400).json({ error: 'Indicá los partidos' });
+    }
+    const invalido = errorDeCuerpo(puestos);
+    if (invalido) return res.status(400).json({ error: invalido });
+
+    // Todo se valida antes de escribir: o se guarda en todos los partidos o en ninguno.
+    const partidos = await Partido.find({ _id: { $in: ids } }).select('nombrePartido fecha fechaConfirmada estado competencia fase').lean();
+    if (partidos.length !== new Set(ids.map(String)).size) return res.status(404).json({ error: 'Alguno de los partidos ya no existe' });
+    const competencias = new Set();
+    for (const p of partidos) {
+      const permiso = await puedeAsignar(req, { partidoId: String(p._id) });
+      if (!permiso.ok) return res.status(permiso.status).json({ error: permiso.motivo });
+      competencias.add(permiso.competenciaId);
+    }
+    const personas = [...new Set(puestos.map((p) => String(p.usuarioId)))];
+    if (await Usuario.countDocuments({ _id: { $in: personas } }) !== personas.length) {
+      return res.status(400).json({ error: 'Alguna de las personas no tiene cuenta' });
+    }
+    for (const competenciaId of competencias) {
+      if (await puedeSumarGenteACompetencia({ competenciaId, usuarioId: req.user.uid, rolGlobal: req.user.rol })) continue;
+      for (const persona of personas) {
+        if (!(await esDelStaff(competenciaId, persona))) {
+          return res.status(403).json({ error: 'Hay alguien que no está en el staff de la organización. Pedile a quien la administra que lo sume.' });
+        }
+      }
+    }
+
+    await guardarCuerpo({ partidos, puestos, uid: req.user.uid });
+    return res.json({ ok: true, avisos: await choquesDeHorario(partidos) });
+  } catch (error) {
+    console.error('Error al guardar el cuerpo arbitral:', error);
+    return res.status(500).json({ error: 'No pudimos guardar el cuerpo arbitral' });
   }
 });
 

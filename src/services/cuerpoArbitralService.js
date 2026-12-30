@@ -1,0 +1,145 @@
+// services/cuerpoArbitralService.js
+//
+// El cuerpo arbitral de un partido: quién ocupa cada puesto. Son asignaciones comunes
+// (AsignacionPartido), así que además le abren el partido a esa persona en Overtime Partido.
+import AsignacionPartido from '../models/Partido/AsignacionPartido.js';
+import Partido from '../models/Partido/Partido.js';
+import Usuario from '../models/Usuario.js';
+import { CUERPO_ARBITRAL, NOMBRE_ROL_PARTIDO } from '../constants/matchPermissions.js';
+import { avisarSinBloquear, crear } from './notificacionService.js';
+import { esSoloDia, textoAsignado, textoAsignacionCambiada } from '../utils/avisosPuros.js';
+
+const HORA = 3600000;
+// Dos partidos con menos de esta diferencia no los puede dirigir la misma persona.
+const MARGEN_CHOQUE = HORA;
+const ROLES_ARBITRO = ['arbitro', 'arbitro_segundo', 'arbitro_linea'];
+
+/** El acceso dura hasta el fin de ese día en Argentina, o 6 horas si el partido es a la noche. */
+export function ventanaDeAcceso(fecha, ahora = new Date()) {
+  const f = new Date(fecha);
+  const dia = f.toLocaleDateString('en-CA', { timeZone: esSoloDia(f) ? 'UTC' : 'America/Argentina/Buenos_Aires' });
+  const hasta = new Date(Math.max(new Date(`${dia}T23:59:59.999-03:00`).getTime(), f.getTime() + 6 * HORA));
+  return { desde: new Date(Math.min(ahora.getTime(), new Date(`${dia}T00:00:00-03:00`).getTime())), hasta };
+}
+
+/** Error de carga legible, o null. */
+export function errorDeCuerpo(puestos) {
+  if (!Array.isArray(puestos) || puestos.length > 12) return 'El cuerpo arbitral no es válido';
+  const cuantos = {};
+  const vistos = new Set();
+  const arbitros = new Set();
+  for (const { rol, usuarioId } of puestos) {
+    const maximo = CUERPO_ARBITRAL[rol];
+    if (!maximo || !usuarioId) return 'Hay un puesto sin persona o que no existe';
+    cuantos[rol] = (cuantos[rol] ?? 0) + 1;
+    if (cuantos[rol] > maximo) return `Sólo puede haber ${maximo} en el puesto ${NOMBRE_ROL_PARTIDO[rol]}`;
+    const clave = `${rol}:${usuarioId}`;
+    if (vistos.has(clave) || (ROLES_ARBITRO.includes(rol) && arbitros.has(String(usuarioId)))) {
+      return 'Una persona no puede ocupar dos puestos de árbitro en el mismo partido';
+    }
+    vistos.add(clave);
+    if (ROLES_ARBITRO.includes(rol)) arbitros.add(String(usuarioId));
+  }
+  return null;
+}
+
+/**
+ * Deja el cuerpo arbitral de estos partidos tal como viene en `puestos`. Sólo toca lo que cambia, y
+ * no toca otros roles (mesa, transmisión, veedor). Avisa a quien se suma.
+ */
+export async function guardarCuerpo({ partidos, puestos, uid }) {
+  const roles = Object.keys(CUERPO_ARBITRAL);
+  for (const partido of partidos) {
+    const actuales = await AsignacionPartido.find({ partido: partido._id, rol: { $in: roles }, estado: 'activa' });
+    const clave = (a) => `${a.rol}:${a.usuarioId}`;
+    const pedidos = new Map(puestos.map((p) => [clave(p), p]));
+    const sobran = actuales.filter((a) => !pedidos.has(clave(a)));
+    const estaban = new Set(actuales.map(clave));
+    const nuevos = puestos.filter((p) => !estaban.has(clave(p)));
+
+    if (nuevos.length) {
+      await AsignacionPartido.create(nuevos.map(({ rol, usuarioId }) => ({
+        usuarioId: String(usuarioId), rol, partido: partido._id, creadoPor: uid, ...ventanaDeAcceso(partido.fecha),
+      })), { ordered: true });
+    }
+    if (sobran.length) await AsignacionPartido.deleteMany({ _id: { $in: sobran.map((a) => a._id) } });
+
+    if (partido.estado !== 'programado') continue;
+    for (const { rol, usuarioId } of nuevos) {
+      avisarSinBloquear(() => crear([usuarioId], {
+        tipo: 'arbitraje-asignado',
+        ...textoAsignado(NOMBRE_ROL_PARTIDO[rol], partido.nombrePartido, partido.fechaConfirmada === false ? null : partido.fecha),
+        link: '/perfil',
+        app: 'manager',
+        entidad: 'partido',
+        entidadId: partido._id,
+        excluir: [uid],
+      }));
+    }
+  }
+}
+
+/** Personas que ya tienen otro partido a la misma hora. Informa, no impide: puede ser un error de horario. */
+export async function choquesDeHorario(partidos) {
+  const ids = partidos.map((p) => p._id);
+  const propias = await AsignacionPartido.find({ partido: { $in: ids }, estado: 'activa', rol: { $in: Object.keys(CUERPO_ARBITRAL) } }).lean();
+  const conFecha = partidos.filter((p) => p.fechaConfirmada !== false && !esSoloDia(p.fecha));
+  if (!propias.length || !conFecha.length) return [];
+
+  const tiempos = conFecha.map((p) => new Date(p.fecha).getTime());
+  const cercanos = await Partido.find({
+    fecha: { $gt: new Date(Math.min(...tiempos) - MARGEN_CHOQUE), $lt: new Date(Math.max(...tiempos) + MARGEN_CHOQUE) },
+    fechaConfirmada: { $ne: false },
+    estado: { $in: ['programado', 'en_juego'] },
+  }).select('nombrePartido fecha').lean();
+  const partidoDe = new Map(cercanos.map((p) => [String(p._id), p]));
+  const todas = await AsignacionPartido.find({
+    partido: { $in: cercanos.map((p) => p._id) }, estado: 'activa', usuarioId: { $in: propias.map((a) => a.usuarioId) },
+  }).lean();
+
+  const choques = new Map();
+  for (const a of propias) {
+    const mio = conFecha.find((p) => String(p._id) === String(a.partido));
+    if (!mio) continue;
+    for (const b of todas) {
+      if (b.usuarioId !== a.usuarioId || String(b.partido) === String(a.partido)) continue;
+      const otro = partidoDe.get(String(b.partido));
+      if (esSoloDia(otro.fecha)) continue;
+      if (Math.abs(new Date(otro.fecha) - new Date(mio.fecha)) >= MARGEN_CHOQUE) continue;
+      choques.set([String(a.partido), String(b.partido)].sort().join() + a.usuarioId, { usuarioId: a.usuarioId, partidos: [mio.nombrePartido, otro.nombrePartido] });
+    }
+  }
+  if (!choques.size) return [];
+  const usuarios = await Usuario.find({ _id: { $in: [...choques.values()].map((c) => c.usuarioId) } }).select('nombre').lean();
+  const nombre = new Map(usuarios.map((u) => [String(u._id), u.nombre]));
+  return [...choques.values()].map((c) => `${nombre.get(c.usuarioId) ?? 'Alguien'} tiene dos partidos a la misma hora: ${c.partidos.map((n) => n || 'un partido sin equipos').join(' y ')}.`);
+}
+
+/** Cambió la fecha del partido: el acceso se corre con él y se avisa a quienes trabajan. */
+export async function sincronizarAsignaciones(partidoId) {
+  const partido = await Partido.findById(partidoId).select('fecha fechaConfirmada estado nombrePartido').lean();
+  if (!partido) return;
+  const asignaciones = await AsignacionPartido.find({ partido: partidoId, estado: 'activa', hasta: { $ne: null } }).lean();
+  if (!asignaciones.length) return;
+  await AsignacionPartido.updateMany({ _id: { $in: asignaciones.map((a) => a._id) } }, { $set: ventanaDeAcceso(partido.fecha) });
+  if (partido.estado !== 'programado' || partido.fechaConfirmada === false) return;
+  await crear(asignaciones.map((a) => a.usuarioId), {
+    tipo: 'arbitraje-cambiado',
+    ...textoAsignacionCambiada(partido.nombrePartido, partido.fecha),
+    link: '/perfil',
+    app: 'manager',
+    entidad: 'partido',
+    entidadId: partidoId,
+  });
+}
+
+/** Para la ficha pública: puesto y nombre, nada más. */
+export async function cuerpoPublico(partidoId) {
+  const roles = Object.keys(CUERPO_ARBITRAL);
+  const lista = await AsignacionPartido.find({ partido: partidoId, estado: 'activa', rol: { $in: roles } })
+    .populate('usuarioId', 'nombre').lean();
+  return lista
+    .filter((a) => a.usuarioId?.nombre)
+    .sort((a, b) => roles.indexOf(a.rol) - roles.indexOf(b.rol))
+    .map((a) => ({ rol: a.rol, puesto: NOMBRE_ROL_PARTIDO[a.rol], nombre: a.usuarioId.nombre }));
+}

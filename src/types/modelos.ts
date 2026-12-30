@@ -23,6 +23,7 @@ export type Ref<T> = string | T;
 
 /* ---------- Uniones de los enums de los schemas ---------- */
 
+export type Accion = 'mantenido' | 'corregido';
 export type ActividadAbiertoA = 'cualquiera' | 'inscriptos' | 'solo_competencia';
 export type ActividadRecurrenteAbiertoA = 'cualquiera' | 'inscriptos' | 'solo_competencia';
 export type ActividadRecurrenteDiaSemana = 'lunes' | 'martes' | 'miercoles' | 'jueves' | 'viernes' | 'sabado' | 'domingo';
@@ -31,7 +32,7 @@ export type ActividadRecurrenteTipoEntrenamiento = 'general' | 'fisico' | 'tacti
 export type ActividadTipo = 'lod' | 'recreativo' | 'jornada' | 'evento' | 'taller';
 export type AsignacionPartidoEstado = 'activa' | 'revocada';
 export type AsignacionPartidoPermisos = 'match.lineup' | 'match.sets' | 'match.resultado' | 'match.stats' | 'match.view_private' | 'match.video' | 'match.broadcast' | 'match.*';
-export type AsignacionPartidoRol = 'planillero' | 'arbitro' | 'mesa' | 'transmision' | 'veedor';
+export type AsignacionPartidoRol = 'planillero' | 'arbitro' | 'arbitro_segundo' | 'arbitro_linea' | 'cronometrista' | 'mesa' | 'transmision' | 'veedor';
 export type AsistenciaEntrenamientoEstado = 'convocado' | 'presente' | 'tarde' | 'ausente' | 'justificado';
 export type AsistenciaEntrenamientoMotivoFalta = 'lesion' | 'trabajo_estudio' | 'otro';
 export type AsistenciaEntrenamientoRespuesta = 'sin_respuesta' | 'voy' | 'no_voy';
@@ -55,7 +56,7 @@ export type EstadisticasJugadorPartidoManualVisibilidadObjetivo = 'organizacion'
 export type EstadisticasJugadorPartidoVisibilidadObjetivo = 'organizacion' | 'publica';
 export type EstadisticasJugadorSetEstadoPublicacion = 'privada' | 'pendiente_aprobacion' | 'organizacion' | 'publica' | 'rechazada';
 export type EstadisticasJugadorSetVisibilidadObjetivo = 'organizacion' | 'publica';
-export type Estado = 'pendiente' | 'aceptado' | 'descartado';
+export type Estado = 'pendiente' | 'confirmado' | 'reclamado';
 export type EstadoFisicoNivel = 'verde' | 'amarillo' | 'rojo';
 export type EtiquetasJugadorEtiquetas = 'corner' | 'center' | 'tirador' | 'catcher' | 'bloqueador' | 'simultaneo' | 'contraataque' | 'lider';
 export type EventoSetMotivo = 'hit' | 'catch' | 'linea' | 'otro';
@@ -104,7 +105,7 @@ export type MiembroOrganizacionRoles = 'organizador' | 'video_analista' | 'plani
 export type Motivo = 'time_out' | 'revision' | 'otro';
 export type NotasRivalEstilo = 'contraataque' | 'posesion' | 'mixto';
 export type NotificacionApp = 'manager' | 'dt';
-export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'convocatoria-convocado' | 'convocatoria-cambiada' | 'convocatoria-respuesta' | 'convocatoria-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta';
+export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'convocatoria-convocado' | 'convocatoria-cambiada' | 'convocatoria-respuesta' | 'convocatoria-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta' | 'arbitraje-asignado' | 'arbitraje-cambiado' | 'resultado-confirmar' | 'resultado-resuelto';
 export type Origen = 'inscripcion_web' | 'ranked' | 'partido' | 'manual';
 export type Outcome = 'win' | 'loss' | 'draw';
 export type ParticipacionTemporadaEstado = 'activo' | 'baja' | 'expulsado';
@@ -297,6 +298,37 @@ export interface Competencia {
   administradores?: Array<string>;
   duracionTiempoMinutos: number | null;
   rankedEnabled: boolean;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ConfirmacionResultado {
+  partido: Ref<Partido>;
+  competencia: Ref<Competencia>;
+  marcadorLocal: number;
+  marcadorVisitante: number;
+  local: {
+    equipo: Ref<Equipo>;
+    estado: Estado;
+    motivo: string;
+    por: string | null;
+    en: string | null;
+    };
+  visitante: {
+    equipo: Ref<Equipo>;
+    estado: Estado;
+    motivo: string;
+    por: string | null;
+    en: string | null;
+    };
+  vence: string;
+  resolucion: {
+    accion: Accion;
+    nota: string;
+    por: string | null;
+    en: string;
+    } | null;
   _id: string;
   createdAt?: string;
   updatedAt?: string;
@@ -1146,7 +1178,7 @@ export interface PlanillaEquipo {
   solicitudOficializacion?: Ref<SolicitudEdicion>;
   fuentePreferida: PlanillaEquipoFuentePreferida;
   aporte?: {
-    estado: Estado;
+    estado: 'pendiente' | 'aceptado' | 'descartado';
     equipo: Ref<Equipo>;
     fecha: string;
     resueltoPor?: string;

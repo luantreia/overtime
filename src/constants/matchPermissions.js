@@ -18,7 +18,10 @@ export const MATCH_PERMISSION_VALUES = [
 
 export const MATCH_MEMBER_ROLE_VALUES = [
   'planillero',
-  'arbitro',
+  'arbitro',          // árbitro principal
+  'arbitro_segundo',
+  'arbitro_linea',
+  'cronometrista',
   'mesa',
   'transmision',
   'veedor',
@@ -28,9 +31,28 @@ export const MATCH_ROLE_PERMISSION_PRESETS = {
   // El planillero carga la planilla completa: quiénes jugaron, los sets y el resultado.
   planillero: ['match.lineup', 'match.sets', 'match.resultado', 'match.view_private'],
   arbitro: ['match.resultado', 'match.sets', 'match.view_private'],
+  arbitro_segundo: ['match.resultado', 'match.sets', 'match.view_private'],
+  // Dirige desde la línea: no carga nada, pero figura y ve el partido.
+  arbitro_linea: ['match.view_private'],
+  // El reloj se maneja con el mismo permiso que los sets.
+  cronometrista: ['match.sets', 'match.view_private'],
   mesa: ['match.sets', 'match.stats', 'match.view_private'],
   transmision: ['match.broadcast', 'match.video', 'match.view_private'],
   veedor: ['match.view_private'],
+};
+
+/** Puestos del cuerpo arbitral de un partido y cuántas personas entran en cada uno. */
+export const CUERPO_ARBITRAL = { arbitro: 1, arbitro_segundo: 1, arbitro_linea: 4, cronometrista: 1, planillero: 3 };
+
+export const NOMBRE_ROL_PARTIDO = {
+  arbitro: 'Árbitro principal',
+  arbitro_segundo: 'Segundo árbitro',
+  arbitro_linea: 'Juez de línea',
+  cronometrista: 'Cronometrista',
+  planillero: 'Planillero',
+  mesa: 'Mesa',
+  transmision: 'Transmisión',
+  veedor: 'Veedor',
 };
 
 export function resolveMatchRolePermissions(rol = 'veedor') {

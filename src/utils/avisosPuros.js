@@ -55,6 +55,27 @@ export function textoConvocado(fecha) {
   return { titulo: 'Te convocaron para un partido', mensaje: `${formatoFecha(fecha)}. Avisá si vas.` };
 }
 
+/** Un partido cargado sin hora se guarda como medianoche UTC exacta, y su día es el UTC. */
+export const esSoloDia = (fecha) => new Date(fecha).getTime() % 86400000 === 0;
+const formatoPartido = (fecha) => (esSoloDia(fecha)
+  ? new Date(fecha).toLocaleDateString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'UTC' })
+  : formatoFecha(fecha));
+
+/** `fecha` null: el partido todavía no tiene día confirmado. */
+export function textoAsignado(puesto, partido, fecha) {
+  return {
+    titulo: `Te asignaron un partido: ${puesto}`,
+    mensaje: `${partido || 'Partido con equipos por definir'}. ${fecha ? formatoPartido(fecha) : 'Fecha a confirmar'}.`.slice(0, 500),
+  };
+}
+
+export function textoAsignacionCambiada(partido, fecha) {
+  return {
+    titulo: 'Cambió un partido que tenés asignado',
+    mensaje: `${partido || 'Partido con equipos por definir'}. Ahora es ${formatoPartido(fecha)}.`.slice(0, 500),
+  };
+}
+
 export function textoDesconvocado(fecha) {
   return { titulo: 'Cambió la convocatoria', mensaje: `Ya no estás convocado para el partido del ${formatoFecha(fecha)}.` };
 }
