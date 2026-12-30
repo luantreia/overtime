@@ -12,8 +12,12 @@ import Competencia from '../models/Competencia/Competencia.js';
 import { mergeOrgPermissions, orgPermissionImplies } from '../constants/orgPermissions.js';
 import { administradoresVisibles, usuarioOpcional } from '../services/privacidadEmails.js';
 import { rolesDe } from '../utils/rolesDeMiembro.js';
+import { conEstado, estadoDeOrganizaciones, exigirPuedeCrear, nombreLibre, reportar } from '../services/reconocimientoService.js';
 
 const router = express.Router();
+
+/** Errores con mensaje para la persona; el resto sigue como estaba en cada ruta. */
+const conMensaje = (res, e) => res.status(e.status).json({ message: e.message, codigo: e.codigo });
 
 /**
  * @swagger
@@ -27,7 +31,7 @@ const router = express.Router();
  * @swagger
  * /api/organizaciones:
  *   post:
- *     summary: Crea una nueva organización
+ *     summary: Crea una organización. No espera aprobación; queda como nueva hasta que la avale una reconocida
  *     tags: [Organizaciones]
  *     security:
  *       - bearerAuth: []
@@ -65,11 +69,11 @@ router.post(
 
       const creadoPor = req.user.uid;
       if (!creadoPor) return res.status(401).json({ error: 'No autenticado.' });
-      if (!nombre?.trim()) {
-        return res.status(400).json({ error: 'El nombre de la organización es obligatorio.' });
-      }
+      const esSuperAdmin = req.user.rol === 'admin';
+      if (!esSuperAdmin) await exigirPuedeCrear(creadoPor);
       const nueva = new Organizacion({
-        nombre,
+        nombre: await nombreLibre(nombre),
+        nueva: !esSuperAdmin,
         descripcion,
         logo,
         sitioWeb,
@@ -77,11 +81,12 @@ router.post(
         creadoPor,
         administradores: [creadoPor],
         // Solo un administrador del sistema puede crear una organización ya verificada
-        verificada: req.user.rol === 'admin' ? (verificada || false) : false
+        verificada: esSuperAdmin ? (verificada || false) : false
       });
       const guardada = await nueva.save();
       res.status(201).json(guardada);
     } catch (e) {
+      if (e.status) return conMensaje(res, e);
       res.status(400).json({ message: 'Error al crear organización', error: e.message });
     }
   }
@@ -108,8 +113,14 @@ router.post(
  */
 router.get('/', async (req, res) => {
   try {
-    const organizaciones = await Organizacion.find().sort({ nombre: 1 }).lean();
-    res.json(organizaciones);
+    const [organizaciones, estado, quien] = await Promise.all([
+      Organizacion.find().sort({ nombre: 1 }).lean(), estadoDeOrganizaciones(), usuarioOpcional(req),
+    ]);
+    const lista = organizaciones.map((o) => conEstado(o, estado));
+    // El Super Admin ve también las que salieron por reportes, y por qué.
+    res.json(quien?.rol === 'admin'
+      ? lista.map((o) => ({ ...o, reportes: estado.reportes.get(String(o._id)) ?? null }))
+      : lista.filter((o) => !o.oculta));
   } catch (error) {
     res.status(500).json({ message: 'Error al obtener organizaciones' });
   }
@@ -172,7 +183,8 @@ router.get('/admin', verificarToken, cargarRolDesdeBD, async (req, res) => {
       });
     }
 
-    res.status(200).json(organizaciones);
+    const estado = await estadoDeOrganizaciones();
+    res.status(200).json(organizaciones.map((o) => conEstado(o, estado)));
   } catch (error) {
     console.error('Error al obtener organizaciones administrables:', error);
     res.status(500).json({ message: 'Error al obtener organizaciones administrables' });
@@ -208,12 +220,38 @@ router.get(
     try {
       const org = await Organizacion.findById(req.params.id).lean();
       if (!org) return res.status(404).json({ message: 'Organización no encontrada' });
-      res.json(org);
+      res.json(conEstado(org, await estadoDeOrganizaciones()));
     } catch (error) {
       res.status(500).json({ message: 'Error al obtener organización' });
     }
   }
 );
+
+/**
+ * @swagger
+ * /api/organizaciones/{id}/reportes:
+ *   post:
+ *     summary: Reporta una organización nueva. Con 3 cuentas distintas sale de los listados
+ *     tags: [Organizaciones]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       204: { description: Reporte recibido }
+ *       403: { description: Falta confirmar el email }
+ *       409: { description: La organización ya está reconocida }
+ */
+router.post('/:id/reportes', validarObjectId, verificarToken, async (req, res) => {
+  try {
+    await reportar({ organizacionId: req.params.id, uid: req.user.uid, motivo: req.body?.motivo });
+    res.status(204).end();
+  } catch (error) {
+    if (error.status) return conMensaje(res, error);
+    console.error('Error al reportar organización:', error);
+    res.status(500).json({ message: 'No pudimos enviar el reporte' });
+  }
+});
 
 // Actualizar organización (solo admins o creador)
 /**
@@ -278,10 +316,17 @@ router.put(
         return base;
       })(req.body);
 
+      if (!isSystemAdmin && camposPermitidos.nombre !== undefined && camposPermitidos.nombre !== req.organizacion.nombre) {
+        camposPermitidos.nombre = await nombreLibre(camposPermitidos.nombre, req.organizacion._id);
+      }
+      // Reconocerla a mano es la última instancia, para cuando hay un conflicto.
+      if (isSystemAdmin && typeof req.body.nueva === 'boolean') camposPermitidos.nueva = req.body.nueva;
+
       Object.assign(req.organizacion, camposPermitidos);
       const orgActualizada = await req.organizacion.save();
       res.json(orgActualizada);
     } catch (error) {
+      if (error.status) return conMensaje(res, error);
       res.status(400).json({ message: 'Error al actualizar organización', error: error.message });
     }
   }

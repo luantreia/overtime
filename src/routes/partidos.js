@@ -26,6 +26,7 @@ import { AuditoriaService } from '../services/auditoriaService.js';
 import { resolverAlcanceEquipo } from '../services/alcanceEquipoAnaliticoService.js';
 import { completarDuracionesEnSegundoPlano } from '../services/duracionesPartidoService.js';
 import { fijarVideoPrincipal } from '../services/videoCatalogoService.js';
+import { exigirConsentimiento } from '../services/altaGuiadaService.js';
 import { cerrarVentanaEnVivo } from '../services/relojEnVivoService.js';
 import { enumInvalido, valoresEnum } from '../validators/queryEnums.js';
 import { validarTransicionPartido } from '../utils/transicionesPartido.js';
@@ -845,6 +846,10 @@ router.post(
     }
   }
 
+    await exigirConsentimiento({
+      competenciaId: data.competencia, equipos: [data.equipoLocal, data.equipoVisitante], uid: req.user.uid, rol: req.user.rol, paraJugar: true,
+    });
+
   console.log('Datos para crear partido:', data);
     const nuevoPartido = new Partido(data);
     await nuevoPartido.save();
@@ -876,7 +881,7 @@ router.post(
 
     res.status(201).json(nuevoPartido);
   } catch (err) {
-    if (err.status === 400) return res.status(400).json({ message: err.message });
+    if (err.status) return res.status(err.status).json({ message: err.message });
     console.error('Error creando partido:', err);
     res.status(400).json({ message: 'Error al crear el partido', error: err.message });
   }
@@ -1007,6 +1012,11 @@ router.put(
       }
 
       partido.set(lugar);
+      if (partido.isModified('competencia')) {
+        await exigirConsentimiento({
+          competenciaId: partido.competencia, equipos: [partido.equipoLocal, partido.equipoVisitante], uid: req.user.uid, rol: req.user.rol, paraJugar: true,
+        });
+      }
 
       await partido.save();
       // El link de video va al catálogo (models/Video/Video.js), que rearma videoUrl / videos.
@@ -1027,7 +1037,7 @@ router.put(
       // Un video nuevo o cambiado: su duración se guarda para Overtime TV (sin demorar la respuesta).
       if (req.body.videoUrl !== undefined && partido.videoUrl) completarDuracionesEnSegundoPlano(partido._id);
     } catch (err) {
-      if (err.status === 400) return res.status(400).json({ message: err.message });
+      if (err.status) return res.status(err.status).json({ message: err.message });
       console.error('[ERROR][PUT /partidos/:id]', err);
       res.status(500).json({ message: 'Error interno al actualizar el partido', error: err.message });
     }

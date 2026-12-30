@@ -40,6 +40,10 @@ const organizacionSchema = new mongoose.Schema({
 
   activa: { type: Boolean, default: true },
 
+  // La creó su dueño, sin aprobación. Que siga siendo nueva depende de quién la avale:
+  // se pregunta siempre por services/reconocimientoService.js.
+  nueva: { type: Boolean, default: false },
+
   // Nuevos campos para gestión de miembros
   miembrosPublicos: { type: Boolean, default: true }, // Si los miembros son visibles públicamente
   requiereInvitacion: { type: Boolean, default: false }, // Si se requiere invitación para unirse

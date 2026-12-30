@@ -14,6 +14,7 @@ import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import ParticipacionFase from '../../models/Equipo/ParticipacionFase.js';
 import Fase from '../../models/Competencia/Fase.js';
 import Competencia from '../../models/Competencia/Competencia.js';
+import { exigirConsentimiento } from '../../services/altaGuiadaService.js';
 import { equiposAfiliados } from '../../services/afiliacionService.js';
 import { BajaError, darDeBaja, temporadasPorEmpezar } from '../../services/bajaTemporadaService.js';
 
@@ -397,6 +398,8 @@ router.post('/', verificarToken, cargarRolDesdeBD, validarCamposManual,
       return res.status(409).json({ message: 'Este equipo ya no está afiliado a la organización: mandale una invitación.' });
     }
 
+    await exigirConsentimiento({ competenciaId: temporadaDB.competencia, equipos: [equipo], uid: req.user.uid, rol: req.user.rol });
+
     // Verificar que no exista ya una participación con el mismo equipo-temporada
     const existe = await ParticipacionTemporada.findOne({ equipo, temporada });
     if (existe) {
@@ -409,7 +412,7 @@ router.post('/', verificarToken, cargarRolDesdeBD, validarCamposManual,
     });
 
     await nueva.save();
-    await reconocerEquipos([equipo], req.user.uid);
+    await reconocerEquipos({ equipos: [equipo], por: req.user.uid, temporada });
 
     // Crear automáticamente la relación en EquipoCompetencia y ParticipacionesFase
     if (temporadaDB.competencia) {
@@ -446,6 +449,7 @@ router.post('/', verificarToken, cargarRolDesdeBD, validarCamposManual,
     res.status(201).json(nueva);
 
   } catch (err) {
+    if (err.status) return res.status(err.status).json({ message: err.message });
     console.error(err);
     res.status(400).json({ message: 'Error al crear participación', error: err.message });
   }
@@ -509,11 +513,17 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, validarCam
       if (!temporadaDB) return res.status(400).json({ message: 'Temporada no encontrada' });
     }
 
+    if (req.body.equipo || req.body.temporada) {
+      const { competencia } = (await Temporada.findById(req.body.temporada || item.temporada).select('competencia').lean()) ?? {};
+      await exigirConsentimiento({ competenciaId: competencia, equipos: [req.body.equipo || item.equipo], uid: req.user.uid, rol: req.user.rol });
+    }
+
     // Actualizar
     Object.assign(item, req.body);
     const actualizado = await item.save();
     res.json(actualizado);
   } catch (err) {
+    if (err.status) return res.status(err.status).json({ message: err.message });
     console.error(err);
     res.status(400).json({ message: 'Error al actualizar participación', error: err.message });
   }

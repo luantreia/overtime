@@ -23,6 +23,8 @@ import { crearFixture } from './fixtureService.js';
 import { crear as crearAviso, avisarSinBloquear, adminsDelEquipo } from './notificacionService.js';
 import { textoSolicitudPendiente } from '../utils/avisosPuros.js';
 import { reconocerEquipos } from './reconocerEquiposService.js';
+import { esNueva } from './reconocimientoService.js';
+import { hasTeamPermission } from './teamPermissionService.js';
 import { equiposAfiliados } from './afiliacionService.js';
 import { crearCertamen, exigirCategoriaLibre, ordenarCategorias } from './certamenService.js';
 import Certamen from '../models/Competencia/Certamen.js';
@@ -51,6 +53,24 @@ async function equiposConocidos(competenciaId, session = null) {
   const pts = await ParticipacionTemporada.distinct('equipo', { temporada: { $in: temporadas.map((t) => t._id) }, estado: 'activo' }).session(session);
   const vinculos = await EquipoCompetencia.distinct('equipo', { competencia: competenciaId, estado: 'aceptado' }).session(session);
   return new Set([...pts, ...vinculos].map(String));
+}
+
+/**
+ * En una organización nueva sólo juegan equipos que aceptaron: si no, cualquiera abre una y le carga
+ * partidos a quien quiera. `paraJugar`: ya tienen que estar inscriptos; si no, que puedan entrar directo.
+ */
+export async function exigirConsentimiento({ competenciaId, equipos, uid, rol, paraJugar = false }) {
+  if (rol === 'admin' || !competenciaId) return;
+  const { organizacion } = (await Competencia.findById(competenciaId).select('organizacion').lean()) ?? {};
+  if (!organizacion || !(await esNueva(organizacion))) return;
+  const aceptaron = paraJugar ? await equiposConocidos(competenciaId) : await equiposDirectos({ competenciaId, organizacionId: organizacion });
+  for (const equipo of equipos.filter(Boolean).map(String)) {
+    if (aceptaron.has(equipo)) continue;
+    if (!paraJugar && await hasTeamPermission({ equipoId: equipo, usuarioId: uid, rolGlobal: rol, permission: 'team.*' })) continue;
+    throw new AltaGuiadaError(409, paraJugar
+      ? 'Ese equipo no está inscripto en la competencia. Mandale una invitación y esperá a que acepte.'
+      : 'Tu organización es nueva: mandale una invitación al equipo para que acepte entrar.', 'FALTA_ACEPTAR');
+  }
 }
 
 async function exigirPermiso({ competenciaId, organizacionId, usuarioId, rolGlobal }) {
@@ -372,7 +392,7 @@ async function guardar({ pedido, usuarioId, session, certamenId = null }) {
   const invitados = equipos.filter((e) => !entranDirecto.has(e.equipo));
 
   if (directos.length) {
-    await reconocerEquipos(directos.map((e) => e.equipo), usuarioId, session);
+    await reconocerEquipos({ equipos: directos.map((e) => e.equipo), por: usuarioId, temporada: nuevaTemporada._id, session });
     const pts = await ParticipacionTemporada.insertMany(
       directos.map((e) => ({ equipo: e.equipo, temporada: nuevaTemporada._id, creadoPor: usuarioId })), { session });
     // Sin tabla previa no hay orden deportivo para los cruces: se sortean.

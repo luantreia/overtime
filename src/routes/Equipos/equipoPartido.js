@@ -1,3 +1,5 @@
+import { exigirConsentimiento } from '../../services/altaGuiadaService.js';
+import Partido from '../../models/Partido/Partido.js';
 import express from 'express';
 import { requierePermisoInscripcion } from '../../middleware/permisosInscripcion.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
@@ -181,6 +183,12 @@ router.get('/:id', validarObjectId, async (req, res) => {
   }
 });
 
+/** En la competencia de una organización nueva sólo juegan equipos que aceptaron. */
+async function exigirEquipoDelPartido(req, partidoId, equipo) {
+  const partido = await Partido.findById(partidoId).select('competencia').lean();
+  await exigirConsentimiento({ competenciaId: partido?.competencia, equipos: [equipo], uid: req.user.uid, rol: req.user.rol, paraJugar: true });
+}
+
 // ✅ POST - Crear uno nuevo
 /**
  * @swagger
@@ -210,6 +218,7 @@ router.post('/', verificarToken, cargarRolDesdeBD,
   requierePermisoInscripcion((req) => ({ partidoId: req.body?.partido })),
   async (req, res) => {
   try {
+    await exigirEquipoDelPartido(req, req.body.partido, req.body.equipo);
     const nuevo = new EquipoPartido({
       ...req.body,
       creadoPor: req.user.uid,
@@ -242,7 +251,9 @@ router.post('/', verificarToken, cargarRolDesdeBD,
 
     res.status(201).json(guardado);
   } catch (err) {
-    if (err.code === 11000) {
+    if (err.status) {
+      res.status(err.status).json({ message: err.message });
+    } else if (err.code === 11000) {
       res.status(400).json({ message: 'Ya existe un vínculo para ese partido y equipo' });
     } else {
       res.status(500).json({ message: err.message });
@@ -286,6 +297,10 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId,
   requierePermisoInscripcion(async (req) => { const ep = await EquipoPartido.findById(req.params.id).select('partido').lean(); return ep ? { partidoId: ep.partido } : null; }),
   async (req, res) => {
   try {
+    if (req.body.equipo || req.body.partido) {
+      const actual = await EquipoPartido.findById(req.params.id).select('partido equipo').lean();
+      await exigirEquipoDelPartido(req, req.body.partido || actual?.partido, req.body.equipo || actual?.equipo);
+    }
     const actualizado = await EquipoPartido.findByIdAndUpdate(
       req.params.id,
       req.body,
@@ -295,7 +310,7 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId,
     if (!actualizado) return res.status(404).json({ message: 'No encontrado' });
     res.json(actualizado);
   } catch (err) {
-    res.status(500).json({ message: err.message });
+    res.status(err.status || 500).json({ message: err.message });
   }
 });
 

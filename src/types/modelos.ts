@@ -111,7 +111,7 @@ export type MiembroOrganizacionRoles = 'organizador' | 'video_analista' | 'plani
 export type Motivo = 'time_out' | 'revision' | 'otro';
 export type NotasRivalEstilo = 'contraataque' | 'posesion' | 'mixto';
 export type NotificacionApp = 'manager' | 'dt' | 'organizaciones';
-export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'convocatoria-convocado' | 'convocatoria-cambiada' | 'convocatoria-respuesta' | 'convocatoria-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta' | 'arbitraje-asignado' | 'arbitraje-cambiado' | 'resultado-confirmar' | 'resultado-resuelto' | 'afiliacion-pedida' | 'afiliacion-resuelta' | 'afiliacion-cortada' | 'equipo-no-participa' | 'anfitriona-pedida' | 'anfitriona-resuelta' | 'anfitriona-terminada';
+export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'convocatoria-convocado' | 'convocatoria-cambiada' | 'convocatoria-respuesta' | 'convocatoria-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta' | 'arbitraje-asignado' | 'arbitraje-cambiado' | 'resultado-confirmar' | 'resultado-resuelto' | 'afiliacion-pedida' | 'afiliacion-resuelta' | 'afiliacion-cortada' | 'equipo-no-participa' | 'anfitriona-pedida' | 'anfitriona-resuelta' | 'anfitriona-terminada' | 'organizacion-oculta';
 export type Origen = 'inscripcion_web' | 'ranked' | 'partido' | 'manual';
 export type Outcome = 'win' | 'loss' | 'draw';
 export type ParticipacionTemporadaEstado = 'activo' | 'baja' | 'expulsado';
@@ -133,6 +133,7 @@ export type PlanillaPresenteRol = 'jugador' | 'entrenador';
 export type PlanillaSetGanadorSet = 'local' | 'visitante' | 'empate' | 'pendiente';
 export type PropuestaIngestaEstado = 'propuesta' | 'aprobada' | 'rechazada' | 'cargada' | 'error';
 export type PropuestaIngestaTipo = 'organizacion' | 'competencia' | 'temporada' | 'fase' | 'equipo' | 'jugador' | 'jugadorEquipo' | 'partido';
+export type ReporteOrganizacionMotivo = 'se-hace-pasar' | 'no-existe' | 'contenido';
 export type Respuesta = 'sin_respuesta' | 'voy' | 'no_voy';
 export type RespuestaPrevia = 'voy' | 'no_voy';
 export type SetPartidoEstadoSet = 'en_juego' | 'finalizado';
@@ -1079,6 +1080,7 @@ export interface Organizacion {
   administradores?: Array<string>;
   verificada: boolean;
   activa: boolean;
+  nueva: boolean;
   miembrosPublicos: boolean;
   requiereInvitacion: boolean;
   _id: string;
@@ -1421,6 +1423,14 @@ export interface RatingPeriodo {
   _id: string;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface ReporteOrganizacion {
+  organizacion: Ref<Organizacion>;
+  usuario: string;
+  motivo: ReporteOrganizacionMotivo;
+  createdAt: string;
+  _id: string;
 }
 
 export interface ReproduccionesTv {

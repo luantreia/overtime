@@ -32,6 +32,7 @@ export const TIPOS_NOTIFICACION = [
   'anfitriona-pedida',
   'anfitriona-resuelta',
   'anfitriona-terminada',
+  'organizacion-oculta',
 ];
 
 export const APPS_NOTIFICACION = ['manager', 'dt', 'organizaciones'];

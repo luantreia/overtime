@@ -19,7 +19,7 @@ import { esReclamo, limpiarMotivo, pasarFicha, tieneOtroDuenio } from '../utils/
 import { avisarReclamoNuevo, escalarPorDesacuerdo, mandarMailReclamoResuelto, reclamosEnManosDeLaComunidad } from '../services/reclamosJugadorService.js';
 import { hasCompetenciaPermission } from '../services/competenciaPermissionService.js';
 import { reconocerEquipos } from '../services/reconocerEquiposService.js';
-import { sumarAFaseInicial } from '../services/altaGuiadaService.js';
+import { exigirConsentimiento, sumarAFaseInicial } from '../services/altaGuiadaService.js';
 import JugadorEquipo from '../models/Jugador/JugadorEquipo.js';
 import Jugador from '../models/Jugador/Jugador.js';
 import EquipoCompetencia from '../models/Equipo/EquipoCompetencia.js';
@@ -434,7 +434,7 @@ router.get('/opciones', verificarToken, async (req, res) => {
     // recién cuando tengan implementación.
     const porContexto = {
       usuario: [
-        'usuario-crear-jugador', 'usuario-crear-equipo', 'usuario-crear-organizacion',
+        'usuario-crear-jugador', 'usuario-crear-equipo',
       ],
       jugador: [
         'jugador-equipo-crear', 'jugador-equipo-eliminar', 'jugador-equipo-editar', 'usuario-solicitar-admin-jugador',
@@ -723,21 +723,9 @@ router.post('/', verificarToken, async (req, res) => {
     if (faltantesAlta.length > 0) {
       return res.status(400).json({ message: `Faltan datos para la solicitud: ${faltantesAlta.join(', ')}` });
     }
-    // Crear organización: el pedido trae cómo contactar a quien la pide (al menos un medio), para
-    // que el Super Admin le escriba antes de aprobar. Vive sólo en la solicitud, no en la org.
+    // Ya no se pide: se crea con POST /api/organizaciones. Las que quedaron pendientes se siguen resolviendo.
     if (tipo === 'usuario-crear-organizacion') {
-      const crudo = datosPropuestos.contacto ?? {};
-      const contacto = {};
-      for (const campo of ['email', 'whatsapp', 'instagram', 'otro']) {
-        contacto[campo] = typeof crudo[campo] === 'string' ? crudo[campo].trim().slice(0, 200) : '';
-      }
-      if (!Object.values(contacto).some(Boolean)) {
-        return res.status(400).json({ message: 'Dejá al menos una forma de contacto (email, WhatsApp, Instagram u otro)' });
-      }
-      if (contacto.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contacto.email)) {
-        return res.status(400).json({ message: 'El email de contacto no es válido' });
-      }
-      datosPropuestos.contacto = contacto;
+      return res.status(409).json({ message: 'Ya no hace falta pedirla: creá tu organización desde el panel de organizaciones.' });
     }
     if (tipo === 'jugador-equipo-crear' && !datosPropuestos.jugadorId) {
       return res.status(400).json({ message: 'jugadorId requerido para solicitudes de creación' });
@@ -1193,6 +1181,22 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
     // aprobador, la solicitud pasa a los admins globales en vez de quedar trabada.
     if (estado === 'aceptado' && String(solicitud.creadoPor || '') === uid && req.user.rol !== 'admin') {
       return res.status(403).json({ message: 'No podés aprobar una solicitud que creaste vos. La tiene que aprobar la otra parte o un administrador.' });
+    }
+
+    // El pedido pudo venir de una cuenta ajena al equipo: en una organización nueva no alcanza con que
+    // lo apruebe la propia organización.
+    if (estado === 'aceptado' && solicitud.tipo === 'participacion-temporada-crear') {
+      const { equipoId, equipo, temporadaId, temporada } = solicitud.datosPropuestos ?? {};
+      const delEquipo = (grupos.equipo ?? []).map(String);
+      if (!delEquipo.includes(uid) && !delEquipo.includes(String(solicitud.creadoPor))) {
+        const { competencia } = (await Temporada.findById(temporadaId ?? temporada).select('competencia').lean()) ?? {};
+        try {
+          await exigirConsentimiento({ competenciaId: competencia, equipos: [equipoId ?? equipo], uid, rol: req.user.rol });
+        } catch (error) {
+          if (error.status) return res.status(error.status).json({ message: error.message });
+          throw error;
+        }
+      }
     }
 
     console.log('Usuario autorizado, procesando solicitud con estado:', estado);
@@ -1764,7 +1768,7 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
             await nuevaPT.save({ session });
             // Lo aceptó una liga: con eso alcanza. Del lado de la organización está quien invitó o quien aprueba.
             const laPidioElEquipo = grupos.equipo?.includes(String(solicitud.creadoPor));
-            await reconocerEquipos([equipoId], laPidioElEquipo ? uid : solicitud.creadoPor, session);
+            await reconocerEquipos({ equipos: [equipoId], por: laPidioElEquipo ? uid : solicitud.creadoPor, temporada: temporadaId, session });
             // El alta guiada manda la fase que abre la temporada: el equipo entra también a la tabla.
             if (dp.faseId) await sumarAFaseInicial({ participacion: nuevaPT, faseId: dp.faseId, zona: dp.zona, session });
           } else if (solicitud.tipo === 'jugador-temporada-crear') {

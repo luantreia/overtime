@@ -7,6 +7,7 @@ import Organizacion from '../models/Organizacion.js';
 import Equipo from '../models/Equipo/Equipo.js';
 import { esAdminDeOrganizacion } from './orgPermissionService.js';
 import { hasTeamPermission } from './teamPermissionService.js';
+import { organizacionesNuevas } from './reconocimientoService.js';
 import { adminsDelEquipo, adminsDeLaOrganizacion, avisarSinBloquear, crear } from './notificacionService.js';
 
 export const DIAS_PARA_RESPONDER = 30;
@@ -264,6 +265,7 @@ export async function paraGestionar({ organizacion = null, equipo = null, uid, r
     vigente: true,
   }).sort({ createdAt: -1 }).populate('organizacion', DATOS_ORG).populate('equipo', DATOS_EQUIPO).populate('afiliada', DATOS_ORG).lean();
 
+  const nuevas = await organizacionesNuevas();
   const salida = { recibidas: [], enviadas: [], activas: [] };
   for (const f of filas) {
     const contraparte = f.equipo ?? f.afiliada;
@@ -275,6 +277,8 @@ export async function paraGestionar({ organizacion = null, equipo = null, uid, r
       _id: f._id,
       lado,
       otro: { ...ficha(otro), tipo: lado === 'organizacion' && f.equipo ? 'equipo' : 'organizacion' },
+      // Aceptarla la hace pasar de nueva a reconocida: quien responde tiene que saberlo.
+      avala: lado === 'organizacion' && !!f.afiliada && nuevas.has(String(otro._id)) && !nuevas.has(mio),
       desde: f.respondidaEn ?? f.createdAt,
       vence: f.vence,
       oculta: ocultaPor(f, lado),

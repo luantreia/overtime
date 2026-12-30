@@ -16,6 +16,7 @@ import { puedeSumarGenteACompetencia } from '../../services/competenciaPermissio
 import { hasOrgPermission } from '../../services/orgPermissionService.js';
 import { crearAltaGuiada, datosParaAlta } from '../../services/altaGuiadaService.js';
 import { administradoresVisibles, usuarioOpcional } from '../../services/privacidadEmails.js';
+import { estadoDeOrganizaciones } from '../../services/reconocimientoService.js';
 import { sinCamposProtegidos } from '../../utils/camposProtegidos.js';
 
 const router = express.Router();
@@ -66,8 +67,14 @@ router.get('/',
       if (!mongoose.Types.ObjectId.isValid(org)) return res.status(400).json({ error: 'organizacion inválida' });
       filtro.organizacion = org;
     }
-    const competencias = await Competencia.find(filtro).populate('organizacion', 'nombre logo').populate('certamen', 'nombre tipo foto').lean();
-    res.json(competencias);
+    const [competencias, { nuevas, ocultas }] = await Promise.all([
+      Competencia.find(filtro).populate('organizacion', 'nombre logo').populate('certamen', 'nombre tipo foto').lean(),
+      estadoDeOrganizaciones(),
+    ]);
+    // Las de una organización que salió por reportes sólo se ven preguntando por ella.
+    res.json(competencias
+      .filter((c) => filtro.organizacion || !ocultas.has(String(c.organizacion?._id)))
+      .map((c) => (nuevas.has(String(c.organizacion?._id)) ? { ...c, organizacion: { ...c.organizacion, nueva: true } } : c)));
   } catch (error) {
     res.status(500).json({ error: 'Error al obtener competencias' });
   }
