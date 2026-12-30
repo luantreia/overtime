@@ -9,19 +9,13 @@ import 'dotenv/config';
 import mongoose from 'mongoose';
 
 const COMMIT = process.argv.includes('--commit');
-const COLECCION = 'jugadorpartidos';
+const COLECCIONES = ['jugadorpartidos', 'partidos', 'setpartidos'];
 
-const main = async () => {
-  if (!process.env.MONGO_URI) {
-    console.error('Falta MONGO_URI en el entorno.');
-    process.exit(1);
-  }
-  await mongoose.connect(process.env.MONGO_URI);
-  const { db } = mongoose.connection;
-  const coleccion = db.collection(COLECCION);
+const limpiar = async (db, nombre) => {
+  const coleccion = db.collection(nombre);
   const contar = () => coleccion.countDocuments({ creadoPor: /@/ });
 
-  console.log(`${await contar()} registros de ${COLECCION} con un email. Modo: ${COMMIT ? 'COMMIT (escribe)' : 'PRUEBA (no escribe)'}`);
+  console.log(`${await contar()} registros de ${nombre} con un email.`);
   for (const email of await coleccion.distinct('creadoPor', { creadoPor: /@/ })) {
     const cuentas = await db.collection('usuarios').find({ email: email.trim().toLowerCase() }).project({ _id: 1 }).toArray();
     const cantidad = await coleccion.countDocuments({ creadoPor: email });
@@ -35,6 +29,16 @@ const main = async () => {
     }
   }
   console.log(`Quedan ${await contar()} con email.`);
+};
+
+const main = async () => {
+  if (!process.env.MONGO_URI) {
+    console.error('Falta MONGO_URI en el entorno.');
+    process.exit(1);
+  }
+  await mongoose.connect(process.env.MONGO_URI);
+  console.log(`Modo: ${COMMIT ? 'COMMIT (escribe)' : 'PRUEBA (no escribe)'}`);
+  for (const nombre of COLECCIONES) await limpiar(mongoose.connection.db, nombre);
   await mongoose.disconnect();
 };
 

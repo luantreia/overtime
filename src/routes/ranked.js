@@ -308,7 +308,9 @@ router.post('/match', permisoCompetencia(competenciaDesdeBody, 'match.resultado'
   try {
     const competenciaId = req.competenciaRanked;
     const temporadaId = idONull(req.body.temporadaId) || undefined;
-    const { modalidad: rawMod, categoria: rawCat, fecha, equipoLocal, equipoVisitante, creadoPor = 'ranked-mvp', rojoPlayers = [], azulPlayers = [], meta = {}, sede, cancha } = req.body;
+    const { modalidad: rawMod, categoria: rawCat, fecha, equipoLocal, equipoVisitante, rojoPlayers = [], azulPlayers = [], meta = {}, sede, cancha } = req.body;
+    // Quién lo carga sale de la sesión, nunca del body: `creadoPor` da permiso sobre el partido.
+    const creadoPor = req.user.uid;
     const rojo = ensureArray(rojoPlayers);
     const azul = ensureArray(azulPlayers);
     const modalidad = normalizeEnum(rawMod);
@@ -617,7 +619,9 @@ router.post('/match/:id/finalize', permisoPartido, async (req, res) => {
 
     // El marcador final NO se toma del cliente: sale siempre de los sets, para que la regla de
     // puntos por modalidad sea la del backend.
-    const { sets, afkPlayers, creadoPor = 'ranked-mvp', startTime, rojoPlayers, azulPlayers } = req.body || {};
+    const { sets, afkPlayers, startTime, rojoPlayers, azulPlayers } = req.body || {};
+    // Quién lo carga sale de la sesión, nunca del body: `creadoPor` da permiso sobre el partido.
+    const creadoPor = req.user.uid;
     const traeSets = Array.isArray(sets) && sets.length > 0;
 
     // 1. Validar
@@ -1326,7 +1330,8 @@ router.post('/dev/players/seed', soloAdminGlobal, async (req, res) => {
       return res.status(403).json({ ok: false, error: 'No disponible en producción' });
     }
 
-    const { names = [], count = 0, creadoPor = 'ranked-mvp' } = req.body || {};
+    const { names = [], count = 0 } = req.body || {};
+    const creadoPor = req.user.uid;
     const toCreate = [];
     if (Array.isArray(names) && names.length) {
       for (const n of names) {

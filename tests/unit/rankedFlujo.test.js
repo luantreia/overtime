@@ -105,6 +105,20 @@ async function jugar(comp, { ganadores = ['local'], rojo = [oid(), oid()], azul 
 const rating = async (playerId, competenciaId = null, temporadaId = null) =>
   M.PlayerRating.findOne({ playerId, competenciaId, temporadaId }).lean();
 
+test('el autor del partido y de sus sets sale de la sesión, no de lo que mande la app', async () => {
+  const comp = await crearCompetencia();
+  const [r, a] = [oid(), oid()];
+  await crearJugadores([r, a]);
+  const alta = await pedir('post', '/ranked/match', 'org', {
+    competenciaId: comp.id, temporadaId: comp.temporadaId, ...SCOPE, fecha: '2027-02-10T18:00:00Z', rojoPlayers: [r], azulPlayers: [a], creadoPor: 'otra@persona.com',
+  });
+  const id = alta.body.partidoId;
+  const fin = await pedir('post', `/ranked/match/${id}/finalize`, 'org', { sets: sets('local'), creadoPor: 'otra@persona.com' });
+  expect(fin.status).toBe(200);
+  expect((await M.Partido.findById(id).lean()).creadoPor).toBe('org');
+  for (const m of [M.SetPartido, M.JugadorPartido]) expect(await m.distinct('creadoPor', { partido: id })).toEqual(['org']);
+});
+
 describe('aplicar y revertir', () => {
   test('suma en el global, la competencia y sus cuartos, una sola vez', async () => {
     const comp = await crearCompetencia();
