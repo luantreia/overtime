@@ -8,6 +8,7 @@ import CanalTv from '../models/Video/CanalTv.js';
 import Partido from '../models/Partido/Partido.js';
 import Competencia from '../models/Competencia/Competencia.js';
 import { hasCompetenciaPermission } from '../services/competenciaPermissionService.js';
+import { hasOrgPermission } from '../services/orgPermissionService.js';
 import { hasMatchPermission } from '../services/matchPermissionService.js';
 import { extraerYoutubeId, extraerInicio } from '../services/duracionYoutubeService.js';
 import { completarDuracionesDeVideos, completarDuracionesEnSegundoPlano } from '../services/duracionesPartidoService.js';
@@ -40,12 +41,13 @@ const conErrores = (fn) => async (req, res) => {
 };
 
 /** ¿Puede tocar videos de esta competencia / este partido? */
-async function puedeEditar(req, { competencia, partido }) {
+async function puedeEditar(req, { competencia, partido, canalOrg }) {
   if (esAdmin(req)) return true;
   const usuarioId = req.user?.uid;
   if (competencia) return hasCompetenciaPermission({ competenciaId: String(competencia), usuarioId, rolGlobal: req.user?.rol, permission: 'videos.manage' });
   if (partido) return hasMatchPermission({ partidoId: String(partido), usuarioId, rolGlobal: req.user?.rol, permission: 'match.video' });
-  return false; // Un video suelto sin competencia es sólo del Super Admin.
+  if (canalOrg) return hasOrgPermission({ organizacionId: String(canalOrg), usuarioId, rolGlobal: req.user?.rol, permission: 'videos.manage' });
+  return false; // Un video suelto sin competencia ni canal es sólo del Super Admin.
 }
 
 const POBLAR = [
@@ -239,7 +241,7 @@ router.patch('/:id', verificarToken, cargarRolDesdeBD, conErrores(async (req, re
   if (!esId(req.params.id)) return res.status(400).json({ error: 'id inválido' });
   const video = await Video.findById(req.params.id);
   if (!video) return res.status(404).json({ error: 'Video no encontrado' });
-  if (!(await puedeEditar(req, { competencia: video.competencia, partido: video.partido }))) {
+  if (!(await puedeEditar(req, video))) {
     return res.status(403).json({ error: 'No podés editar este video' });
   }
   const b = req.body || {};
@@ -295,12 +297,12 @@ router.delete('/:id', verificarToken, cargarRolDesdeBD, conErrores(async (req, r
   if (!esId(req.params.id)) return res.status(400).json({ error: 'id inválido' });
   const video = await Video.findById(req.params.id);
   if (!video) return res.status(404).json({ error: 'Video no encontrado' });
-  if (!(await puedeEditar(req, { competencia: video.competencia, partido: video.partido }))) {
+  if (!(await puedeEditar(req, video))) {
     return res.status(403).json({ error: 'No podés borrar este video' });
   }
   await eliminarVideo(video);
   // Los canales que lo tenían elegido a mano lo pierden.
-  await CanalTv.updateMany({ videos: video._id }, { $pull: { videos: video._id } });
+  await CanalTv.updateMany({ $or: [{ videos: video._id }, { destacados: video._id }] }, { $pull: { videos: video._id, destacados: video._id } });
   res.status(204).end();
 }));
 

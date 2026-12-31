@@ -336,11 +336,18 @@ export interface CanalTv {
   descripcion: string;
   orden: number;
   activo: boolean;
+  organizacion: Ref<Organizacion> | null;
+  ocultoPorAdmin: boolean;
+  habilitado: boolean;
+  equiposExcluidos?: Array<Ref<Equipo>>;
+  competenciasExcluidas?: Array<Ref<Competencia>>;
+  destacados?: Array<Ref<Video>>;
   videos?: Array<Ref<Video>>;
   competencias?: Array<Ref<Competencia>>;
   fuentesYoutube: Array<{
     channelId: string;
     nombre: string;
+    vivos: boolean;
     }>;
   vivosAsignados: Array<string>;
   _id: string;
@@ -1655,6 +1662,7 @@ export interface Video {
   competencia: Ref<Competencia> | null;
   organizacion: Ref<Organizacion> | null;
   canalYoutube: string | null;
+  canalOrg: Ref<CanalTv> | null;
   enTv: boolean;
   creadoPor: string | null;
   _id: string;

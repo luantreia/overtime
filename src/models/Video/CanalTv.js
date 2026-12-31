@@ -3,7 +3,8 @@ const { Schema } = mongoose;
 import { RX_CANAL_YOUTUBE } from '../../services/vivoYoutubeService.js';
 
 /**
- * Canal de Overtime TV. Sólo lo administra el Super Admin (Overtime-Admin).
+ * Canal de Overtime TV. Lo administra el Super Admin (Overtime-Admin), salvo los que tienen
+ * `organizacion`: ésos los arma cada una (ver services/canalOrganizacionService.js).
  *
  * Qué programa un canal = `videos` (elegidos a mano) ∪ los videos de las `competencias`
  * (se suman solos a medida que se cargan) ∪ los grabados importados de sus `fuentesYoutube`. Sólo entran videos con `enTv: true`.
@@ -19,6 +20,8 @@ const fuenteYoutubeSchema = new Schema(
   {
     channelId: { type: String, required: true, match: RX_CANAL_YOUTUBE },
     nombre: { type: String, trim: true, default: '' },
+    /** Si sus transmisiones salen en el canal. */
+    vivos: { type: Boolean, default: true },
   },
   { _id: false },
 );
@@ -31,6 +34,17 @@ const CanalTvSchema = new Schema(
     descripcion: { type: String, trim: true, default: '' },
     orden: { type: Number, default: 0 },
     activo: { type: Boolean, default: true },
+    /** El canal propio de una organización. null = canal armado por el Super Admin. */
+    organizacion: { type: Schema.Types.ObjectId, ref: 'Organizacion', default: null },
+    /** Lo oculta el Super Admin; la organización no lo puede revertir (lo suyo es `activo`). */
+    ocultoPorAdmin: { type: Boolean, default: false },
+    /** Calculado: la organización llegó al mínimo de videos y no está fuera de los listados. */
+    habilitado: { type: Boolean, default: false },
+    /** Equipos afiliados y competencias propias que la organización sacó de su canal. */
+    equiposExcluidos: [{ type: Schema.Types.ObjectId, ref: 'Equipo' }],
+    competenciasExcluidas: [{ type: Schema.Types.ObjectId, ref: 'Competencia' }],
+    /** Van primeros en la página del canal. */
+    destacados: [{ type: Schema.Types.ObjectId, ref: 'Video' }],
     videos: [{ type: Schema.Types.ObjectId, ref: 'Video' }],
     competencias: [{ type: Schema.Types.ObjectId, ref: 'Competencia' }],
     fuentesYoutube: { type: [fuenteYoutubeSchema], default: [] },

@@ -119,6 +119,7 @@ import jugadorPartidoRoutes from './src/routes/Jugadores/jugadorPartido.js';
 
 import partidosRoutes from './src/routes/partidos.js';
 import tvRoutes from './src/routes/tv.js';
+import tvOrganizacionRoutes from './src/routes/tvOrganizacion.js';
 import tvInteraccionRoutes from './src/routes/tvInteraccion.js';
 import chatRoutes from './src/routes/chat.js';
 import videosRoutes from './src/routes/videos.js';
@@ -327,6 +328,7 @@ app.use('/api/jugador-fase', jugadorFaseRoutes);
 app.use('/api/jugador-partido', jugadorPartidoRoutes);
 
 app.use('/api/partidos', partidosRoutes);
+app.use('/api/tv/organizaciones/:organizacionId', tvOrganizacionRoutes);
 app.use('/api/tv', tvRoutes);
 app.use('/api/tv', tvInteraccionRoutes);
 app.use('/api/chat', chatRoutes);

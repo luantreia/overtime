@@ -102,7 +102,7 @@ router.get('/:id/videos', conErrores(async (req, res) => {
   const canal = await CanalYoutube.findById(req.params.id).lean();
   if (!canal) return res.status(404).json({ error: 'Canal no encontrado' });
   const r = await listarVideosCanal(canal.channelId, req.query.pageToken || null);
-  const ya = new Set(await Video.distinct('youtubeId', { youtubeId: { $in: r.items.map((v) => v.youtubeId) } }));
+  const ya = new Set(await Video.distinct('youtubeId', { canalOrg: null, youtubeId: { $in: r.items.map((v) => v.youtubeId) } }));
   // Los que se importaron antes de guardar el origen lo reciben al listarlos.
   if (ya.size) await Video.updateMany({ youtubeId: { $in: [...ya] }, canalYoutube: null }, { $set: { canalYoutube: canal.channelId } });
   res.json({ ...r, items: r.items.map((v) => ({ ...v, enCatalogo: ya.has(v.youtubeId) })) });
@@ -135,7 +135,7 @@ router.post('/:id/importar', conErrores(async (req, res) => {
   if (!esId(req.params.id)) return res.status(400).json({ error: 'id inválido' });
   const canal = await CanalYoutube.findById(req.params.id).select('channelId').lean();
   if (!canal) return res.status(404).json({ error: 'Canal no encontrado' });
-  const ya = new Set(await Video.distinct('youtubeId', { youtubeId: { $in: lista.map((v) => v.youtubeId) } }));
+  const ya = new Set(await Video.distinct('youtubeId', { canalOrg: null, youtubeId: { $in: lista.map((v) => v.youtubeId) } }));
   // Reimportar completa el origen de los que ya estaban sin él.
   if (ya.size) await Video.updateMany({ youtubeId: { $in: [...ya] }, canalYoutube: null }, { $set: { canalYoutube: canal.channelId } });
   const vistos = new Set();

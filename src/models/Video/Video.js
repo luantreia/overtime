@@ -41,6 +41,12 @@ const VideoSchema = new Schema(
     /** Canal de YouTube de donde se importó (UC…). Un CanalTv programa los grabados de sus `fuentesYoutube`. */
     canalYoutube: { type: String, default: null, match: RX_CANAL_YOUTUBE },
 
+    /**
+     * Video suelto que una organización trajo para su canal de la TV (el id del canal). Sólo sale en la
+     * TV si ese canal está visible. Al vincularlo a un partido pasa a ser un video común.
+     */
+    canalOrg: { type: Schema.Types.ObjectId, ref: 'CanalTv', default: null },
+
     /** false = queda en el catálogo pero no se programa en Overtime TV. */
     enTv: { type: Boolean, default: true },
     creadoPor: { type: String, ref: 'Usuario', default: null },
@@ -51,6 +57,7 @@ const VideoSchema = new Schema(
 VideoSchema.index({ partido: 1, orden: 1 });
 VideoSchema.index({ competencia: 1, createdAt: -1 });
 VideoSchema.index({ canalYoutube: 1 });
+VideoSchema.index({ canalOrg: 1 });
 // Una misma cámara no se repite en un partido. Los videos sueltos no tienen esta restricción.
 VideoSchema.index(
   { partido: 1, youtubeId: 1 },

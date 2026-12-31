@@ -1,4 +1,5 @@
 import Video from '../models/Video/Video.js';
+import CanalTv from '../models/Video/CanalTv.js';
 import Partido from '../models/Partido/Partido.js';
 import Competencia from '../models/Competencia/Competencia.js';
 import { extraerYoutubeId, extraerInicio } from './duracionYoutubeService.js';
@@ -233,6 +234,11 @@ export async function moverVideo(video, nuevoPartidoId, { session } = {}) {
     const otraParte = video.parte != null ? await s(Video.findOne({ partido: nuevo, parte: { $ne: null } }).select('orden'), session).lean() : null;
     const ultimo = await s(Video.findOne({ partido: nuevo }).sort({ orden: -1 }).select('orden'), session).lean();
     const orden = otraParte ? otraParte.orden : ultimo ? ultimo.orden + 1 : 0;
+    if (video.canalOrg) {
+      // Deja de ser exclusivo del canal que lo trajo, pero ese canal lo sigue programando.
+      await CanalTv.updateOne({ _id: video.canalOrg }, { $addToSet: { videos: video._id } }, session ? { session } : {});
+      video.canalOrg = null;
+    }
     video.set({ partido: nuevo, orden, competencia: d.competencia, organizacion: d.organizacion ?? video.organizacion });
   } else {
     video.set({ partido: null, orden: 0, tramos: [] });

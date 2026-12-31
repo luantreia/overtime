@@ -6,6 +6,7 @@ import MensajeChat, { RX_SALA_CHAT } from '../models/Chat/MensajeChat.js';
 import { listar, publicar, reportar, borrar } from '../services/chatService.js';
 import { esItemDeTv } from '../services/interaccionTvService.js';
 import CanalTv from '../models/Video/CanalTv.js';
+import { CANAL_VISIBLE } from '../services/canalOrganizacionService.js';
 import { vivosAhora } from './tv.js';
 
 const router = express.Router();
@@ -34,7 +35,7 @@ router.param('id', (req, res, next, id) =>
  */
 async function salaAbierta(sala) {
   if (sala === 'tv') return true;
-  if (sala.startsWith('canal:')) return Boolean(await CanalTv.exists({ _id: sala.slice('canal:'.length), activo: true }));
+  if (sala.startsWith('canal:')) return Boolean(await CanalTv.exists({ _id: sala.slice('canal:'.length), ...CANAL_VISIBLE }));
   if (sala.startsWith('video:')) return esItemDeTv(sala.slice('video:'.length));
   if (await MensajeChat.exists({ sala })) return true;
   const { porYoutube } = await vivosAhora();
