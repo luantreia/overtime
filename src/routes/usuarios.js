@@ -1,5 +1,6 @@
 // server/routes/usuarios.js
 
+import { usuarioPorEmail } from '../services/buscarPorEmail.js';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import verificarToken from '../middleware/authMiddleware.js';
@@ -179,7 +180,7 @@ router.get('/', verificarToken, async (req, res) => {
       return res.status(400).json({ error: 'Email requerido' });
     }
 
-    const usuario = await Usuario.findOne({ email });
+    const usuario = await usuarioPorEmail(email);
 
     if (!usuario) {
       return res.status(404).json({ error: 'Usuario no encontrado' });

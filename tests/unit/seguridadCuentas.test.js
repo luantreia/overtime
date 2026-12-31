@@ -56,6 +56,18 @@ test('login y olvide-password rechazan operadores de Mongo; el login normal resp
   expect((await post('login', { email: 'Ana@x.com', password: CLAVE })).status).toBe(200);
 });
 
+test('el email entra con cualquier mayúscula, y no se puede registrar dos veces', async () => {
+  for (const email of ['ana@x.com', 'ANA@X.COM', ' Ana@x.com ']) expect((await post('login', { email, password: CLAVE })).status).toBe(200);
+  expect((await post('login', { email: 'a.a@x.com', password: CLAVE })).status).toBe(401);
+  expect((await post('login', { email: 'An.@x.com', password: CLAVE })).status).toBe(401);
+  expect((await post('registro', { email: 'ana@X.com', password: CLAVE, nombre: 'Otra' })).status).toBe(409);
+
+  // Si ya había dos cuentas que sólo difieren en eso, cada una entra con el suyo exacto.
+  await Usuario.create({ _id: 'ana2', email: 'ana@x.com', nombre: 'Ana 2', passwordHash: await bcrypt.hash(CLAVE, 4) });
+  expect((await post('login', { email: 'ana@x.com', password: CLAVE })).body.user.id).toBe('ana2');
+  expect((await post('login', { email: 'ANA@x.com', password: CLAVE })).status).toBe(401);
+});
+
 test('emailTexto corta objetos y arrays, y deja pasar texto o ausencia', async () => {
   const mini = express().use(express.json()).use(emailTexto).post('/', (_req, res) => res.sendStatus(200));
   const estado = async (body) => (await request(mini).post('/').send(body)).status;

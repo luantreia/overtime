@@ -1,3 +1,4 @@
+import { usuarioPorEmail } from '../../services/buscarPorEmail.js';
 import express from 'express';
 import mongoose from 'mongoose';
 import AsignacionPartido from '../../models/Partido/AsignacionPartido.js';
@@ -190,7 +191,7 @@ router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
     // Se puede asignar por id de usuario o por email, que es lo práctico en la cancha.
     let destinatarioId = usuarioId;
     if (!destinatarioId && email) {
-      const usuario = await Usuario.findOne({ email });
+      const usuario = await usuarioPorEmail(email);
       if (!usuario) return res.status(404).json({ error: 'No hay ningún usuario con ese email' });
       destinatarioId = String(usuario._id);
     }

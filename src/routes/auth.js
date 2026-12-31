@@ -1,4 +1,5 @@
 // routes/auth.js
+import { emailEnUso, usuarioPorEmail } from '../services/buscarPorEmail.js';
 import express from 'express';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
@@ -150,15 +151,14 @@ router.post('/registro', validateUserCreation, handleValidationErrors, async (re
       return res.status(400).json({ error: 'email, password y nombre son requeridos' });
     }
 
-    const existente = await Usuario.findOne({ email }).lean();
-    if (existente) {
+    if (await emailEnUso(email)) {
       return res.status(409).json({ error: 'El email ya está registrado' });
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
     const _id = new mongoose.Types.ObjectId().toString();
 
-    const user = new Usuario({ _id, email, nombre, rol: 'lector', passwordHash, provider: 'local' });
+    const user = new Usuario({ _id, email: String(email).trim().toLowerCase(), nombre, rol: 'lector', passwordHash, provider: 'local' });
     await user.save();
 
     // El mail de verificación no puede hacer fallar el alta: si no hay SMTP
@@ -235,7 +235,7 @@ router.post('/login', async (req, res) => {
       return res.status(400).json({ error: 'Email o contraseña inválidos' });
     }
 
-    const user = await Usuario.findOne({ email, provider: 'local' }).select('+passwordHash');
+    const user = await usuarioPorEmail(email, { filtro: { provider: 'local' }, select: '+passwordHash' });
     if (!user || !user.passwordHash) {
       return res.status(401).json({ error: 'Credenciales inválidas' });
     }
@@ -355,7 +355,7 @@ router.post('/olvide-password', ...crearLimiteOlvidePassword(), async (req, res)
       return res.status(400).json({ error: 'Email inválido' });
     }
 
-    const user = await Usuario.findOne({ email, provider: 'local' });
+    const user = await usuarioPorEmail(email, { filtro: { provider: 'local' } });
     if (!user) {
       return res.json(respuestaGenerica);
     }

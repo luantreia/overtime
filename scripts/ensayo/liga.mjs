@@ -5,6 +5,7 @@
 //   node scripts/ensayo/liga.mjs --dejar     deja el servidor prendido para mirar el resultado
 import mongoose from 'mongoose';
 import { levantar, PUERTO } from './servidor.mjs';
+import { sumarExtras } from './extras.mjs';
 
 const API = `http://127.0.0.1:${PUERTO}/api`;
 const DIA = 86400000;
@@ -226,6 +227,10 @@ try {
   await hacer('dtLobos', 'POST', `/anfitrionas/${anf._id}/respuesta`, { acepta: true });
   const [p28] = lista(await hacer(null, 'GET', `/partidos?temporadaId=${t28}&limit=5`));
   ver('la anfitriona pone la fecha en 2028', (await pedir('dtLobos', 'PUT', `/partidos/${p28._id}`, { fecha: new Date(Date.now() + 301 * DIA).toISOString() })).status === 200);
+  if (process.argv.includes('--dejar')) {
+    const de28 = lista(await hacer(null, 'GET', `/fases?temporada=${t28}`)).find((f) => f.tipo === 'liga');
+    await sumarExtras({ hacer, registrar, cuentas, lista, equipos: E, liga: de28._id, sede: sede._id });
+  }
   ver('pero no toca 2027', (await pedir('dtLobos', 'PUT', `/partidos/${deLiga[1]._id}`, { fecha: hoy })).status === 403);
 } catch (error) {
   fallas += 1;

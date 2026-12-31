@@ -1,3 +1,4 @@
+import { emailEnUso, usuarioPorEmail } from '../../services/buscarPorEmail.js';
 import express from 'express';
 import { regexPorPalabra } from '../../utils/escapeRegex.js';
 import crypto from 'crypto';
@@ -1342,7 +1343,7 @@ router.post('/:id/administradores', verificarToken, cargarRolDesdeBD, verificarE
 
     // Si mandan un email, buscamos el UID correspondiente
     if (email && !adminUid) {
-      const usuario = await Usuario.findOne({ email });
+      const usuario = await usuarioPorEmail(email);
       if (!usuario) return res.status(404).json({ message: 'Usuario no encontrado' });
       usuarioAdminId = usuario._id.toString();
     }
@@ -1606,8 +1607,7 @@ router.post('/invitaciones/:token/claim', async (req, res) => {
       return res.status(410).json({ message: 'Esta invitación ya no es válida' });
     }
 
-    const existente = await Usuario.findOne({ email });
-    if (existente) {
+    if (await emailEnUso(email)) {
       return res.status(400).json({ message: 'El email ya está registrado' });
     }
 

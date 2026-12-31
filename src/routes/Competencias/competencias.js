@@ -1,3 +1,4 @@
+import { usuarioPorEmail } from '../../services/buscarPorEmail.js';
 import express from 'express';
 import mongoose from 'mongoose';
 import Competencia from '../../models/Competencia/Competencia.js';
@@ -516,7 +517,7 @@ router.post( '/:id/administradores',
       let usuarioAdminId = adminUid;
 
       if (email && !adminUid) {
-        const usuario = await Usuario.findOne({ email });
+        const usuario = await usuarioPorEmail(email);
         if (!usuario) return res.status(404).json({ message: 'Usuario no encontrado' });
         usuarioAdminId = usuario._id.toString();
       }

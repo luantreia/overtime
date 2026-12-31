@@ -1,3 +1,4 @@
+import { usuarioPorEmail } from './buscarPorEmail.js';
 import Jugador from '../models/Jugador/Jugador.js';
 import JugadorEquipo from '../models/Jugador/JugadorEquipo.js';
 import Usuario from '../models/Usuario.js';
@@ -161,7 +162,7 @@ export class JugadorService {
 
     // Si mandan un email, buscamos el UID correspondiente
     if (email && !adminUid) {
-      const usuario = await Usuario.findOne({ email });
+      const usuario = await usuarioPorEmail(email);
       if (!usuario) throw new AppError('Usuario no encontrado', 404);
       usuarioAdminId = usuario._id.toString();
     }

@@ -1,4 +1,5 @@
 // routes/Organizaciones/miembrosOrganizacion.js
+import { usuarioPorEmail } from '../../services/buscarPorEmail.js';
 import express from 'express';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
@@ -90,7 +91,7 @@ router.post(
       // Verificar que el usuario exista
       const usuario = targetUserId
         ? await Usuario.findById(String(targetUserId))
-        : await Usuario.findOne({ email: String(email || '').trim() });
+        : await usuarioPorEmail(email);
       if (!usuario) {
         return res.status(404).json({ message: 'Usuario no encontrado' });
       }

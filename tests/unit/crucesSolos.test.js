@@ -74,6 +74,17 @@ it('al cerrar la liga arma los cruces: 1.º con 4.º y 2.º con 3.º', async () 
   expect(await partidosDe()).toHaveLength(3);
 });
 
+it('ponerle día a un partido lo confirma; si empieza sin día, es ahora', async () => {
+  await cerrar();
+  const [a, b, final] = await M.Partido.find({ fase: playoff._id }).sort('ronda posicionBracket');
+  a.fecha = new Date('2027-08-01T18:00:00Z'); await a.save();
+  expect(a.fechaConfirmada).toBe(true);
+  final.cancha = null; final.etapa = 'final'; await final.save();
+  expect(final.fechaConfirmada).toBe(false);
+  b.estado = 'en_juego'; await b.save();
+  expect([b.fechaConfirmada, Math.abs(b.fecha - Date.now()) < 5000]).toEqual([true, true]);
+});
+
 it('si se corrige y cambia quién pasa, actualiza los cruces sin perder la fecha', async () => {
   await cerrar();
   const fecha = new Date('2027-08-01T18:00:00Z');

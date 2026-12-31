@@ -488,6 +488,15 @@ PartidoSchema.post('save', async function () {
 });
 
 
+// Ponerle día a un partido lo confirma. Si empieza sin día puesto, es ahora.
+PartidoSchema.pre('save', function (next) {
+  if (!this.isNew && this.fechaConfirmada === false && !this.isModified('fechaConfirmada')) {
+    if (this.isModified('estado') && this.estado === 'en_juego' && !this.isModified('fecha')) this.fecha = new Date();
+    if (this.isModified('fecha') && this.fecha) this.fechaConfirmada = true;
+  }
+  next();
+});
+
 PartidoSchema.pre('save', function (next) {
   this.$locals.empezo = this.isModified('estado') && ['en_juego', 'finalizado'].includes(this.estado);
   next();

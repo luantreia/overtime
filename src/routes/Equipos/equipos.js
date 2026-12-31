@@ -1,4 +1,5 @@
 // routes/equipo.js
+import { usuarioPorEmail } from '../../services/buscarPorEmail.js';
 import express from 'express';
 import { regexBusqueda } from '../../utils/escapeRegex.js';
 import mongoose from 'mongoose';
@@ -624,7 +625,7 @@ router.post('/:id/administradores', verificarToken, cargarRolDesdeBD, verificarE
 
     // Buscar UID a partir del email si no se pasó adminUid
     if (email && !adminUid) {
-      const usuario = await Usuario.findOne({ email });
+      const usuario = await usuarioPorEmail(email);
       if (!usuario) return res.status(404).json({ message: 'Usuario no encontrado' });
       usuarioAdminId = usuario._id.toString();
     }

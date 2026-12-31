@@ -1,3 +1,4 @@
+import { usuarioPorEmail } from '../services/buscarPorEmail.js';
 import express from 'express';
 import verificarToken from '../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
@@ -426,7 +427,7 @@ router.post(
       let usuarioAdminId = adminUid;
 
       if (email && !adminUid) {
-        const usuario = await Usuario.findOne({ email });
+        const usuario = await usuarioPorEmail(email);
         if (!usuario) return res.status(404).json({ message: 'Usuario no encontrado' });
         usuarioAdminId = usuario._id.toString();
       }
