@@ -179,9 +179,9 @@ try {
     return n.join() === 'Osos,Marvin,Halcones,Lobos,Tigres' ? n : null;
   });
   ver('la tabla queda en el orden correcto', !!tabla, await hacer(null, 'GET', `/fases/${liga._id}/tabla`));
-  await hacer('nora', 'POST', `/fases/${liga._id}/finalizar`, {});
-  let llave = await partidosDe(playoff);
-  if (!llave.length) { await hacer('nora', 'POST', `/fases/${playoff._id}/generar-fixture`, {}); llave = await partidosDe(playoff); }
+  const cierre = await hacer('nora', 'POST', `/fases/${liga._id}/finalizar`, {});
+  const llave = await partidosDe(playoff);
+  ver('al cerrar la liga, los cruces se arman solos', llave.length > 0 && cierre.detalles.cruces[0]?.estado === 'armados', cierre);
   const semis = llave.filter((p) => p.equipoLocal && p.equipoVisitante);
   ver('semifinales 1.º con 4.º y 2.º con 3.º', semis.map((p) => [nombre(p.equipoLocal), nombre(p.equipoVisitante)].sort().join('-')).sort().join() === 'Halcones-Marvin,Lobos-Osos', semis.map((p) => [nombre(p.equipoLocal), nombre(p.equipoVisitante)]));
   const jugar = async (p) => { const r = await cargar('nora', p, ...(fuerza(p.equipoLocal) > fuerza(p.equipoVisitante) ? [3, 0] : [0, 3])); if (r.status >= 300) throw new Error(JSON.stringify(r)); };

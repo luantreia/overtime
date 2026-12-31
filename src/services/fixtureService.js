@@ -10,6 +10,25 @@ import { generarFixturePorTipo } from '../utils/generadorFixturePorTipo.js';
 
 const errorCon = (status, mensaje) => Object.assign(new Error(mensaje), { status });
 
+// Fases con un fixture generándose ahora mismo. "Ya hay partidos" + insertMany no es atómico: un doble
+// clic lo generaba dos veces. Alcanza en memoria porque el backend corre en una sola instancia.
+const enCurso = new Set();
+
+/** crearFixture, si la fase todavía no tiene partidos. */
+export async function crearFixtureUnaVez(datos) {
+  const id = String(datos.fase._id);
+  if (enCurso.has(id)) throw errorCon(409, 'Ya se está generando el fixture de esta fase. Esperá unos segundos.');
+  enCurso.add(id);
+  try {
+    if (await Partido.exists({ fase: id })) {
+      throw errorCon(400, 'Ya existen partidos en esta fase. Por favor, elimínalos manualmente antes de volver a generar el fixture para evitar duplicados.');
+    }
+    return await crearFixture(datos);
+  } finally {
+    enCurso.delete(id);
+  }
+}
+
 export const participacionesParaFixture = (faseId, session = null) =>
   ParticipacionFase.find({ fase: faseId })
     .populate({ path: 'participacionTemporada', populate: { path: 'equipo', select: 'nombre escudo tipo pais' } })

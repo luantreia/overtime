@@ -722,6 +722,10 @@ export interface Fase {
       rondasConConsolacion?: Array<string>;
     };
   };
+  pasaron?: {
+    ganadores?: Array<Ref<ParticipacionTemporada>>;
+    perdedores?: Array<Ref<ParticipacionTemporada>>;
+  };
   numeroClasificados?: number;
   faseOrigenA?: Ref<Fase>;
   faseOrigenB?: Ref<Fase>;

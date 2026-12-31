@@ -2,6 +2,7 @@ import ParticipacionFase from '../models/Equipo/ParticipacionFase.js';
 import Fase from '../models/Competencia/Fase.js';
 import Partido from '../models/Partido/Partido.js';
 import { coronarPorTabla } from './campeonService.js';
+import { pasarClasificados } from './clasificacionService.js';
 
 /**
  * Servicio para gestionar las tablas de posiciones y progresiones de las competencias.
@@ -177,10 +178,9 @@ export const StandingsService = {
   },
 
   /**
-   * Procesa el paso de equipos a la siguiente fase.
-   * Útil para Copas, Playoffs y ascensos.
+   * Cierra la fase: los clasificados pasan a la que sigue, con sus cruces, o sale el campeón.
    */
-  async processProgression(faseId) {
+  async processProgression(faseId, uid) {
     const fase = await Fase.findById(faseId);
     if (!fase) throw new Error('Fase no encontrada');
 
@@ -191,95 +191,19 @@ export const StandingsService = {
     // Calculamos standings finales
     const standings = await this.calculateStandings(faseId);
 
-    const resultados = { ganadores: 0, perdedores: 0, errores: [] };
+    const partidos = await Partido.find({ fase: faseId, estado: 'finalizado' }).lean();
+    const sigueEmpatado = (a, b) =>
+      ['puntos', 'diferenciaPuntos'].every((c) => (a[c] || 0) === (b[c] || 0))
+      && (a.statsSets?.diferencia || 0) === (b.statsSets?.diferencia || 0) && this._compareHeadToHead(a, b, partidos) === 0;
 
-    // 1. Procesar Ganadores (Clasificados directos)
-    if (progresion.destinoGanadores && progresion.clasificanDirecto > 0) {
-      const ganadores = standings.filter(p => p.posicion <= progresion.clasificanDirecto);
-      
-      // Obtener semillas ya ocupadas en el destino para no sobreescribir invitados
-      const ocupados = await ParticipacionFase.find({ fase: progresion.destinoGanadores, seed: { $ne: null } }).select('seed').lean();
-      const seedsOcupados = ocupados.map(o => o.seed);
-
-      for (const p of ganadores) {
-        try {
-          const ptId = p.participacionTemporada?._id || p.participacionTemporada;
-          if (!ptId) continue;
-
-          // Verificar si ya existe en la fase destino
-          const existe = await ParticipacionFase.findOne({ 
-            participacionTemporada: ptId, 
-            fase: progresion.destinoGanadores 
-          });
-
-          if (!existe) {
-            let seed = null;
-            if (progresion.estrategiaSembrado === 'posicion_directa') {
-              // Si es por grupos, el seed es Posicion + Offset por Grupo
-              // Ej: Pos 1 Grupo A = Seed 1, Pos 1 Grupo B = Seed 2...
-              if (fase.tipo === 'grupo') {
-                const gruposOrdenados = [...new Set(standings.map(s => s.grupo || 'General'))].sort();
-                const indexGrupo = gruposOrdenados.indexOf(p.grupo || 'General');
-                seed = (p.posicion - 1) * gruposOrdenados.length + (indexGrupo + 1);
-              } else {
-                seed = p.posicion;
-              }
-
-              // Si la semilla está ocupada por un invitado, buscamos la siguiente libre
-              while (seedsOcupados.includes(seed)) {
-                seed++;
-              }
-            }
-
-            await ParticipacionFase.create({
-              participacionTemporada: ptId,
-              fase: progresion.destinoGanadores,
-              seed: seed
-            });
-            seedsOcupados.push(seed);
-            resultados.ganadores++;
-          }
-        } catch (err) {
-          resultados.errores.push(`Error con ganador ${p._id}: ${err.message}`);
-        }
-      }
-    }
-
-    // 2. Procesar Perdedores (Aquellos que no clasificaron directo, ej. a Copa de Plata)
-    if (progresion.destinoPerdedores && progresion.clasificanDirecto > 0) {
-      const perdedores = standings.filter(p => p.posicion > progresion.clasificanDirecto);
-
-      for (const p of perdedores) {
-        try {
-          const ptId = p.participacionTemporada?._id || p.participacionTemporada;
-          if (!ptId) continue;
-
-          const existe = await ParticipacionFase.findOne({ 
-            participacionTemporada: ptId, 
-            fase: progresion.destinoPerdedores 
-          });
-
-          if (!existe) {
-            await ParticipacionFase.create({
-              participacionTemporada: ptId,
-              fase: progresion.destinoPerdedores
-            });
-            resultados.perdedores++;
-          }
-        } catch (err) {
-          resultados.errores.push(`Error con perdedor ${p._id}: ${err.message}`);
-        }
-      }
-    }
+    const cruces = await pasarClasificados({ fase, tabla: standings, sigueEmpatado, uid });
+    const nuevos = (cuales) => cruces.filter((c) => c.cuales === cuales).reduce((n, c) => n + c.nuevos, 0);
+    const resultados = { ganadores: nuevos('ganadores'), perdedores: nuevos('perdedores'), cruces };
 
     // Marcar fase como finalizada
     fase.estado = 'finalizada';
     await fase.save();
-
-    const partidos = await Partido.find({ fase: faseId, estado: 'finalizado' }).lean();
-    resultados.campeon = await coronarPorTabla(fase, standings, (a, b) =>
-      ['puntos', 'diferenciaPuntos'].every((c) => (a[c] || 0) === (b[c] || 0))
-      && (a.statsSets?.diferencia || 0) === (b.statsSets?.diferencia || 0) && this._compareHeadToHead(a, b, partidos) === 0);
+    resultados.campeon = await coronarPorTabla(fase, standings, sigueEmpatado);
 
     console.log(`[PROGRESION] Fase ${faseId} finalizada. Ganadores: ${resultados.ganadores}, Perdedores: ${resultados.perdedores}`);
     return resultados;

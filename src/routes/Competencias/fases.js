@@ -8,7 +8,8 @@ import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import ParticipacionFase from '../../models/Equipo/ParticipacionFase.js';
 import Partido from '../../models/Partido/Partido.js';
 import { generarRoundRobinPorDivision } from '../../utils/fixtureGenerator.js';
-import { crearFixture } from '../../services/fixtureService.js';
+import { crearFixtureUnaVez } from '../../services/fixtureService.js';
+import { recordarClasificados } from '../../services/clasificacionService.js';
 import { descoronarPorTabla } from '../../services/campeonService.js';
 import { StandingsService } from '../../services/StandingsService.js';
 import { recalcularFase } from '../../services/participacionFaseService.js';
@@ -94,9 +95,6 @@ router.get('/', async (req, res) => {
  *       500:
  *         description: Error al generar fixture
  */
-// Fases con un fixture generándose ahora mismo (ver lock en el handler).
-const fixturesEnCurso = new Set();
-
 router.post(
   '/:id/generar-fixture',
   validarObjectId,
@@ -104,7 +102,6 @@ router.post(
   cargarRolDesdeBD,
   esAdminDeEntidad(Fase, 'fase'),
   async (req, res) => {
-    let liberarLock = () => {};
     try {
       const faseId = req.params.id;
 
@@ -136,26 +133,7 @@ router.post(
         });
       }
 
-      // Lock por fase: el chequeo "ya existen partidos" + insertMany no es atómico, y un doble
-      // clic (o dos pestañas) generaba el fixture dos veces. Una transacción no alcanza (con
-      // snapshot isolation las dos ven 0 partidos). El backend corre en una sola instancia, así
-      // que alcanza con un lock en memoria; si algún día escala horizontalmente, pasar a un
-      // flag atómico en Fase.
-      if (fixturesEnCurso.has(String(faseId))) {
-        return res.status(409).json({ error: 'Ya se está generando el fixture de esta fase. Esperá unos segundos.' });
-      }
-      fixturesEnCurso.add(String(faseId));
-      liberarLock = () => fixturesEnCurso.delete(String(faseId));
-
-      // Verificar si ya existen partidos para evitar duplicados accidentales
-      const partidosExistentes = await Partido.countDocuments({ fase: faseId });
-      if (partidosExistentes > 0) {
-        return res.status(400).json({ 
-          error: 'Ya existen partidos en esta fase. Por favor, elimínalos manualmente antes de volver a generar el fixture para evitar duplicados.' 
-        });
-      }
-
-      const cantidad = await crearFixture({
+      const cantidad = await crearFixtureUnaVez({
         fase, competencia, temporadaId: fase.temporada._id, uid: req.user.uid, fecha: fase.temporada.fechaInicio || undefined,
       });
 
@@ -169,8 +147,6 @@ router.post(
       }
       console.error('Error generando fixture:', error);
       res.status(500).json({ error: 'Error al generar fixture' });
-    } finally {
-      liberarLock();
     }
   }
 );
@@ -382,7 +358,7 @@ router.post(
   async (req, res) => {
     try {
       const nuevaFase = new Fase({
-        ...req.body,
+        ...sinCamposProtegidos(req.body, ['pasaron']),
         creadoPor: req.user.uid,
         administradores: [req.user.uid],
       });
@@ -438,9 +414,12 @@ router.put(
     try {
       // `req.fase` trae sólo los campos del permiso.
       const antes = await Fase.findById(req.fase._id).select('estado tipo temporada').lean();
-      Object.assign(req.fase, sinCamposProtegidos(req.body, ['temporada']));
+      Object.assign(req.fase, sinCamposProtegidos(req.body, ['temporada', 'pasaron']));
       const actualizada = await req.fase.save();
-      if (antes.estado === 'finalizada' && ['programada', 'en_curso'].includes(req.body?.estado)) await descoronarPorTabla(antes);
+      if (antes.estado === 'finalizada' && ['programada', 'en_curso'].includes(req.body?.estado)) {
+        await descoronarPorTabla(antes);
+        await recordarClasificados(antes._id);
+      }
       res.json(actualizada);
     } catch (error) {
       console.error('Error al actualizar fase:', error);
@@ -507,7 +486,7 @@ router.post(
       if (pendientes && !req.body?.forzar) {
         return res.status(409).json({ error: pendientes === 1 ? 'Falta jugar 1 partido de esta fase' : `Faltan jugar ${pendientes} partidos de esta fase`, pendientes });
       }
-      const resultados = await StandingsService.processProgression(req.params.id);
+      const resultados = await StandingsService.processProgression(req.params.id, req.user.uid);
       res.json({ 
         mensaje: 'Fase finalizada y equipos promovidos con éxito',
         detalles: resultados 

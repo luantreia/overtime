@@ -20,7 +20,7 @@ const iguales = (a, b) => String(a ?? '') === String(b ?? '');
 // De a uno por fase: dos semifinales que terminan juntas escriben en la misma final. Alcanza en
 // memoria porque el backend corre en una sola instancia.
 const colas = new Map();
-function enFila(clave, tarea) {
+export function enFila(clave, tarea) {
   const turno = (colas.get(clave) ?? Promise.resolve()).then(tarea);
   const cierre = turno.catch(() => {}).then(() => { if (colas.get(clave) === cierre) colas.delete(clave); });
   colas.set(clave, cierre);
@@ -28,7 +28,7 @@ function enFila(clave, tarea) {
 }
 
 /** Los EquipoPartido del partido, iguales a sus dos lados. Quien ya no juega se va con sus convocados. */
-async function sincronizarEquipos(partido) {
+export async function sincronizarEquipos(partido) {
   const lados = [
     { equipo: partido.equipoLocal, participacionFase: partido.participacionFaseLocal, esLocal: true },
     { equipo: partido.equipoVisitante, participacionFase: partido.participacionFaseVisitante, esLocal: false },

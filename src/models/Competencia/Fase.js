@@ -73,6 +73,13 @@ const FaseSchema = new mongoose.Schema({
     }
   },
 
+  // Quiénes pasaron a la fase que sigue la última vez que se cerró, en orden. Lo escribe
+  // clasificacionService: si se reabre y cambia la tabla, sirve para saber a quién reemplazar.
+  pasaron: {
+    ganadores: [{ type: mongoose.Schema.Types.ObjectId, ref: 'ParticipacionTemporada' }],
+    perdedores: [{ type: mongoose.Schema.Types.ObjectId, ref: 'ParticipacionTemporada' }],
+  },
+
   // Solo para tipo 'grupo' (Mantenido por compatibilidad, se puede migrar a configuracion.progresion)
   numeroClasificados: {
     type: Number,
