@@ -8,11 +8,12 @@ import { validarObjectId } from '../middleware/validacionObjectId.js';
 // import validarDobleConfirmacion from '../utils/validarDobleConfirmacion.js'; // TODO: Implementar
 import { tiposSolicitudMeta } from '../config/solicitudesMeta.js';
 import { camposAltaFaltantes } from '../utils/camposAltaFaltantes.js';
+import { aprobadoresDe, idsDeLaBandeja } from '../services/bandejaSolicitudes.js';
 import { agregarContexto } from '../services/contextoSolicitudes.js';
 import { explicarAprobacion } from '../utils/explicarAprobacion.js';
 import { construirJugadorDesdeSolicitud, hayDuplicadoPendiente } from '../utils/vinculoJugadorCreacion.js';
 import { avisarSinBloquear, crear as crearAviso, avisoDeInvitacion } from '../services/notificacionService.js';
-import { appParaSolicitud, textoFichaTransferida, textoSolicitudPendiente, textoSolicitudResuelta } from '../utils/avisosPuros.js';
+import { appParaSolicitud, destinatariosPorApp, textoFichaTransferida, textoSolicitudPendiente, textoSolicitudResuelta } from '../utils/avisosPuros.js';
 import { seleccionLote, seleccionCamposContrato, seleccionSegunAlcance } from '../utils/seleccionAprobacion.js';
 import { obtenerAdminsParaSolicitud } from '../services/obtenerAdminsParaSolicitud.js';
 import { esReclamo, limpiarMotivo, pasarFicha, tieneOtroDuenio } from '../utils/reclamosJugador.js';
@@ -48,6 +49,7 @@ import { completarDuracionesEnSegundoPlano } from '../services/duracionesPartido
 import { fijarVideoPrincipal } from '../services/videoCatalogoService.js';
 import { contratoSolapado, mensajeSolapamiento } from '../services/contratoEquipoService.js';
 import Usuario from '../models/Usuario.js';
+import { aplicarLista, avisoDeLista, ListaError } from '../services/listaBuenaFeService.js';
 import { enviarMailOrganizacionAprobada } from '../services/mailService.js';
 
 /** Mail al creador de una organización recién aprobada. No espera ni lanza: sólo loguea. */
@@ -264,15 +266,7 @@ router.get('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
     const uid = req.user?.uid;
     const esAdminGlobal = req.user?.rol === 'admin';
 
-    // Scoping para usuarios no admin (refinado)
-    if (!esAdminGlobal) {
-      if (scope === 'mine') {
-        filtro.creadoPor = uid;
-      } else if (scope === 'related' || scope === 'aprobables') {
-        // No restringimos con $or en la query para no perder solicitudes donde el usuario sea aprobador
-        // Se hará filtrado preciso luego en memoria.
-      }
-    }
+    if (scope === 'mine') filtro.creadoPor = uid;
 
     // A la bandeja de Overtime llegan sólo los reclamos de jugador que la comunidad no resolvió.
     if (esAdminGlobal && scope === 'aprobables' && (!tipo || esReclamo(tipo))) {
@@ -284,50 +278,24 @@ router.get('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
     const limitNum = parseInt(limit, 10) || 10;
     const skip = (pageNum - 1) * limitNum;
 
-    let solicitudes = await SolicitudEdicion.find(filtro)
-      .sort({ createdAt: -1 })
-      .skip(skip)
-      .limit(limitNum)
-      .populate('creadoPor', 'nombre email')
-      .lean();
+    // «Lo mío» no se puede pedir en la consulta: se resuelve antes de paginar (ver el servicio).
+    const bandeja = !esAdminGlobal && (scope === 'related' || scope === 'aprobables')
+      ? await idsDeLaBandeja({ filtro, uid, propias: scope === 'related' })
+      : null;
+    const enPagina = bandeja
+      ? SolicitudEdicion.find({ _id: { $in: bandeja.slice(skip, skip + limitNum) } }).sort({ createdAt: -1, _id: -1 })
+      : SolicitudEdicion.find(filtro).sort({ createdAt: -1 }).skip(skip).limit(limitNum);
+    let solicitudes = await enPagina.populate('creadoPor', 'nombre email').lean();
 
     // ¿El usuario aprueba esta solicitud? Misma firma y forma de resultado que usan la
     // aprobación y la notificación: (tipo, entidad, datosPropuestos) → { all, grupos }.
-    // Antes se llamaba con la solicitud entera y se recorría el resultado como si fueran
-    // arrays: tiraba siempre, el catch descartaba la fila y ningún aprobador que no fuera
-    // admin global veía nada en scope=aprobables.
     const esAprobador = async (s) => {
       const { all } = await obtenerAdminsParaSolicitud(s.tipo, s.entidad, s.datosPropuestos || {}, s);
       return all.some((adminId) => String(adminId) === String(uid));
     };
 
-    // Post-filtrado para scope=related: mantener creadas por el usuario o donde sea aprobador dinámico
-    if (!esAdminGlobal && scope === 'related') {
-      const visibles = [];
-      for (const s of solicitudes) {
-        // creadoPor viene populado: comparar el _id, no el objeto.
-        if (String(s.creadoPor?._id ?? s.creadoPor) === String(uid)) { visibles.push(s); continue; }
-        try {
-          if (await esAprobador(s)) visibles.push(s);
-        } catch {/* ignorar */}
-      }
-      solicitudes = visibles;
-    }
-
-    if (!esAdminGlobal && scope === 'aprobables') {
-      const filtradas = [];
-      for (const s of solicitudes) {
-        try {
-          if (await esAprobador(s)) filtradas.push(s);
-        } catch (e) {
-          continue;
-        }
-      }
-      solicitudes = filtradas;
-    }
-
     // Los reclamos traen el motivo que escribió una persona: sólo los ven las partes.
-    if (!esAdminGlobal && scope !== 'related' && scope !== 'aprobables') {
+    if (!esAdminGlobal && !bandeja) {
       const visibles = [];
       for (const s of solicitudes) {
         const ajeno = esReclamo(s.tipo) && String(s.creadoPor?._id ?? s.creadoPor) !== String(uid);
@@ -336,20 +304,16 @@ router.get('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
       solicitudes = visibles;
     }
 
-    // Recalcular total considerando post-filtrado (cuando scope related/aprobables)
-    let total;
-    if (!esAdminGlobal && (scope === 'related' || scope === 'aprobables')) {
-      total = solicitudes.length;
-    } else {
-      total = await SolicitudEdicion.countDocuments(filtro);
+    // Si la persona la puede aprobar va en la fila: preguntarlo de a una eran 100 consultas por pantalla.
+    if (bandeja || esAdminGlobal) {
+      await Promise.all(solicitudes.filter((s) => s.estado === 'pendiente').map(async (s) => {
+        const quienes = esAdminGlobal ? { grupos: {} } : await aprobadoresDe(s).catch(() => null);
+        if (quienes) s.permiso = explicarAprobacion({ estado: s.estado, esAdminGlobal, uid, grupos: quienes.grupos });
+      }));
     }
-    // El filtro por permiso se hace después de paginar: las páginas se cuentan sobre lo consultado,
-    // o quien aprueba algo que cayó en la página 2 no se entera nunca.
-    const totalPages = Math.ceil(
-      (!esAdminGlobal && (scope === 'related' || scope === 'aprobables')
-        ? await SolicitudEdicion.countDocuments(filtro)
-        : total) / limitNum
-    );
+
+    const total = bandeja ? bandeja.length : await SolicitudEdicion.countDocuments(filtro);
+    const totalPages = Math.ceil(total / limitNum);
 
     // Nombres de partido/set/equipo/jugador para que el detalle se entienda sin IDs. Es ayuda
     // para leer: si falla, la lista sale igual, sin contexto.
@@ -727,6 +691,9 @@ router.post('/', verificarToken, async (req, res) => {
     if (tipo === 'usuario-crear-organizacion') {
       return res.status(409).json({ message: 'Ya no hace falta pedirla: creá tu organización desde el panel de organizaciones.' });
     }
+    if (tipo === 'jugador-temporada-crear' && datosPropuestos.jugadorEquipoIds) {
+      return res.status(400).json({ message: 'Para mandar una lista completa usá POST /api/jugador-temporada/lote' });
+    }
     if (tipo === 'jugador-equipo-crear' && !datosPropuestos.jugadorId) {
       return res.status(400).json({ message: 'jugadorId requerido para solicitudes de creación' });
     }
@@ -948,16 +915,20 @@ router.post('/', verificarToken, async (req, res) => {
     // Avisa a quienes tienen que aprobarla. Va en segundo plano: no demora ni rompe la respuesta.
     if (esReclamo(tipo)) avisarReclamoNuevo(savedSolicitud);
     else avisarSinBloquear(async () => {
-      const { all } = await obtenerAdminsParaSolicitud(tipo, entidad, datosPropuestos);
-      await crearAviso(all, {
-        tipo: 'solicitud-pendiente',
-        ...textoSolicitudPendiente(tipo),
-        link: '/notificaciones',
-        app: appParaSolicitud(tipo),
-        entidad: 'solicitud',
-        entidadId: savedSolicitud._id,
-        excluir: [creadoPor],
-      });
+      const { grupos } = await obtenerAdminsParaSolicitud(tipo, entidad, datosPropuestos);
+      const conNombres = savedSolicitud.toObject();
+      await agregarContexto([conNombres]).catch(() => {}); // Sin nombres el aviso sale igual.
+      for (const [app, uids] of Object.entries(destinatariosPorApp(tipo, grupos))) {
+        await crearAviso(uids, {
+          tipo: 'solicitud-pendiente',
+          ...textoSolicitudPendiente(tipo, conNombres.contexto),
+          link: '/notificaciones',
+          app,
+          entidad: 'solicitud',
+          entidadId: savedSolicitud._id,
+          excluir: [creadoPor],
+        });
+      }
     });
     res.status(201).json(savedSolicitud);
   } catch (error) {
@@ -1772,6 +1743,9 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
             // El alta guiada manda la fase que abre la temporada: el equipo entra también a la tabla.
             if (dp.faseId) await sumarAFaseInicial({ participacion: nuevaPT, faseId: dp.faseId, zona: dp.zona, session });
           } else if (solicitud.tipo === 'jugador-temporada-crear') {
+            if (Array.isArray(solicitud.datosPropuestos?.jugadorEquipoIds)) {
+              await aplicarLista({ datosPropuestos: solicitud.datosPropuestos, uid: solicitud.creadoPor, session });
+            } else {
             const { jugadorEquipoId, participacionTemporadaId, estado, rol, numeroCamiseta } = solicitud.datosPropuestos || {};
             if (!jugadorEquipoId || !participacionTemporadaId) throw new Error('jugadorEquipoId y participacionTemporadaId requeridos');
             const je = await JugadorEquipo.findById(jugadorEquipoId).select('jugador').session(session);
@@ -1790,6 +1764,7 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
               creadoPor: solicitud.creadoPor,
             });
             await nuevoJT.save({ session });
+            }
           } else if (solicitud.tipo === 'usuario-crear-equipo') {
             const nuevoEquipo = new Equipo({
               ...solicitud.datosPropuestos,
@@ -1942,6 +1917,7 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
             { $set: { estado: 'pendiente', fechaAceptacion: null }, $unset: { aprobadoPor: '' } },
           );
         } catch (ee) { console.error('Error liberando la solicitud tras fallo de transacción:', ee); }
+        if (e instanceof ListaError) return res.status(e.status).json({ message: e.message });
         return res.status(500).json({ message: 'Error al aplicar los cambios de la solicitud', error: e.message });
       } finally {
         session.endSession();
@@ -2011,6 +1987,7 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
           link: '/notificaciones',
           app: appParaSolicitud(tipoResuelto),
           ...await avisoDeInvitacion(solicitud),
+          ...await avisoDeLista(solicitud),
           entidad: 'solicitud',
           entidadId: idSolicitud,
           excluir: [uid],

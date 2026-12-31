@@ -24,6 +24,7 @@ import SetPartido from '../models/Partido/SetPartido.js';
 import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import PlanillaEquipo from '../models/Equipo/PlanillaEquipo.js';
 import Sede from '../models/Sede/Sede.js';
+import { adminsDeLaOrganizacion } from './notificacionService.js';
 import { respondenPrimero } from '../utils/reclamosJugador.js';
 
 function extraerIds(doc, campos = []) {
@@ -147,16 +148,17 @@ export async function obtenerAdminsParaSolicitud(tipo, entidadId, datosPropuesto
       const { jugadorEquipoId, participacionTemporadaId } = datosPropuestos;
       const [je, pt] = await Promise.all([
         jugadorEquipoId ? JugadorEquipo.findById(jugadorEquipoId).populate('equipo', 'administradores creadoPor') : null,
-        participacionTemporadaId ? ParticipacionTemporada.findById(participacionTemporadaId).populate({ path: 'temporada', populate: { path: 'competencia', select: 'administradores creadoPor' } }) : null
+        participacionTemporadaId ? ParticipacionTemporada.findById(participacionTemporadaId).populate('equipo', 'administradores creadoPor').populate({ path: 'temporada', populate: { path: 'competencia', select: 'administradores creadoPor organizacion' } }) : null
       ]);
-      equipo = je?.equipo || pt?.equipo;
+      // La lista completa la manda siempre el equipo: la aprueba sólo la organización.
+      equipo = datosPropuestos.jugadorEquipoIds ? null : je?.equipo || pt?.equipo;
       competencia = pt?.temporada?.competencia;
     } else {
       let jt = null;
       const id = entidadId || datosPropuestos.jugadorTemporadaId;
       if (id) {
         jt = await JugadorTemporada.findById(id)
-          .populate({ path: 'participacionTemporada', populate: { path: 'temporada', populate: { path: 'competencia', select: 'administradores creadoPor' } } })
+          .populate({ path: 'participacionTemporada', populate: { path: 'temporada', populate: { path: 'competencia', select: 'administradores creadoPor organizacion' } } })
           .populate({ path: 'jugadorEquipo', populate: { path: 'equipo', select: 'administradores creadoPor' } });
       }
       if (jt) {
@@ -166,7 +168,9 @@ export async function obtenerAdminsParaSolicitud(tipo, entidadId, datosPropuesto
     }
 
     grupos.equipo = extraerIds(equipo);
-    grupos.competencia = extraerIds(competencia);
+    // Quien administra la organización puede no figurar en la competencia, y también decide.
+    const deLaOrg = competencia?.organizacion ? await adminsDeLaOrganizacion(competencia.organizacion) : [];
+    grupos.competencia = [...new Set([...extraerIds(competencia), ...deLaOrg])];
 
     if (!grupos.equipo.length && !grupos.competencia.length) {
       grupos.global = await getAdminSistemaIds();

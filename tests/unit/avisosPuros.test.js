@@ -4,6 +4,7 @@ import {
   destinatariosUnicos,
   adminsDeEquipo,
   appParaSolicitud,
+  destinatariosPorApp,
   textoEntrenamientoCambiado,
   textoRespuestaEntrenamiento,
   textoSolicitudResuelta,
@@ -54,6 +55,11 @@ describe('avisosPuros', () => {
       expect(appParaSolicitud('usuario-crear-equipo')).toBe('dt');
       expect(appParaSolicitud(undefined)).toBe('dt');
     });
+  });
+
+  it('cada persona recibe un solo aviso, en el panel donde lo resuelve', () => {
+    expect(destinatariosPorApp('jugador-temporada-crear', { competencia: ['a', 'b'], equipo: ['b', 'c'] })).toEqual({ dt: ['b', 'c'], organizaciones: ['a'] });
+    expect(destinatariosPorApp('jugador-claim', { global: ['z'] })).toEqual({ manager: ['z'] });
   });
 
   describe('textos', () => {

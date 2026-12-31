@@ -69,6 +69,10 @@ export function idsReferenciados(solicitud) {
 
 const porId = (docs) => new Map(docs.map((d) => [String(d._id), d]));
 const nombreJugador = (j) => (j ? j.nombre || j.alias || null : null);
+const contratosEnLista = (s) => {
+  const ids = s?.datosPropuestos?.jugadorEquipoIds;
+  return Array.isArray(ids) ? ids.filter(esId) : [];
+};
 const buscar = (Model, ids, campos) =>
   ids.length ? Model.find({ _id: { $in: ids } }).select(campos).lean() : Promise.resolve([]);
 const unicos = (arr) => [...new Set(arr.filter(Boolean).map(String))];
@@ -148,6 +152,10 @@ export async function agregarContexto(solicitudes) {
   const orgMap = porId(orgs);
   const temporadaMap = porId(temporadas);
 
+  // Listas de buena fe completas: los nombres de todos los que se anotan.
+  const contratosDeLista = porId(await JugadorEquipo.find({ _id: { $in: unicos(solicitudes.flatMap(contratosEnLista)) } })
+    .select('jugador').populate('jugador', 'nombre alias').lean());
+
   solicitudes.forEach((s, i) => {
     const r = refs[i];
     const p = partidoMap.get(partidoDe(r));
@@ -179,6 +187,7 @@ export async function agregarContexto(solicitudes) {
       set: set ? { numero: set.numeroSet } : null,
       equipo: equipo ? { id: String(equipo._id), nombre: equipo.nombre } : null,
       jugador: jugador ? { id: String(jugador._id), nombre: nombreJugador(jugador) } : null,
+      jugadores: contratosEnLista(s).map((id) => nombreJugador(contratosDeLista.get(String(id))?.jugador)).filter(Boolean),
       organizacion: org ? { id: String(org._id), nombre: org.nombre } : null,
       temporada: temp ? { id: String(temp._id), nombre: temp.nombre ?? null, competencia: temp.competencia?.nombre ?? null } : null,
       sede: sedeMap.get(r.sede) ? { id: String(r.sede), nombre: sedeMap.get(r.sede).nombre, direccion: sedeMap.get(r.sede).direccion ?? null } : null,

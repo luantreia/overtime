@@ -10,6 +10,8 @@ import JugadorEquipo from '../../models/Jugador/JugadorEquipo.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import mongoose from 'mongoose';
+import { ListaError, listasDelEquipo, mandarLista } from '../../services/listaBuenaFeService.js';
+import { temporadasDeSusEquipos } from '../../services/temporadasDeSusEquipos.js';
 import Equipo from '../../models/Equipo/Equipo.js';
 import Temporada from '../../models/Competencia/Temporada.js';
 import {
@@ -62,6 +64,8 @@ router.get('/temporadas-jugador', async (req, res) => {
         descripcion: temporada.descripcion,
         fechaInicio: temporada.fechaInicio,
         fechaFin: temporada.fechaFin,
+        finalizada: temporada.estado === 'finalizada',
+        enLista: true,
         competencia: {
           id: competencia._id,
           nombre: competencia.nombre,
@@ -77,7 +81,8 @@ router.get('/temporadas-jugador', async (req, res) => {
       };
     }).filter(Boolean); // Remover nulls
 
-    res.json(temporadasFormateadas);
+    const yaListadas = jugadorTemporadas.map((jt) => jt.participacionTemporada?._id).filter(Boolean);
+    res.json([...temporadasFormateadas, ...(await temporadasDeSusEquipos(jugador, yaListadas))]);
   } catch (error) {
     console.error('Error obteniendo temporadas del jugador:', error);
     res.status(500).json({ error: 'Error al obtener temporadas' });
@@ -144,6 +149,51 @@ router.get('/temporadas-jugador', async (req, res) => {
  *         createdAt: "2023-01-15T10:30:00.000Z"
  *         updatedAt: "2023-01-15T10:30:00.000Z"
  */
+
+const conErrores = (accion) => async (req, res) => {
+  try {
+    res.json(await accion(req, { uid: req.user.uid, rol: req.user.rol }));
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ message: error.message });
+    console.error('Error en la lista de buena fe:', error);
+    return res.status(500).json({ message: 'No pudimos guardar la lista. Probá de nuevo.' });
+  }
+};
+
+/**
+ * @swagger
+ * /api/jugador-temporada/listas:
+ *   get:
+ *     summary: Temporadas sin terminar de un equipo, con el estado de su lista de buena fe
+ *     tags: [JugadorTemporada]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: query, name: equipo, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: Lista (vacía si la persona no administra el equipo) }
+ */
+router.get('/listas', verificarToken, cargarRolDesdeBD, conErrores(async (req, quien) => (
+  mongoose.Types.ObjectId.isValid(req.query.equipo) ? listasDelEquipo({ equipoId: String(req.query.equipo), ...quien }) : [])));
+
+/**
+ * @swagger
+ * /api/jugador-temporada/lote:
+ *   post:
+ *     summary: Anota varios jugadores de una vez
+ *     description: Si lo pide quien organiza, quedan anotados. Si lo pide el equipo, queda una sola solicitud para la organización.
+ *     tags: [JugadorTemporada]
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: "{ cantidad, pendiente }" }
+ */
+router.post('/lote', verificarToken, cargarRolDesdeBD, conErrores((req, quien) => {
+  const { participacionTemporada, jugadoresEquipo } = req.body ?? {};
+  const ids = [participacionTemporada, ...(Array.isArray(jugadoresEquipo) ? jugadoresEquipo : [])];
+  if (!ids.every((id) => typeof id === 'string' && mongoose.Types.ObjectId.isValid(id))) {
+    throw new ListaError(400, 'Faltan datos para armar la lista.');
+  }
+  return mandarLista({ participacionId: participacionTemporada, contratoIds: jugadoresEquipo, ...quien });
+}));
 
 // Helper para obtener competencia desde participacionTemporada
 export async function obtenerCompetenciaDesdeParticipacionTemporada(participacionTemporadaId) {
@@ -268,7 +318,10 @@ router.get('/', async (req, res) => {
  *       500:
  *         description: Error del servidor
  */
-router.get('/opciones', verificarToken, cargarRolDesdeBD, async (req, res) => {
+// Quien puede anotar en la lista (equipo u organización de la competencia) puede ver a quién anotar.
+router.get('/opciones', verificarToken, cargarRolDesdeBD,
+  requierePermisoInscripcion((req) => contextoDeParticipacionTemporada(req.query.participacionTemporada)),
+  async (req, res) => {
   try {
     const { participacionTemporada, q } = req.query;
     if (!participacionTemporada || !mongoose.Types.ObjectId.isValid(participacionTemporada)) {
@@ -276,15 +329,11 @@ router.get('/opciones', verificarToken, cargarRolDesdeBD, async (req, res) => {
     }
 
     const pt = await ParticipacionTemporada.findById(participacionTemporada)
-      .populate('equipo', 'creadoPor administradores nombre')
+      .populate('equipo', 'nombre')
       .populate('temporada', 'fechaInicio fechaFin');
     if (!pt) return res.status(404).json({ message: 'ParticipacionTemporada no encontrada' });
 
-    const uid = req.user?.uid;
-    const rol = (req.user?.rol || '').toLowerCase?.();
     const equipo = pt.equipo;
-    const esAdminEquipo = rol === 'admin' || equipo.creadoPor?.toString() === uid || (equipo.administradores || []).map(id => id?.toString?.()).includes(uid);
-    if (!esAdminEquipo) return res.status(403).json({ message: 'No autorizado' });
 
     // Jugadores ya asignados en esta PT
     const asignados = await JugadorTemporada.find({ participacionTemporada }).select('jugadorEquipo').lean();
@@ -486,7 +535,8 @@ router.get('/:id', validarObjectId, async (req, res) => {
  *               $ref: '#/components/schemas/ErrorResponse'
  */
 router.post('/', verificarToken, cargarRolDesdeBD,
-  requierePermisoInscripcion((req) => contextoDeParticipacionTemporada(req.body?.participacionTemporada)),
+  // El equipo no se anota solo: manda su lista con /lote y la aprueba la organización.
+  requierePermisoInscripcion((req) => contextoDeParticipacionTemporada(req.body?.participacionTemporada), { soloCompetencia: true }),
   async (req, res) => {
   try {
 
@@ -608,7 +658,7 @@ router.post('/', verificarToken, cargarRolDesdeBD,
  *               $ref: '#/components/schemas/ErrorResponse'
  */
 router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD,
-  requierePermisoInscripcion((req) => contextoDeJugadorTemporada(req.params.id)),
+  requierePermisoInscripcion((req) => contextoDeJugadorTemporada(req.params.id), { soloCompetencia: true }),
   async (req, res) => {
   try {
     const item = await JugadorTemporada.findById(req.params.id);
@@ -679,7 +729,7 @@ router.put('/:id', validarObjectId, verificarToken, cargarRolDesdeBD,
  *               $ref: '#/components/schemas/ErrorResponse'
  */
 router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD,
-  requierePermisoInscripcion((req) => contextoDeJugadorTemporada(req.params.id)),
+  requierePermisoInscripcion((req) => contextoDeJugadorTemporada(req.params.id), { soloCompetencia: true }),
   async (req, res) => {
   try {
     const item = await JugadorTemporada.findById(req.params.id);

@@ -153,8 +153,51 @@ export function appParaSolicitud(tipo) {
   return t.startsWith('jugador-') || t === 'usuario-solicitar-admin-jugador' ? 'manager' : 'dt';
 }
 
-export function textoSolicitudPendiente(tipo) {
-  return { titulo: 'Solicitud pendiente de aprobación', mensaje: `Hay una solicitud de ${String(tipo).replace(/-/g, ' ')} esperando tu revisión.` };
+/** A quién se le avisa y en qué panel lo resuelve: el equipo en el de DT, la organización en el suyo. */
+export function destinatariosPorApp(tipo, grupos = {}) {
+  const APPS = { equipo: 'dt', competencia: 'organizaciones', organizacion: 'organizaciones', jugador: 'manager' };
+  const porApp = {};
+  const vistos = new Set();
+  for (const grupo of [...Object.keys(APPS).filter((g) => grupos[g]), ...Object.keys(grupos).filter((g) => !APPS[g])]) {
+    const app = APPS[grupo] ?? appParaSolicitud(tipo);
+    for (const uid of grupos[grupo].map(String)) {
+      if (!vistos.has(uid)) (porApp[app] ??= []).push(uid);
+      vistos.add(uid);
+    }
+  }
+  return porApp;
+}
+
+const QUE_PIDEN = {
+  'jugador-equipo-crear': 'Piden sumar un jugador al equipo',
+  'jugador-equipo-editar': 'Piden cambiar un contrato',
+  'jugador-equipo-eliminar': 'Piden dar de baja a un jugador',
+  'participacion-temporada-crear': 'Piden inscribir un equipo',
+  'participacion-temporada-actualizar': 'Piden cambiar una inscripción',
+  'participacion-temporada-eliminar': 'Piden dar de baja la inscripción de un equipo',
+  'jugador-temporada-crear': 'Piden anotar un jugador en la lista',
+  'jugador-temporada-actualizar': 'Piden cambiar la lista de buena fe',
+  'jugador-temporada-eliminar': 'Piden sacar un jugador de la lista',
+  resultadoPartido: 'Proponen un resultado',
+  resultadoSet: 'Proponen un resultado',
+  editarPartidoCompetencia: 'Piden corregir un partido',
+  editarPartidoVideo: 'Proponen un video para un partido',
+  'planilla-equipo-oficializacion': 'Piden hacer oficial una planilla',
+  'usuario-solicitar-admin-equipo': 'Piden administrar un equipo',
+  'usuario-solicitar-admin-organizacion': 'Piden administrar una organización',
+  'sede-reclamar': 'Reclaman una sede',
+};
+
+/** `contexto` es el de contextoSolicitudes: los nombres para saber de quién se trata sin abrirlo. */
+export function textoSolicitudPendiente(tipo, contexto = null) {
+  const { jugador, equipo, organizacion, temporada, partido } = contexto ?? {};
+  const deQuien = [
+    jugador?.nombre, equipo?.nombre, organizacion?.nombre, [temporada?.competencia, temporada?.nombre].filter(Boolean).join(' '), partido?.nombre,
+  ].filter(Boolean).join(' · ');
+  return {
+    titulo: QUE_PIDEN[tipo] ?? (String(tipo).startsWith('estadisticas') ? 'Proponen estadísticas' : 'Hay un pedido para revisar'),
+    mensaje: `${deQuien ? `${deQuien}. ` : ''}Abrilo para aprobarlo o rechazarlo.`.slice(0, 500),
+  };
 }
 
 const deJugador = (nombre) => (nombre ? `el perfil de ${nombre}` : 'un perfil de jugador');

@@ -1,11 +1,26 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import verificarToken from '../middleware/authMiddleware.js';
 import { validarObjectId } from '../middleware/validacionObjectId.js';
+import SolicitudEdicion from '../models/SolicitudEdicion.js';
 import Notificacion, { APPS_NOTIFICACION } from '../models/Notificacion.js';
 import { getPaginationParams } from '../utils/pagination.js';
 import { aPayloadSocket } from '../services/notificacionService.js';
 
 const router = express.Router();
+
+/**
+ * Avisos de «esperan tu respuesta» cuyo pedido ya se resolvió o se borró: no se muestran ni se
+ * cuentan. Se mira al leer porque los pedidos se cierran desde muchos lados.
+ */
+async function pedidosYaResueltos(usuario) {
+  const ids = await Notificacion.distinct('entidadId', { usuario, tipo: 'solicitud-pendiente', entidad: 'solicitud' });
+  if (!ids.length) return {};
+  const abiertos = await SolicitudEdicion.find({ _id: { $in: ids.filter((id) => mongoose.isValidObjectId(id)) }, estado: 'pendiente' }).distinct('_id');
+  const siguen = new Set(abiertos.map(String));
+  const resueltos = ids.filter((id) => !siguen.has(String(id)));
+  return resueltos.length ? { $nor: [{ tipo: 'solicitud-pendiente', entidad: 'solicitud', entidadId: { $in: resueltos } }] } : {};
+}
 
 /** `?app=organizaciones`: sólo los avisos que se abren en esa app. */
 const deLaApp = (req) => (APPS_NOTIFICACION.includes(req.query.app) ? { app: req.query.app } : {});
@@ -57,12 +72,13 @@ router.get('/', verificarToken, async (req, res) => {
   try {
     const { page, limit, skip } = getPaginationParams(req);
     const usuario = req.user.uid;
-    const filtro = { usuario, ...deLaApp(req) };
+    const base = { usuario, ...deLaApp(req), ...await pedidosYaResueltos(usuario) };
+    const filtro = { ...base };
     if (req.query.soloNoLeidas === 'true') filtro.leida = false;
 
     const [total, noLeidas, items] = await Promise.all([
       Notificacion.countDocuments(filtro),
-      Notificacion.countDocuments({ usuario, ...deLaApp(req), leida: false }),
+      Notificacion.countDocuments({ ...base, leida: false }),
       Notificacion.find(filtro).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
     ]);
 
