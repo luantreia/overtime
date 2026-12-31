@@ -960,6 +960,7 @@ router.put(
         'estado',
         'fase',
         'etapa',
+        'jornada',
         'participacionFaseLocal',
         'participacionFaseVisitante',
         'marcadorModificadoManualmente',

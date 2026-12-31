@@ -139,9 +139,11 @@ describe('operar', () => {
     const sede = await M.Sede.create({ nombre: 'Polideportivo', creadoPor: 'cordobes' });
     expect((await editar(p, { fecha: '2027-10-02T15:00:00Z', fechaConfirmada: true, sede: id(sede) })).body.ubicacion).toBe('Polideportivo');
     expect((await editar(p, { marcadorLocal: 3, marcadorVisitante: 1, estado: 'en_juego' })).status).toBe(200);
-    for (const body of [{ fase: id(fases[id(t25)]) }, { nombrePartido: 'Final' }, { competencia: id(cloth) }, { fecha: '2027-10-02', etapa: 'final' }]) {
+    for (const body of [{ fase: id(fases[id(t25)]) }, { nombrePartido: 'Final' }, { jornada: 'Fecha 2' }, { competencia: id(cloth) }, { fecha: '2027-10-02', etapa: 'final' }]) {
       expect((await editar(p, body)).status).toBe(403);
     }
+    // El número de fecha lo pone la dueña.
+    expect((await editar(p, { jornada: 'Fecha 2' }, 'jefa')).body.jornada).toBe('Fecha 2');
     expect((await pedir('delete', `/partidos/${id(p)}`, 'cordobes')).status).toBe(403);
     expect((await pedir('get', `/partidos/${id(p)}/mis-permisos`, 'cordobes')).body).toMatchObject({ canManage: false, canSetResultado: true, canManageLineup: true });
   });
