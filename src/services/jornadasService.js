@@ -18,6 +18,7 @@ import Sede from '../models/Sede/Sede.js';
 import { CUERPO_ARBITRAL, NOMBRE_ROL_PARTIDO, ROLES_ARBITRO } from '../constants/matchPermissions.js';
 import { esSoloDia, textoArbitrajeJornada, textoJornadaEquipo } from '../utils/avisosPuros.js';
 import { claveLugar } from '../utils/lugarPartido.js';
+import { numeroDeFecha } from '../utils/rondas.js';
 import { avisarAsignados, ventanaDeAcceso } from './cuerpoArbitralService.js';
 import { esAdminDeOrganizacion } from './orgPermissionService.js';
 import { competenciasQueReparte } from './arbitrosService.js';
@@ -179,7 +180,7 @@ const POBLAR = [
   { path: 'competencia', select: 'nombre modalidad categoria' }, { path: 'temporada', select: 'nombre' },
   { path: 'fase', select: 'nombre configuracion.arbitraje' }, { path: 'actividad', select: 'nombre' },
 ];
-const CAMPOS = 'fecha fechaConfirmada jornada estado etapa grupo cancha sede ubicacion actividad equipoLocal equipoVisitante competencia temporada fase nombrePartido condicional';
+const CAMPOS = 'fecha fechaConfirmada jornada estado etapa grupo cancha sede ubicacion actividad equipoLocal equipoVisitante competencia temporada fase nombrePartido condicional marcadorLocal marcadorVisitante';
 
 const equipo = (e) => (e ? { _id: id(e), nombre: e.nombre ?? 'Equipo' } : null);
 const sinFecha = (p) => p.fechaConfirmada === false || /a confirmar/i.test(p.jornada ?? '');
@@ -205,12 +206,15 @@ async function presentar(partidos, alcance) {
     _id: id(p),
     fecha: p.fecha,
     estado: p.estado,
+    marcador: [p.marcadorLocal ?? 0, p.marcadorVisitante ?? 0],
     local: equipo(p.equipoLocal),
     visitante: equipo(p.equipoVisitante),
     competencia: { _id: id(p.competencia), nombre: p.competencia?.nombre ?? 'Sin competencia', modalidad: p.competencia?.modalidad ?? null, categoria: p.competencia?.categoria ?? null },
     temporada: p.temporada?.nombre ?? null,
     fase: p.fase ? { _id: id(p.fase), nombre: p.fase.nombre ?? '', conRegla: !!p.fase.configuracion?.arbitraje?.equipos?.length } : null,
     etapa: p.etapa ?? null,
+    /** La «Fecha 2» de su competencia, que no es la jornada. */
+    numeroFecha: numeroDeFecha(p.jornada),
     grupo: p.grupo ?? null,
     cancha: p.cancha ?? null,
     sede: p.sede ? id(p.sede) : null,
@@ -349,13 +353,32 @@ export async function guardarPrograma({ jornadaId, partidos: pedidos, revision, 
     if (pedido) {
       const { sede, ubicacion } = pedido.lugar;
       p.set({ sede, ubicacion, cancha: pedido.cancha, fecha: pedido.fecha, fechaConfirmada: true, actividad: jornada._id, estado: 'programado' });
-      if (/a confirmar/i.test(p.jornada ?? '')) p.jornada = null;
+      if (/a confirmar/i.test(p.jornada ?? '')) p.jornada = p.jornada.replace(/\s*\(?\s*fecha a confirmar\s*\)?/i, '').trim() || null;
     } else {
       p.set({ actividad: null, fechaConfirmada: false, sede: null, cancha: null, ubicacion: '' });
     }
     await guardarPartido(p);
   }
   await ajustarFin(jornadaId);
+}
+
+/**
+ * No se juega (llueve, no hay cancha): suspende lo que falta y avisa en el momento a quienes ya lo
+ * tenían agendado. `reanudar` lo deshace. Lo que ya empezó o se jugó no cambia.
+ */
+export async function suspender({ jornadaId, reanudar = false, user }) {
+  const { alcance } = await traer(jornadaId, user);
+  const [de, a] = reanudar ? ['suspendido', 'programado'] : ['programado', 'suspendido'];
+  const partidos = (await Partido.find({ actividad: jornadaId, estado: de })).filter(alcance.esPropio);
+  if (!partidos.length) throw falla(409, reanudar ? 'No hay partidos suspendidos en esta jornada' : 'No queda ningún partido por suspender');
+  // Si alguien la está editando, que se entere al guardar.
+  await Actividad.updateOne({ _id: jornadaId }, { $inc: { 'programa.revision': 1 } });
+  for (const p of partidos) {
+    p.estado = a;
+    await guardarPartido(p);
+  }
+  const avisados = reanudar ? { equipos: 0, arbitros: 0 } : await avisar({ jornadaId, user });
+  return { partidos: partidos.length, ...avisados };
 }
 
 export async function eliminar({ jornadaId, user }) {

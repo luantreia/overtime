@@ -175,6 +175,32 @@ describe('jornadas', () => {
     expect(await M.Aviso.countDocuments({})).toBe(3);
   });
 
+  it('suspender la jornada frena lo que falta, avisa una vez y se puede reanudar', async () => {
+    const [p1, p2, ajeno] = [await partido(foam, 'A', 'B'), await partido(cloth, 'C', 'D'), await partido(cloth, 'A', 'E')];
+    const j = await nueva();
+    await M.Asignacion.create({ usuarioId: 'ana', rol: 'arbitro', partido: p2._id, creadoPor: 'jefa' });
+    await programar(j, [[p1, 0], [p2, 40], [ajeno, 80]]);
+    await pedir('post', `/jornadas/${j}/avisar`);
+    await hasta(async () => (await M.Aviso.countDocuments({})) === 6);
+    await M.Aviso.deleteMany({});
+    await M.Partido.updateOne({ _id: p1._id }, { estado: 'finalizado', marcadorLocal: 3, marcadorVisitante: 1 });
+
+    // Quien sólo maneja Foam no toca lo de Cloth.
+    expect((await pedir('post', `/jornadas/${j}/suspender`, {}, 'delFoam')).status).toBeGreaterThanOrEqual(400);
+    expect((await pedir('post', `/jornadas/${j}/suspender`)).body).toEqual({ partidos: 2, equipos: 4, arbitros: 1 });
+    expect([(await leer(p1)).estado, (await leer(p2)).estado, (await leer(ajeno)).estado]).toEqual(['finalizado', 'suspendido', 'suspendido']);
+    expect((await hasta(() => M.Aviso.findOne({ usuario: 'ana' }).lean())).mensaje).toContain('No se juega: Equipo C vs Equipo D.');
+    await hasta(async () => (await M.Aviso.countDocuments({})) === 5);
+    const d = (await pedir('get', `/jornadas/${j}`)).body;
+    expect(d.programa.find((p) => p._id === String(p1._id)).marcador).toEqual([3, 1]);
+    expect(d.jornada.sinAvisar).toBe(0);
+    expect((await pedir('post', `/jornadas/${j}/suspender`)).status).toBe(409);
+
+    expect((await pedir('post', `/jornadas/${j}/suspender`, { reanudar: true })).body).toEqual({ partidos: 2, equipos: 0, arbitros: 0 });
+    expect((await leer(p2)).estado).toBe('programado');
+    expect((await pedir('get', `/jornadas/${j}`)).body.jornada.sinAvisar).toBe(2);
+  });
+
   it('suspender un partido suelto avisa a los equipos y a quien arbitra', async () => {
     const p = await partido(foam, 'A', 'B', { fechaConfirmada: true, fecha: INICIO });
     await M.Asignacion.create({ usuarioId: 'ana', rol: 'arbitro', partido: p._id, creadoPor: 'jefa' });

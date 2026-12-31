@@ -2,7 +2,7 @@ import express from 'express';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
-import { asignarPersona, avisar, crear, detalle, editar, eliminar, guardarPrograma, listar, sortearArbitros } from '../../services/jornadasService.js';
+import { asignarPersona, avisar, crear, detalle, editar, eliminar, guardarPrograma, listar, sortearArbitros, suspender } from '../../services/jornadasService.js';
 
 const router = express.Router();
 router.use(verificarToken, cargarRolDesdeBD);
@@ -97,6 +97,14 @@ router.delete('/:id', validarObjectId, con((req) => eliminar({ jornadaId: req.pa
  *     responses:
  *       200: { description: Jornada }
  *       409: { description: Se pisa o el puesto ya está cubierto }
+ * /api/jornadas/{id}/suspender:
+ *   post:
+ *     summary: Suspende los partidos que faltan y avisa. Con `reanudar`, los vuelve a programar
+ *     tags: [Jornadas]
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: Cuántos partidos cambiaron y a cuántos se avisó }
+ *       409: { description: No hay partidos para cambiar }
  * /api/jornadas/{id}/avisar:
  *   post:
  *     summary: Avisa a los equipos y árbitros a los que les cambió algo
@@ -115,6 +123,7 @@ router.put('/:id/persona', validarObjectId, con(async (req) => {
   await asignarPersona({ jornadaId: req.params.id, usuarioId, rol, partidos, user: req.user });
   return verla(req);
 }));
+router.post('/:id/suspender', validarObjectId, con((req) => suspender({ jornadaId: req.params.id, reanudar: req.body?.reanudar === true, user: req.user })));
 router.post('/:id/avisar', validarObjectId, con((req) => avisar({ jornadaId: req.params.id, user: req.user })));
 
 export default router;

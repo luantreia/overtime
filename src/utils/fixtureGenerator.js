@@ -1,4 +1,5 @@
 // utils/fixtureGenerator.js
+import { nombreDeFecha, repartirEnFechas } from './rondas.js';
 
 export const generarRoundRobinPorDivision = (participacionesFase, datosPartidoBase) => {
   const partidos = [];
@@ -19,29 +20,19 @@ export const generarRoundRobinPorDivision = (participacionesFase, datosPartidoBa
   }, {});
 
   for (const [division, equipos] of Object.entries(divisiones)) {
-    for (let i = 0; i < equipos.length - 1; i++) {
-      for (let j = i + 1; j < equipos.length; j++) {
-        const local = equipos[i];
-        const visitante = equipos[j];
-
-        const equipoLocal = participacionEquiposMap[local._id.toString()];
-        const equipoVisitante = participacionEquiposMap[visitante._id.toString()];
-
-        if (!equipoLocal || !equipoVisitante) {
-          // No generamos partidos sin equipos válidos
-          continue;
-        }
-
-        partidos.push({
-          ...datosPartidoBase,
-          participacionFaseLocal: local._id,
-          participacionFaseVisitante: visitante._id,
-          equipoLocal,
-          equipoVisitante,
-          fecha: datosPartidoBase.fecha || new Date(), // asigna fecha, si no está usa hoy
-          division,
-        });
-      }
+    // Sin equipo no hay partido.
+    const conEquipo = equipos.filter((pf) => participacionEquiposMap[pf._id.toString()]);
+    for (const [local, visitante, fecha] of repartirEnFechas(conEquipo)) {
+      partidos.push({
+        ...datosPartidoBase,
+        participacionFaseLocal: local._id,
+        participacionFaseVisitante: visitante._id,
+        equipoLocal: participacionEquiposMap[local._id.toString()],
+        equipoVisitante: participacionEquiposMap[visitante._id.toString()],
+        fecha: datosPartidoBase.fecha || new Date(), // asigna fecha, si no está usa hoy
+        jornada: nombreDeFecha(fecha),
+        division,
+      });
     }
   }
 
