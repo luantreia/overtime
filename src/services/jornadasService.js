@@ -24,6 +24,7 @@ import { esAdminDeOrganizacion } from './orgPermissionService.js';
 import { competenciasQueReparte } from './arbitrosService.js';
 import { sortearFase } from './designacionArbitralService.js';
 import { impedimentoDeJornada } from './impedimentosJornadaService.js';
+import { actividadesEnSedes } from './ocupacionSedeService.js';
 import { adminsDelEquipo, avisarSinBloquear, crear as crearAviso } from './notificacionService.js';
 
 const HORA = 3600000;
@@ -251,10 +252,14 @@ export async function detalle({ jornadaId, user }) {
   const inicio = +jornada.fechaInicio;
   const equipos = [...new Set([...propios, ...pendientes].flatMap((p) => [p.equipoLocal, p.equipoVisitante]).filter(Boolean).map(id))];
   const personas = [...new Set([...programa, ...porJugar].flatMap((p) => p.personas.map((x) => x.usuarioId)))];
-  const delDia = await Partido.find({
-    fecha: { $gt: new Date(inicio - 12 * HORA), $lt: new Date(inicio + 30 * HORA) },
-    fechaConfirmada: { $ne: false }, estado: { $in: ['programado', 'en_juego'] }, actividad: { $ne: jornada._id },
-  }).select(CAMPOS).populate(POBLAR).limit(500).lean();
+  const [desde, hasta] = [new Date(inicio - 12 * HORA), new Date(inicio + 30 * HORA)];
+  const [delDia, actividades] = await Promise.all([
+    Partido.find({
+      fecha: { $gt: desde, $lt: hasta },
+      fechaConfirmada: { $ne: false }, estado: { $in: ['programado', 'en_juego'] }, actividad: { $ne: jornada._id },
+    }).select(CAMPOS).populate(POBLAR).limit(500).lean(),
+    actividadesEnSedes({ sedes: jornada.programa.lugares.map((l) => l.sede).filter(Boolean), organizacionId: id(jornada.organizacion), desde, hasta }),
+  ]);
   const deOtros = (await presentar(delDia.filter((p) => !esSoloDia(p.fecha)), alcance)).filter((p) =>
     (p.sede && jornada.programa.lugares.some((l) => id(l.sede) === p.sede)) || [p.local, p.visitante].some((e) => e && equipos.includes(e._id))
     || p.arbitran.some((e) => equipos.includes(e._id)) || p.personas.some((x) => personas.includes(x.usuarioId)));
@@ -270,6 +275,7 @@ export async function detalle({ jornadaId, user }) {
     porJugar,
     hayMas: pendientes.length === MAX_PENDIENTES,
     ocupado: deOtros,
+    actividades,
   };
 }
 

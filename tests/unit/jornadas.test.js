@@ -24,7 +24,7 @@ beforeAll(async () => {
   const rutas = {
     Org: 'Organizacion', Competencia: 'Competencia/Competencia', Temporada: 'Competencia/Temporada', Fase: 'Competencia/Fase', Equipo: 'Equipo/Equipo', EP: 'Equipo/EquipoPartido',
     PT: 'Equipo/ParticipacionTemporada', PF: 'Equipo/ParticipacionFase', Partido: 'Partido/Partido', Asignacion: 'Partido/AsignacionPartido', Designacion: 'Partido/DesignacionArbitral',
-    Usuario: 'Usuario', Miembro: 'Organizacion/MiembroOrganizacion', Aviso: 'Notificacion', Actividad: 'Actividad/Actividad', Sede: 'Sede/Sede', Convocatoria: 'Equipo/Convocatoria',
+    Usuario: 'Usuario', Miembro: 'Organizacion/MiembroOrganizacion', Aviso: 'Notificacion', Actividad: 'Actividad/Actividad', Semanal: 'Actividad/ActividadRecurrente', Sede: 'Sede/Sede', Convocatoria: 'Equipo/Convocatoria',
   };
   for (const [k, v] of Object.entries(rutas)) M[k] = await cargar(`models/${v}.js`);
   app = express();
@@ -278,5 +278,26 @@ describe('jornadas', () => {
     expect((await pedir('delete', `/jornadas/${j}`)).status).toBe(200);
     expect(await leer(p1)).toMatchObject({ actividad: null, fechaConfirmada: false });
     expect((await pedir('get', `/jornadas/${j}`)).status).toBe(404);
+  });
+
+  it('dice qué actividades ocupan la sede, sin nombrar las ocultas de otros', async () => {
+    const DIAS = ['domingo', 'lunes', 'martes', 'miercoles', 'jueves', 'viernes', 'sabado'];
+    const [hoy, ayer] = [INICIO.getUTCDay(), (INICIO.getUTCDay() + 6) % 7].map((d) => DIAS[d]);
+    const dia = INICIO.toISOString().slice(0, 10); // las 10 en Argentina: el mismo día en UTC
+    const otraOrg = new mongoose.Types.ObjectId();
+    const semanal = (nombre, extra = {}) => M.Semanal.create({ nombre, tipo: 'lod', sede: sede._id, organizacion: otraOrg, diaSemana: hoy, horaInicio: '19:30', horaFin: '21:30', creadoPor: 'x', ...extra });
+    const suelta = (nombre, extra = {}) => M.Actividad.create({ nombre, tipo: 'taller', sede: sede._id, organizacion: otraOrg, fechaInicio: a(60), fechaFin: a(120), creadoPor: 'x', ...extra });
+    const lod = await semanal('LoD');
+    await Promise.all([
+      semanal('Trasnoche', { diaSemana: ayer, horaInicio: '23:00', horaFin: '00:30' }),
+      semanal('Pausada', { activa: false }), semanal('Ese día no', { excepciones: [dia] }), semanal('Terminó', { hasta: '2020-01-01' }),
+      semanal('De un equipo', { equipo: equipos.A._id }), semanal('En otra sede', { sede: new mongoose.Types.ObjectId() }),
+      suelta('Secreta', { visibilidadPublica: false }), suelta('Propia oculta', { visibilidadPublica: false, organizacion: org._id, fechaInicio: a(180), fechaFin: a(240) }),
+      suelta('LoD de esa semana', { origenRecurrente: lod._id }), suelta('Otro mes', { fechaInicio: a(50000), fechaFin: a(50060) }),
+    ]);
+    const { body } = await pedir('get', `/jornadas/${await nueva()}`);
+    expect(body.actividades).toEqual([
+      ['Trasnoche', -660, -570], [null, 60, 120], ['Propia oculta', 180, 240], ['LoD', 570, 690],
+    ].map(([nombre, de, hasta]) => ({ nombre, sede: String(sede._id), fechaInicio: a(de), fechaFin: a(hasta) })));
   });
 });
