@@ -87,6 +87,46 @@ export function textoAsignacionCambiada(partido, fecha) {
   };
 }
 
+const soloHora = (fecha) => new Date(fecha).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Argentina/Buenos_Aires' });
+const elDia = (fecha) => new Date(fecha).toLocaleDateString('es-AR', { weekday: 'short', day: '2-digit', month: '2-digit', timeZone: 'America/Argentina/Buenos_Aires' });
+const cruce = (p) => `${p.equipoLocal?.nombre ?? 'Por definir'} vs ${p.equipoVisitante?.nombre ?? 'Por definir'}`;
+const categoriaDe = (p) => [p.competencia?.modalidad, p.competencia?.categoria].filter(Boolean).join(' ');
+/** «sáb 06/03, en Lamadrid». Con partidos en dos sedes, la sede va en cada partido. */
+const lugaresDe = (ps) => [...new Set(ps.map((p) => p.ubicacion).filter(Boolean))];
+const conLugar = (fecha, ps) => `${elDia(fecha)}${lugaresDe(ps).length === 1 ? `, en ${lugaresDe(ps)[0]}` : ''}`;
+const canchaDe = (p, ps) => [lugaresDe(ps).length > 1 ? p.ubicacion : '', p.cancha].filter(Boolean).join(', ');
+const quedanSinFecha = (ps) => (ps.length ? `Sin fecha por ahora: ${ps.map(cruce).join(', ')}.` : '');
+
+/** Todo lo que le toca a un equipo ese día, en un solo aviso. */
+export function textoJornadaEquipo({ fecha, equipo, juega, arbitra, sacados }) {
+  const todos = [...juega, ...arbitra];
+  const rival = (p) => (String(p.equipoLocal?._id ?? '') === equipo ? p.equipoVisitante : p.equipoLocal)?.nombre ?? 'rival por definir';
+  const partidos = juega.map((p) => `${soloHora(p.fecha)} contra ${rival(p)} (${[categoriaDe(p), canchaDe(p, todos)].filter(Boolean).join(', ')})`);
+  const deArbitros = arbitra.map((p) => `${soloHora(p.fecha)} ${cruce(p)}`);
+  let titulo = 'Cambió la jornada';
+  if (juega.length) titulo = `${juega.length === 1 ? 'Tu equipo juega' : `Tu equipo juega ${juega.length} partidos`} el ${elDia(fecha)}`;
+  else if (arbitra.length) titulo = `Tu equipo arbitra el ${elDia(fecha)}`;
+  return {
+    titulo,
+    mensaje: [
+      partidos.length || deArbitros.length ? `${conLugar(fecha, todos)}.` : '',
+      partidos.length ? `${partidos.join('; ')}.` : '',
+      deArbitros.length ? `Arbitran: ${deArbitros.join('; ')}.` : '',
+      quedanSinFecha(sacados),
+    ].filter(Boolean).join(' ').slice(0, 500),
+  };
+}
+
+export function textoArbitrajeJornada({ fecha, partidos, sacados }) {
+  return {
+    titulo: partidos.length ? `Arbitrás el ${elDia(fecha)}` : 'Cambió una jornada que arbitrabas',
+    mensaje: [
+      partidos.length ? `${conLugar(fecha, partidos)}. ${partidos.map((p) => `${soloHora(p.fecha)} ${cruce(p)}${canchaDe(p, partidos) ? ` (${canchaDe(p, partidos)})` : ''}`).join('; ')}.` : '',
+      quedanSinFecha(sacados),
+    ].filter(Boolean).join(' ').slice(0, 500),
+  };
+}
+
 export function textoDesconvocado(fecha) {
   return { titulo: 'Cambió la convocatoria', mensaje: `Ya no estás convocado para el partido del ${formatoFecha(fecha)}.` };
 }

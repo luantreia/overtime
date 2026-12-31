@@ -8,12 +8,14 @@ import Partido from '../models/Partido/Partido.js';
 import Usuario from '../models/Usuario.js';
 import Jugador from '../models/Jugador/Jugador.js';
 import { CUERPO_ARBITRAL, NOMBRE_ROL_PARTIDO, ROLES_ARBITRO } from '../constants/matchPermissions.js';
+import { margenEntrePartidos } from './margenJornadaService.js';
 import { adminsDelEquipo, avisarSinBloquear, crear } from './notificacionService.js';
+import { enOtraSede, mismaJornada } from '../utils/lugarPartido.js';
 import { esSoloDia, textoAsignado, textoAsignacionCambiada } from '../utils/avisosPuros.js';
 
 const HORA = 3600000;
-// Dos partidos con menos de esta diferencia no los puede dirigir la misma persona.
-const MARGEN_CHOQUE = HORA;
+// Hasta dónde se buscan otros partidos: cubre la jornada con los partidos más largos.
+const VENTANA = 4 * HORA;
 
 /** El acceso dura hasta el fin de ese día en Argentina, o 6 horas si el partido es a la noche. */
 export function ventanaDeAcceso(fecha, ahora = new Date()) {
@@ -84,7 +86,7 @@ export function avisarAsignados({ partido, nuevos, uid }) {
   }
 }
 
-/** Personas que ya tienen otro partido a la misma hora. Informa, no impide: puede ser un error de horario. */
+/** Personas que ya tienen otro partido a la misma hora, o en otra sede de la jornada. Informa, no impide: puede ser un error de horario. */
 export async function choquesDeHorario(partidos) {
   const ids = partidos.map((p) => p._id);
   const propias = await AsignacionPartido.find({ partido: { $in: ids }, estado: 'activa', rol: { $in: Object.keys(CUERPO_ARBITRAL) } }).lean();
@@ -93,10 +95,14 @@ export async function choquesDeHorario(partidos) {
 
   const tiempos = conFecha.map((p) => new Date(p.fecha).getTime());
   const cercanos = await Partido.find({
-    fecha: { $gt: new Date(Math.min(...tiempos) - MARGEN_CHOQUE), $lt: new Date(Math.max(...tiempos) + MARGEN_CHOQUE) },
+    $or: [
+      { fecha: { $gt: new Date(Math.min(...tiempos) - VENTANA), $lt: new Date(Math.max(...tiempos) + VENTANA) } },
+      { actividad: { $in: conFecha.map((p) => p.actividad).filter(Boolean) } },
+    ],
     fechaConfirmada: { $ne: false },
     estado: { $in: ['programado', 'en_juego'] },
-  }).select('nombrePartido fecha').lean();
+  }).select('nombrePartido fecha actividad sede ubicacion').lean();
+  const [alcanza, sePisan] = await Promise.all([margenEntrePartidos(conFecha), margenEntrePartidos(conFecha, { viaje: false })]);
   const partidoDe = new Map(cercanos.map((p) => [String(p._id), p]));
   const todas = await AsignacionPartido.find({
     partido: { $in: cercanos.map((p) => p._id) }, estado: 'activa', usuarioId: { $in: propias.map((a) => a.usuarioId) },
@@ -110,23 +116,28 @@ export async function choquesDeHorario(partidos) {
       if (b.usuarioId !== a.usuarioId || String(b.partido) === String(a.partido)) continue;
       const otro = partidoDe.get(String(b.partido));
       if (esSoloDia(otro.fecha)) continue;
-      if (Math.abs(new Date(otro.fecha) - new Date(mio.fecha)) >= MARGEN_CHOQUE) continue;
-      choques.set([String(a.partido), String(b.partido)].sort().join() + a.usuarioId, { usuarioId: a.usuarioId, partidos: [mio.nombrePartido, otro.nombrePartido] });
+      const falta = Math.abs(new Date(otro.fecha) - new Date(mio.fecha));
+      let texto;
+      if (falta < sePisan(mio, otro)) texto = 'tiene dos partidos que se pisan';
+      else if (falta < alcanza(mio, otro)) texto = 'tiene menos de una hora para llegar de una sede a la otra';
+      else if (mismaJornada(mio, otro) && enOtraSede(mio, otro)) texto = 'tiene que viajar de una sede a la otra';
+      else continue;
+      choques.set([String(a.partido), String(b.partido)].sort().join() + a.usuarioId, { usuarioId: a.usuarioId, texto, partidos: [mio.nombrePartido, otro.nombrePartido] });
     }
   }
   if (!choques.size) return [];
   const usuarios = await Usuario.find({ _id: { $in: [...choques.values()].map((c) => c.usuarioId) } }).select('nombre').lean();
   const nombre = new Map(usuarios.map((u) => [String(u._id), u.nombre]));
-  return [...choques.values()].map((c) => `${nombre.get(c.usuarioId) ?? 'Alguien'} tiene dos partidos a la misma hora: ${c.partidos.map((n) => n || 'un partido sin equipos').join(' y ')}.`);
+  return [...choques.values()].map((c) => `${nombre.get(c.usuarioId) ?? 'Alguien'} ${c.texto}: ${c.partidos.map((n) => n || 'un partido sin equipos').join(' y ')}.`);
 }
 
 /** Cambió la fecha del partido: el acceso se corre con él y se avisa a quienes trabajan. */
-export async function sincronizarAsignaciones(partidoId) {
+export async function sincronizarAsignaciones(partidoId, { avisar = true } = {}) {
   const partido = await Partido.findById(partidoId).select('fecha fechaConfirmada estado nombrePartido').lean();
   if (!partido) return;
   const asignaciones = await AsignacionPartido.find({ partido: partidoId, estado: 'activa', hasta: { $ne: null } }).lean();
   await AsignacionPartido.updateMany({ _id: { $in: asignaciones.map((a) => a._id) } }, { $set: ventanaDeAcceso(partido.fecha) });
-  if (partido.estado !== 'programado' || partido.fechaConfirmada === false) return;
+  if (!avisar || partido.estado !== 'programado' || partido.fechaConfirmada === false) return;
   await crear(asignaciones.map((a) => a.usuarioId), {
     tipo: 'arbitraje-cambiado',
     ...textoAsignacionCambiada(partido.nombrePartido, partido.fecha),

@@ -134,6 +134,7 @@ import estadisticasEquipoPartidoRoutes from './src/routes/Equipos/estadisticasEq
 
 import organizacionesRoutes from './src/routes/organizaciones.js';
 import miembrosOrganizacionRoutes from './src/routes/Organizaciones/miembrosOrganizacion.js';
+import jornadasRoutes from './src/routes/Actividad/jornadas.js';
 import arbitrosRoutes from './src/routes/Partido/arbitros.js';
 import asignacionesPartidoRoutes from './src/routes/Partido/asignacionesPartido.js';
 import afiliacionesRoutes from './src/routes/Organizaciones/afiliaciones.js';
@@ -350,6 +351,7 @@ app.use('/api/organizaciones/miembros', miembrosOrganizacionRoutes);
 app.use('/api/afiliaciones', afiliacionesRoutes);
 app.use('/api/asignaciones-partido', asignacionesPartidoRoutes);
 app.use('/api/arbitros', arbitrosRoutes);
+app.use('/api/jornadas', jornadasRoutes);
 app.use('/api/confirmaciones-resultado', confirmacionesResultadoRoutes);
 app.use('/api/invitaciones-staff', invitacionesStaffRoutes);
 app.use('/api/competencias', competenciasRoutes);

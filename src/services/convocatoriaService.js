@@ -54,11 +54,13 @@ export async function sincronizarConPartido(conv, partido) {
   let aviso = null;
   const doc = await modificarConvocatoria(conv._id, (c) => {
     aviso = null;
-    const seCancelo = ['cancelado', 'suspendido'].includes(partido.estado);
+    // Se quedó sin fecha: ese día no se juega. Al ponerle otra se vuelve a preguntar.
+    const sinFecha = partido.estado === 'programado' && partido.fechaConfirmada === false;
+    const seCancelo = sinFecha || ['cancelado', 'suspendido'].includes(partido.estado);
     if (seCancelo) {
       if (c.estado === 'cerrada') return false;
       c.estado = 'cerrada';
-      aviso = { que: partido.estado };
+      aviso = { que: sinFecha ? 'suspendido' : partido.estado };
       return true;
     }
     if (partido.estado !== 'programado') return false;

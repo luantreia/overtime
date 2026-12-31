@@ -112,7 +112,7 @@ export type MiembroOrganizacionRoles = 'organizador' | 'video_analista' | 'plani
 export type Motivo = 'time_out' | 'revision' | 'otro';
 export type NotasRivalEstilo = 'contraataque' | 'posesion' | 'mixto';
 export type NotificacionApp = 'manager' | 'dt' | 'organizaciones';
-export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'convocatoria-convocado' | 'convocatoria-cambiada' | 'convocatoria-respuesta' | 'convocatoria-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta' | 'arbitraje-asignado' | 'arbitraje-cambiado' | 'arbitraje-equipo' | 'arbitro-postulado' | 'arbitro-resuelto' | 'resultado-confirmar' | 'resultado-resuelto' | 'afiliacion-pedida' | 'afiliacion-resuelta' | 'afiliacion-cortada' | 'equipo-no-participa' | 'anfitriona-pedida' | 'anfitriona-resuelta' | 'anfitriona-terminada' | 'organizacion-oculta';
+export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'convocatoria-convocado' | 'convocatoria-cambiada' | 'convocatoria-respuesta' | 'convocatoria-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta' | 'arbitraje-asignado' | 'arbitraje-cambiado' | 'arbitraje-equipo' | 'arbitro-postulado' | 'arbitro-resuelto' | 'jornada-programada' | 'resultado-confirmar' | 'resultado-resuelto' | 'afiliacion-pedida' | 'afiliacion-resuelta' | 'afiliacion-cortada' | 'equipo-no-participa' | 'anfitriona-pedida' | 'anfitriona-resuelta' | 'anfitriona-terminada' | 'organizacion-oculta';
 export type Origen = 'inscripcion_web' | 'ranked' | 'partido' | 'manual';
 export type Outcome = 'win' | 'loss' | 'draw';
 export type ParticipacionTemporadaEstado = 'activo' | 'baja' | 'expulsado';
@@ -182,6 +182,22 @@ export interface Actividad {
     presenteEn: string | null;
     _id: string;
     }>;
+  programa: {
+    minutosPorPartido: number;
+    lugares?: Array<{
+    sede: Ref<Sede> | null;
+    ubicacion: string;
+    canchas?: Array<string>;
+    }>;
+    revision: number;
+    avisado?: Array<{
+    partido: Ref<Partido>;
+    fecha: string;
+    cancha: string | null;
+    lugar: string;
+    }>;
+    avisadaEn: string | null;
+    } | null;
   creadoPor: string;
   administradores?: Array<string>;
   _id: string;

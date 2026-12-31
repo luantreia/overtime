@@ -129,7 +129,7 @@ export async function responderPostulacion({ organizacionId, miembroId, acepta, 
 // --- La organización ---
 
 /** Competencias cuyos partidos reparte esta persona. */
-async function competenciasQueReparte({ organizacionId, uid, rol }) {
+export async function competenciasQueReparte({ organizacionId, uid, rol }) {
   const todas = await hasOrgPermission({ organizacionId, usuarioId: uid, rolGlobal: rol, permission: 'matches.approve' });
   const ids = await Competencia.find({
     organizacion: organizacionId, ...(todas ? {} : { $or: [{ creadoPor: uid }, { administradores: uid }] }),

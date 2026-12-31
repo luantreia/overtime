@@ -32,6 +32,21 @@ describe('repartirEquipos', () => {
     expect(repartirEquipos({ ...base, yaDesignados }).elegidos[0].equipo).toBe('e');
   });
 
+  it('entre sedes: evita que viajen o se dividan, pero lo usa si no queda otro', () => {
+    const en = (sede, categoria, q) => ({ ...q, sede, categoria });
+    const partido = en('L', 'Masculino', p('x', 'a', 'b', '2027-03-06T18:00:00Z'));
+    const elegir = (equipos, agenda) => repartirEquipos({ partidos: [partido], equipos, regla: REGLA.slice(0, 1), agenda }).elegidos[0]?.equipo;
+    const viaja = en('M', 'Masculino', p('m', 'c', 'z', '2027-03-06T21:00:00Z'));
+    const enEsta = en('L', 'Masculino', p('l', 'd', 'z', '2027-03-06T21:00:00Z'));
+    const suFemenino = (e) => en('M', 'Femenino', p('f', e, 'z', '2027-03-06T18:00:00Z'));
+    expect(elegir(['c', 'd'], [viaja, enEsta])).toBe('d');
+    expect(elegir(['c'], [viaja])).toBe('c');
+    // Juega el femenino en la otra sede a esa hora: la gente del masculino está libre.
+    expect(elegir(['c', 'd'], [suFemenino('c'), enEsta])).toBe('d');
+    expect(elegir(['c'], [suFemenino('c')])).toBe('c');
+    expect(elegir(['c'], [{ ...suFemenino('c'), categoria: 'Mixto' }])).toBeUndefined();
+  });
+
   it('si no alcanzan los equipos, lo dice', () => {
     const partido = p('x', 'a', 'b', '2027-03-06T18:00:00Z');
     const r = repartirEquipos({ partidos: [partido], equipos: ['a', 'b', 'c'], regla: REGLA });

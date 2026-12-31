@@ -10,6 +10,7 @@ import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import Competencia from '../../models/Competencia/Competencia.js';
 import { hasCompetenciaPermission, getCompetenciaIdFromFase, puedeSumarGenteACompetencia } from '../../services/competenciaPermissionService.js';
 import { esAdminDeOrganizacion, getMiembroByUsuarioYOrganizacion } from '../../services/orgPermissionService.js';
+import { impedimentoDeJornada } from '../../services/impedimentosJornadaService.js';
 import { choquesDeHorario, cuerpoPublico, errorDeCuerpo, guardarCuerpo } from '../../services/cuerpoArbitralService.js';
 import { choquesDeEquipos, designacionesDePartidos, errorDeDesignaciones, guardarDesignaciones, sortearFase } from '../../services/designacionArbitralService.js';
 import Fase from '../../models/Competencia/Fase.js';
@@ -19,6 +20,7 @@ import {
   MATCH_MEMBER_ROLE_VALUES,
   MATCH_PERMISSION_VALUES,
   MATCH_ROLE_PERMISSION_PRESETS,
+  CUERPO_ARBITRAL,
 } from '../../constants/matchPermissions.js';
 
 const router = express.Router();
@@ -211,6 +213,11 @@ router.post('/', verificarToken, cargarRolDesdeBD, async (req, res) => {
     });
     if (yaExiste) return res.status(400).json({ error: 'Esa persona ya tiene ese rol acá' });
 
+    if (partido && CUERPO_ARBITRAL[rol]) {
+      const impedimento = await impedimentoDeJornada({ partidos: [partido], personas: [String(destinatarioId)] });
+      if (impedimento) return res.status(409).json({ error: impedimento });
+    }
+
     const asignacion = new AsignacionPartido({
       usuarioId: destinatarioId,
       partido: partido || undefined,
@@ -275,7 +282,7 @@ router.put('/cuerpo', verificarToken, cargarRolDesdeBD, async (req, res) => {
     if (invalido) return res.status(400).json({ error: invalido });
 
     // Todo se valida antes de escribir: o se guarda en todos los partidos o en ninguno.
-    const partidos = await Partido.find({ _id: { $in: ids } }).select('nombrePartido fecha fechaConfirmada estado competencia fase equipoLocal equipoVisitante').lean();
+    const partidos = await Partido.find({ _id: { $in: ids } }).select('nombrePartido fecha fechaConfirmada estado competencia fase actividad sede ubicacion categoria equipoLocal equipoVisitante').lean();
     if (partidos.length !== new Set(ids.map(String)).size) return res.status(404).json({ error: 'Alguno de los partidos ya no existe' });
     const ambitos = new Map();
     for (const p of partidos) {
@@ -300,6 +307,9 @@ router.put('/cuerpo', verificarToken, cargarRolDesdeBD, async (req, res) => {
       const error = await errorDeDesignaciones({ partido, puestos, equipos });
       if (error) return res.status(400).json({ error });
     }
+
+    const impedimento = await impedimentoDeJornada({ partidos: ids, personas });
+    if (impedimento) return res.status(409).json({ error: impedimento });
 
     if (equipos !== undefined) for (const partido of partidos) await guardarDesignaciones({ partido, equipos, uid: req.user.uid });
     await guardarCuerpo({ partidos, puestos, uid: req.user.uid });

@@ -17,17 +17,22 @@ import '../models/Competencia/Competencia.js';
 import '../models/Sede/Sede.js';
 import Usuario from '../models/Usuario.js';
 import { CUERPO_ARBITRAL, NOMBRE_ROL_PARTIDO, ROLES_ARBITRO } from '../constants/matchPermissions.js';
-import { MARGEN_CHOQUE, personasDe, repartirEquipos, seSuperponen } from '../utils/repartoArbitral.js';
+import { personasDe, repartirEquipos, seSuperponen } from '../utils/repartoArbitral.js';
+import { compartenGente, enOtraSede, mismaJornada } from '../utils/lugarPartido.js';
 import { textoDesignado, textoYaNoDesignado } from '../utils/avisosPuros.js';
 import { hasTeamPermission } from './teamPermissionService.js';
 import { plantelVigenteEn } from './plantelService.js';
 import { adminsDelEquipo, avisarSinBloquear, crear } from './notificacionService.js';
+import { impedimentoDeJornada } from './impedimentosJornadaService.js';
+import { margenEntrePartidos } from './margenJornadaService.js';
 import { avisarAsignados, ventanaDeAcceso } from './cuerpoArbitralService.js';
 
+// Hasta dónde se buscan otros partidos al mirar choques: cubre la jornada con los partidos más largos.
+const VENTANA = 4 * 3600000;
 const PERMISO_EQUIPO = 'lineup.manage';
 const ROLES = Object.keys(CUERPO_ARBITRAL);
 const POR_JUGAR = ['programado', 'en_juego'];
-const CAMPOS_AGENDA = 'fecha fechaConfirmada estado equipoLocal equipoVisitante nombrePartido';
+const CAMPOS_AGENDA = 'categoria fecha fechaConfirmada estado equipoLocal equipoVisitante nombrePartido actividad sede ubicacion';
 
 export class DesignacionError extends Error {
   constructor(status, message) {
@@ -120,26 +125,36 @@ async function sacarSobrantes({ partido, equipo, puestos }) {
 
 export const designacionesDePartidos = (partidos) => DesignacionArbitral.find({ partido: { $in: partidos } }).populate('equipo', 'nombre escudo').lean();
 
-/** Equipos designados que juegan ese partido, u otro a la misma hora. Informa, no impide. */
+/** Equipos designados que juegan ese partido, otro a la misma hora o en otra sede. Informa, no impide: pueden mandar a otra gente. */
 export async function choquesDeEquipos(partidos) {
   const designaciones = await designacionesDePartidos(partidos.map((p) => p._id));
   if (!designaciones.length) return [];
   const equipos = designaciones.map((d) => d.equipo?._id).filter(Boolean);
   const tiempos = partidos.map((p) => +new Date(p.fecha));
   const agenda = await Partido.find({
-    $or: [{ equipoLocal: { $in: equipos } }, { equipoVisitante: { $in: equipos } }],
+    $and: [
+      { $or: [{ equipoLocal: { $in: equipos } }, { equipoVisitante: { $in: equipos } }] },
+      { $or: [
+        { fecha: { $gt: new Date(Math.min(...tiempos) - VENTANA), $lt: new Date(Math.max(...tiempos) + VENTANA) } },
+        { actividad: { $in: partidos.map((p) => p.actividad).filter(Boolean) } },
+      ] },
+    ],
     estado: { $in: POR_JUGAR },
-    fecha: { $gt: new Date(Math.min(...tiempos) - MARGEN_CHOQUE), $lt: new Date(Math.max(...tiempos) + MARGEN_CHOQUE) },
   }).select(CAMPOS_AGENDA).lean();
+  const [alcanza, sePisan] = await Promise.all([margenEntrePartidos(partidos), margenEntrePartidos(partidos, { viaje: false })]);
   const avisos = [];
   for (const d of designaciones) {
     if (!d.equipo) continue;
     const id = String(d.equipo._id);
     const partido = partidos.find((p) => String(p._id) === String(d.partido));
-    if (juegan(partido).includes(id)) avisos.push({ partido: String(d.partido), texto: `${d.equipo.nombre} juega el partido que tiene que arbitrar.` });
-    else if (agenda.some((p) => String(p._id) !== String(partido._id) && juegan(p).includes(id) && seSuperponen(p, partido))) {
-      avisos.push({ partido: String(d.partido), texto: `${d.equipo.nombre} juega otro partido a la hora en que tiene que arbitrar.` });
-    }
+    const suyos = agenda.filter((p) => String(p._id) !== String(partido._id) && juegan(p).includes(id));
+    const mismaGente = suyos.filter((p) => compartenGente(p, partido));
+    const avisar = (texto) => avisos.push({ partido: String(d.partido), texto: `${d.equipo.nombre} ${texto}` });
+    if (juegan(partido).includes(id)) avisar('juega el partido que tiene que arbitrar.');
+    else if (mismaGente.some((p) => seSuperponen(p, partido, sePisan(p, partido)))) avisar('juega a la misma hora que tiene que arbitrar: va a necesitar otra gente.');
+    else if (suyos.some((p) => seSuperponen(p, partido, sePisan(p, partido)))) avisar('juega con otra categoría a la misma hora que tiene que arbitrar.');
+    else if (mismaGente.some((p) => seSuperponen(p, partido, alcanza(p, partido)))) avisar('tiene menos de una hora para llegar de la sede donde juega a la que arbitra.');
+    else if (mismaGente.some((p) => mismaJornada(p, partido) && enOtraSede(p, partido))) avisar('juega en una sede y arbitra en la otra.');
   }
   return avisos;
 }
@@ -147,9 +162,9 @@ export async function choquesDeEquipos(partidos) {
 /**
  * Sortea qué equipos arbitran los partidos que faltan jugar de una fase, según su reglamento.
  * No toca lo designado a mano ni los partidos donde un equipo ya puso gente. Sin `rehacer`, tampoco
- * lo que salió de un sorteo anterior.
+ * lo que salió de un sorteo anterior. Con `partidos`, sólo mira ésos (los de una jornada).
  */
-export async function sortearFase({ faseId, uid, rehacer = false }) {
+export async function sortearFase({ faseId, uid, rehacer = false, partidos = null }) {
   const fase = await Fase.findById(faseId).select('nombre configuracion.arbitraje').lean();
   if (!fase) throw new DesignacionError(404, 'Fase no encontrada');
   const regla = fase.configuracion?.arbitraje?.equipos ?? [];
@@ -157,7 +172,7 @@ export async function sortearFase({ faseId, uid, rehacer = false }) {
 
   const participaciones = await ParticipacionFase.find({ fase: faseId }).populate('participacionTemporada', 'equipo').lean();
   const equipos = [...new Set(participaciones.map((p) => p.participacionTemporada?.equipo).filter(Boolean).map(String))];
-  const todos = await Partido.find({ fase: faseId, estado: 'programado' }).select(CAMPOS_AGENDA).lean();
+  const todos = await Partido.find({ fase: faseId, estado: 'programado', ...(partidos ? { _id: { $in: partidos } } : {}) }).select(CAMPOS_AGENDA).lean();
   const ids = todos.map((p) => p._id);
   const [previas, asignadas] = await Promise.all([
     DesignacionArbitral.find({ partido: { $in: ids } }).lean(),
@@ -184,7 +199,7 @@ export async function sortearFase({ faseId, uid, rehacer = false }) {
     .filter((d) => d.partido && !pisa.has(String(d.partido._id)))
     // Lo de otra fase ocupa el horario, pero no cuenta para repartir parejo en ésta.
     .map((d) => ({ equipo: d.equipo, partido: d.partido, personas: String(d.partido.fase) === String(faseId) ? personasDe(d.puestos) : 0 }));
-  const { elegidos, sinCubrir } = repartirEquipos({ partidos: aCubrir, equipos, regla, agenda, yaDesignados });
+  const { elegidos, sinCubrir } = repartirEquipos({ partidos: aCubrir, equipos, regla, agenda, yaDesignados, margen: await margenEntrePartidos(aCubrir) });
 
   await DesignacionArbitral.deleteMany({ partido: { $in: aCubrir.map((p) => p._id) } });
   if (elegidos.length) {
@@ -232,7 +247,7 @@ const partidoVisible = (p) => ({
   local: p.equipoLocal?.nombre ?? null, visitante: p.equipoVisitante?.nombre ?? null,
   competencia: p.competencia?.nombre ?? null, sede: p.sede?.nombre ?? p.ubicacion ?? null, cancha: p.cancha ?? null,
 });
-export const CAMPOS_VISIBLES = 'fecha fechaConfirmada estado equipoLocal equipoVisitante competencia sede ubicacion cancha fase';
+export const CAMPOS_VISIBLES = 'categoria fecha fechaConfirmada estado equipoLocal equipoVisitante competencia sede ubicacion cancha fase actividad';
 export const POBLAR_VISIBLES = [
   { path: 'equipoLocal', select: 'nombre' }, { path: 'equipoVisitante', select: 'nombre' },
   { path: 'competencia', select: 'nombre' }, { path: 'sede', select: 'nombre' },
@@ -322,6 +337,8 @@ export async function elegirPersonas({ id, personas, uid, rol: rolGlobal }) {
   for (const rol of new Set(pedidas.map((p) => p.rol))) {
     if (pedidas.filter((p) => p.rol === rol).length > (d.puestos.find((p) => p.rol === rol)?.cantidad ?? 0)) throw new DesignacionError(400, 'Hay más personas que lugares en un puesto');
   }
+  const impedimento = await impedimentoDeJornada({ partidos: [d.partido], personas: [...new Set(pedidas.map((p) => p.usuarioId))], sinContar: suyas.map((a) => a._id) });
+  if (impedimento) throw new DesignacionError(409, impedimento);
   const clave = (a) => `${a.rol}:${a.usuarioId}`;
   const estaban = new Set(suyas.map(clave));
   const quedan = new Set(pedidas.map(clave));
@@ -344,6 +361,8 @@ export async function anotarse({ id, rol, uid }) {
   const lleno = new DesignacionError(409, 'Ese lugar ya lo tomó otra persona');
   const enElPartido = await AsignacionPartido.find({ partido: d.partido, estado: 'activa', rol: { $in: ROLES } }).lean();
   if (ocupado(enElPartido, { rol, usuarioId: uid })) throw new DesignacionError(409, 'Ya tenés un puesto en ese partido');
+  const impedimento = await impedimentoDeJornada({ partidos: [d.partido], personas: [uid] });
+  if (impedimento) throw new DesignacionError(409, impedimento);
   const delPuesto = { partido: d.partido, equipo: d.equipo, rol, estado: 'activa' };
   if (await AsignacionPartido.countDocuments(delPuesto) >= cantidad) throw lleno;
   const mia = await AsignacionPartido.create({ usuarioId: uid, rol, partido: d.partido, equipo: d.equipo, creadoPor: uid, ...ventanaDeAcceso(partido.fecha) });

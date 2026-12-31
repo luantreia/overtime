@@ -144,7 +144,7 @@ describe('equipos designados', () => {
     const p = await partido('C', 'D');
     await partido('A', 'E', { fecha: new Date(+p.fecha + HORA / 2) });
     const { body } = await cuerpo(p, [], [['A', PONE_A]]);
-    expect(body.avisos).toEqual(['Equipo A juega otro partido a la hora en que tiene que arbitrar.']);
+    expect(body.avisos).toEqual(['Equipo A juega a la misma hora que tiene que arbitrar: va a necesitar otra gente.']);
   });
 
   it('un jugador se anota solo, hasta que se llena, y se puede bajar', async () => {

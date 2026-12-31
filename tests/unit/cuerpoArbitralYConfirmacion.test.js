@@ -95,7 +95,7 @@ describe('cuerpo arbitral', () => {
     await guardar([a], [{ rol: 'arbitro', usuarioId: 'ana' }]);
     const r = await guardar([b], [{ rol: 'arbitro', usuarioId: 'ana' }]);
     expect(r.body.avisos).toHaveLength(1);
-    expect(r.body.avisos[0]).toContain('ANA tiene dos partidos a la misma hora');
+    expect(r.body.avisos[0]).toContain('ANA tiene dos partidos que se pisan');
     expect(await cuerpo(b)).toEqual(['arbitro:ana']);
   });
 

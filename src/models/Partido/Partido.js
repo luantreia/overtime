@@ -348,7 +348,7 @@ PartidoSchema.pre('save', function (next) {
 });
 
 // La convocatoria de cada equipo sigue al partido: si cambia de día, vuelve a preguntar.
-const CAMPOS_CONVOCATORIA = ['fecha', 'estado', 'sede', 'cancha', 'ubicacion'];
+const CAMPOS_CONVOCATORIA = ['fecha', 'fechaConfirmada', 'estado', 'sede', 'cancha', 'ubicacion'];
 const avisarConvocatorias = (id) =>
   import('../../services/convocatoriaService.js')
     .then((s) => s.sincronizarPartido(id))
@@ -371,8 +371,9 @@ PartidoSchema.pre('save', function (next) {
 });
 PartidoSchema.post('save', function () {
   const id = this._id;
+  const avisar = !this.$locals.avisoArbitralAparte;
   if (this.$locals.cambiaFecha) {
-    enSegundoPlano(async () => (await import('../../services/cuerpoArbitralService.js')).sincronizarAsignaciones(id), 'actualizar el cuerpo arbitral');
+    enSegundoPlano(async () => (await import('../../services/cuerpoArbitralService.js')).sincronizarAsignaciones(id, { avisar }), 'actualizar el cuerpo arbitral');
   }
   if (this.$locals.tocaResultado && this.estado === 'finalizado') {
     enSegundoPlano(async () => (await import('../../services/confirmacionResultadoService.js')).abrirConfirmacion(id), 'pedir la confirmación del resultado');

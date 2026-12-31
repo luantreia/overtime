@@ -1,6 +1,28 @@
 import mongoose from 'mongoose';
 const { Schema, model } = mongoose;
 
+/** Sólo de las jornadas: cómo se reparte el día y qué se avisó (services/jornadasService.js). */
+const programaSchema = new Schema({
+  /** Cada cuánto arranca un partido en la misma cancha. */
+  minutosPorPartido: { type: Number, min: 5, max: 240, default: 40 },
+  /** Las sedes que se usan a la vez y qué canchas de cada una. Sin canchas: una sola, sin nombre. */
+  lugares: [new Schema({
+    sede: { type: Schema.Types.ObjectId, ref: 'Sede', default: null },
+    ubicacion: { type: String, trim: true, default: '' },
+    canchas: [{ type: String, trim: true }],
+  }, { _id: false })],
+  /** Sube con cada cambio, para que dos personas no se pisen. */
+  revision: { type: Number, default: 0 },
+  /** Lo que ya saben los equipos. */
+  avisado: [new Schema({
+    partido: { type: Schema.Types.ObjectId, ref: 'Partido', required: true },
+    fecha: { type: Date, required: true },
+    cancha: { type: String, default: null },
+    lugar: { type: String, default: '' },
+  }, { _id: false })],
+  avisadaEn: { type: Date, default: null },
+}, { _id: false });
+
 const actividadSchema = new Schema({
   nombre: { type: String, required: true, trim: true },
   tipo: {
@@ -43,6 +65,8 @@ const actividadSchema = new Schema({
     inscritoEn: { type: Date, default: null },
     presenteEn: { type: Date, default: null },
   }],
+
+  programa: { type: programaSchema, default: null },
 
   creadoPor: { type: String, ref: 'Usuario', required: true },
   administradores: [{ type: String, ref: 'Usuario' }],

@@ -26,6 +26,7 @@ export const TIPOS_NOTIFICACION = [
   'arbitraje-equipo',
   'arbitro-postulado',
   'arbitro-resuelto',
+  'jornada-programada',
   'resultado-confirmar',
   'resultado-resuelto',
   'afiliacion-pedida',
