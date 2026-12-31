@@ -194,11 +194,14 @@ describe('jornadas', () => {
     const d = (await pedir('get', `/jornadas/${j}`)).body;
     expect(d.programa.find((p) => p._id === String(p1._id)).marcador).toEqual([3, 1]);
     expect(d.jornada.sinAvisar).toBe(0);
+    const enLista = async () => (await pedir('get', `/jornadas?organizacion=${org._id}`)).body.jornadas[0];
+    expect(await enLista()).toMatchObject({ partidos: 3, enPie: 1, sinAvisar: 0 });
     expect((await pedir('post', `/jornadas/${j}/suspender`)).status).toBe(409);
 
     expect((await pedir('post', `/jornadas/${j}/suspender`, { reanudar: true })).body).toEqual({ partidos: 2, equipos: 0, arbitros: 0 });
     expect((await leer(p2)).estado).toBe('programado');
     expect((await pedir('get', `/jornadas/${j}`)).body.jornada.sinAvisar).toBe(2);
+    expect(await enLista()).toMatchObject({ enPie: 3, sinAvisar: 2 });
   });
 
   it('suspender un partido suelto avisa a los equipos y a quien arbitra', async () => {

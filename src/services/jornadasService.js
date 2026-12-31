@@ -276,11 +276,13 @@ export async function detalle({ jornadaId, user }) {
 export async function listar({ organizacionId, user }) {
   const alcance = await alcanceDe({ organizacionId, user });
   const [jornadas, pendientes] = await Promise.all([
-    Actividad.find({ organizacion: organizacionId, tipo: 'jornada' }).select('nombre fechaInicio fechaFin sede ubicacion').populate('sede', 'nombre').sort({ fechaInicio: -1 }).limit(100).lean(),
+    Actividad.find({ organizacion: organizacionId, tipo: 'jornada' }).select('nombre fechaInicio fechaFin sede ubicacion programa.avisado').populate('sede', 'nombre').sort({ fechaInicio: -1 }).limit(100).lean(),
     Partido.find(await sinJugar(alcance)).select('fecha fechaConfirmada jornada estado').lean(),
   ]);
   const partidos = await Partido.find({ actividad: { $in: jornadas.map((j) => j._id) } }).select('actividad estado competencia').populate('competencia', 'nombre modalidad categoria').lean();
   const conPrincipal = new Set((await AsignacionPartido.find({ partido: { $in: partidos.map((p) => p._id) }, estado: 'activa', rol: 'arbitro' }).distinct('partido')).map(String));
+  // Sólo cuentan las que no pasaron: cambiosSinAvisar no consulta nada por las demás.
+  const sinAvisar = new Map(await Promise.all(jornadas.map(async (j) => [id(j), j.programa ? (await cambiosSinAvisar(j)).cantidad : 0])));
   const cuenta = (m) => pendientes.filter((p) => motivoDe(p) === m).length;
   return {
     sinFecha: cuenta('sin_fecha'),
@@ -295,6 +297,8 @@ export async function listar({ organizacionId, user }) {
       return {
         _id: id(j), nombre: j.nombre, fechaInicio: j.fechaInicio, fechaFin: j.fechaFin, lugar: j.sede?.nombre ?? j.ubicacion ?? '',
         partidos: suyos.length,
+        enPie: suyos.filter((p) => !['suspendido', 'cancelado'].includes(p.estado)).length,
+        sinAvisar: sinAvisar.get(id(j)),
         jugados: suyos.filter((p) => p.estado === 'finalizado').length,
         sinPrincipal: suyos.filter((p) => p.estado === 'programado' && !conPrincipal.has(id(p))).length,
         categorias: [...categorias].map(([nombre, cantidad]) => ({ nombre, cantidad })),
@@ -459,7 +463,7 @@ export async function sortearArbitros({ jornadaId, rehacer, user }) {
 async function cambiosSinAvisar(jornada) {
   if (+jornada.fechaFin < Date.now()) return { cantidad: 0, hoy: [], nuevos: [], sacados: [] };
   const hoy = await Partido.find({ actividad: jornada._id, estado: 'programado' }).select(CAMPOS).populate(POBLAR).sort({ fecha: 1 }).lean();
-  const antes = new Map(jornada.programa.avisado.map((a) => [id(a.partido), a]));
+  const antes = new Map((jornada.programa.avisado ?? []).map((a) => [id(a.partido), a]));
   const nuevos = hoy.filter((p) => {
     const a = antes.get(id(p));
     return !a || +a.fecha !== +p.fecha || (a.cancha ?? null) !== (p.cancha ?? null) || a.lugar !== (p.ubicacion ?? '');
