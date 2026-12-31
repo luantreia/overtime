@@ -3,17 +3,17 @@
 // El cuerpo arbitral de un partido: quién ocupa cada puesto. Son asignaciones comunes
 // (AsignacionPartido), así que además le abren el partido a esa persona en Overtime Partido.
 import AsignacionPartido from '../models/Partido/AsignacionPartido.js';
+import DesignacionArbitral from '../models/Partido/DesignacionArbitral.js';
 import Partido from '../models/Partido/Partido.js';
 import Usuario from '../models/Usuario.js';
 import Jugador from '../models/Jugador/Jugador.js';
-import { CUERPO_ARBITRAL, NOMBRE_ROL_PARTIDO } from '../constants/matchPermissions.js';
-import { avisarSinBloquear, crear } from './notificacionService.js';
+import { CUERPO_ARBITRAL, NOMBRE_ROL_PARTIDO, ROLES_ARBITRO } from '../constants/matchPermissions.js';
+import { adminsDelEquipo, avisarSinBloquear, crear } from './notificacionService.js';
 import { esSoloDia, textoAsignado, textoAsignacionCambiada } from '../utils/avisosPuros.js';
 
 const HORA = 3600000;
 // Dos partidos con menos de esta diferencia no los puede dirigir la misma persona.
 const MARGEN_CHOQUE = HORA;
-const ROLES_ARBITRO = ['arbitro', 'arbitro_segundo', 'arbitro_linea'];
 
 /** El acceso dura hasta el fin de ese día en Argentina, o 6 horas si el partido es a la noche. */
 export function ventanaDeAcceso(fecha, ahora = new Date()) {
@@ -46,12 +46,12 @@ export function errorDeCuerpo(puestos) {
 
 /**
  * Deja el cuerpo arbitral de estos partidos tal como viene en `puestos`. Sólo toca lo que cambia, y
- * no toca otros roles (mesa, transmisión, veedor). Avisa a quien se suma.
+ * no toca otros roles (transmisión, veedor) ni a quienes puso un equipo designado. Avisa a quien se suma.
  */
 export async function guardarCuerpo({ partidos, puestos, uid }) {
   const roles = Object.keys(CUERPO_ARBITRAL);
   for (const partido of partidos) {
-    const actuales = await AsignacionPartido.find({ partido: partido._id, rol: { $in: roles }, estado: 'activa' });
+    const actuales = await AsignacionPartido.find({ partido: partido._id, rol: { $in: roles }, estado: 'activa', equipo: null });
     const clave = (a) => `${a.rol}:${a.usuarioId}`;
     const pedidos = new Map(puestos.map((p) => [clave(p), p]));
     const sobran = actuales.filter((a) => !pedidos.has(clave(a)));
@@ -65,18 +65,22 @@ export async function guardarCuerpo({ partidos, puestos, uid }) {
     }
     if (sobran.length) await AsignacionPartido.deleteMany({ _id: { $in: sobran.map((a) => a._id) } });
 
-    if (partido.estado !== 'programado') continue;
-    for (const { rol, usuarioId } of nuevos) {
-      avisarSinBloquear(() => crear([usuarioId], {
-        tipo: 'arbitraje-asignado',
-        ...textoAsignado(NOMBRE_ROL_PARTIDO[rol], partido.nombrePartido, partido.fechaConfirmada === false ? null : partido.fecha),
-        link: '/perfil',
-        app: 'manager',
-        entidad: 'partido',
-        entidadId: partido._id,
-        excluir: [uid],
-      }));
-    }
+    avisarAsignados({ partido, nuevos, uid });
+  }
+}
+
+export function avisarAsignados({ partido, nuevos, uid }) {
+  if (partido.estado !== 'programado') return;
+  for (const { rol, usuarioId } of nuevos) {
+    avisarSinBloquear(() => crear([usuarioId], {
+      tipo: 'arbitraje-asignado',
+      ...textoAsignado(NOMBRE_ROL_PARTIDO[rol], partido.nombrePartido, partido.fechaConfirmada === false ? null : partido.fecha),
+      link: '/arbitros',
+      app: 'manager',
+      entidad: 'partido',
+      entidadId: partido._id,
+      excluir: [uid],
+    }));
   }
 }
 
@@ -121,17 +125,27 @@ export async function sincronizarAsignaciones(partidoId) {
   const partido = await Partido.findById(partidoId).select('fecha fechaConfirmada estado nombrePartido').lean();
   if (!partido) return;
   const asignaciones = await AsignacionPartido.find({ partido: partidoId, estado: 'activa', hasta: { $ne: null } }).lean();
-  if (!asignaciones.length) return;
   await AsignacionPartido.updateMany({ _id: { $in: asignaciones.map((a) => a._id) } }, { $set: ventanaDeAcceso(partido.fecha) });
   if (partido.estado !== 'programado' || partido.fechaConfirmada === false) return;
   await crear(asignaciones.map((a) => a.usuarioId), {
     tipo: 'arbitraje-cambiado',
     ...textoAsignacionCambiada(partido.nombrePartido, partido.fecha),
-    link: '/perfil',
+    link: '/arbitros',
     app: 'manager',
     entidad: 'partido',
     entidadId: partidoId,
   });
+  for (const equipo of await DesignacionArbitral.find({ partido: partidoId }).distinct('equipo')) {
+    await crear(await adminsDelEquipo(equipo, 'lineup.manage'), {
+      tipo: 'arbitraje-equipo',
+      ...textoAsignacionCambiada(partido.nombrePartido, partido.fecha),
+      titulo: 'Cambió un partido que arbitra tu equipo',
+      link: '/competencias?ver=arbitraje',
+      app: 'dt',
+      entidad: 'partido',
+      entidadId: partidoId,
+    });
+  }
 }
 
 /** Para la ficha pública: puesto, nombre y, si reclamó su ficha de jugador, cuál es. Nada de la cuenta. */

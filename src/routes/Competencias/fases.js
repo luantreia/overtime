@@ -9,6 +9,7 @@ import ParticipacionFase from '../../models/Equipo/ParticipacionFase.js';
 import Partido from '../../models/Partido/Partido.js';
 import { generarRoundRobinPorDivision } from '../../utils/fixtureGenerator.js';
 import { crearFixtureUnaVez } from '../../services/fixtureService.js';
+import { sortearFase } from '../../services/designacionArbitralService.js';
 import { recordarClasificados } from '../../services/clasificacionService.js';
 import { descoronarPorTabla } from '../../services/campeonService.js';
 import { StandingsService } from '../../services/StandingsService.js';
@@ -137,9 +138,15 @@ router.post(
         fase, competencia, temporadaId: fase.temporada._id, uid: req.user.uid, fecha: fase.temporada.fechaInicio || undefined,
       });
 
+      // El fixture ya quedó: si el sorteo falla se puede repetir desde la fase.
+      const arbitraje = fase.configuracion?.arbitraje?.sortearConFixture && fase.configuracion.arbitraje.equipos.length
+        ? await sortearFase({ faseId, uid: req.user.uid }).catch((e) => { console.error('No se pudieron sortear los equipos árbitros:', e); return null; })
+        : null;
+
       res.status(201).json({
         mensaje: 'Fixture generado con éxito',
         cantidad,
+        arbitraje,
       });
     } catch (error) {
       if (error.status) {

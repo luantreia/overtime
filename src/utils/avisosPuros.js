@@ -69,6 +69,17 @@ export function textoAsignado(puesto, partido, fecha) {
   };
 }
 
+export function textoDesignado(puestos, partido, fecha) {
+  return {
+    titulo: 'A tu equipo le toca arbitrar un partido',
+    mensaje: `${partido || 'Partido con equipos por definir'}. ${fecha ? formatoPartido(fecha) : 'Fecha a confirmar'}. Ponen: ${puestos}.`.slice(0, 500),
+  };
+}
+
+export function textoYaNoDesignado(partido) {
+  return { titulo: 'Tu equipo ya no tiene que arbitrar', mensaje: `${partido || 'Partido con equipos por definir'}. Lo cambió la organización.`.slice(0, 500) };
+}
+
 export function textoAsignacionCambiada(partido, fecha) {
   return {
     titulo: 'Cambió un partido que tenés asignado',

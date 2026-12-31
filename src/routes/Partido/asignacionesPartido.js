@@ -11,6 +11,7 @@ import Competencia from '../../models/Competencia/Competencia.js';
 import { hasCompetenciaPermission, getCompetenciaIdFromFase, puedeSumarGenteACompetencia } from '../../services/competenciaPermissionService.js';
 import { esAdminDeOrganizacion, getMiembroByUsuarioYOrganizacion } from '../../services/orgPermissionService.js';
 import { choquesDeHorario, cuerpoPublico, errorDeCuerpo, guardarCuerpo } from '../../services/cuerpoArbitralService.js';
+import { choquesDeEquipos, designacionesDePartidos, errorDeDesignaciones, guardarDesignaciones, sortearFase } from '../../services/designacionArbitralService.js';
 import Fase from '../../models/Competencia/Fase.js';
 import { PERMISOS_ANFITRIONA, anfitrionasQueOperan, operaTemporada, temporadaDePartido } from '../../services/anfitrionaService.js';
 import { getAsignacionesVigentes } from '../../services/matchPermissionService.js';
@@ -265,7 +266,8 @@ router.get('/publico/:id', validarObjectId, async (req, res) => {
  */
 router.put('/cuerpo', verificarToken, cargarRolDesdeBD, async (req, res) => {
   try {
-    const { partidos: ids, puestos } = req.body ?? {};
+    // `equipos` (los designados y qué pone cada uno) es opcional: sin él quedan los que había.
+    const { partidos: ids, puestos, equipos } = req.body ?? {};
     if (!Array.isArray(ids) || !ids.length || ids.length > 60 || !ids.every((id) => mongoose.isValidObjectId(id))) {
       return res.status(400).json({ error: 'Indicá los partidos' });
     }
@@ -273,7 +275,7 @@ router.put('/cuerpo', verificarToken, cargarRolDesdeBD, async (req, res) => {
     if (invalido) return res.status(400).json({ error: invalido });
 
     // Todo se valida antes de escribir: o se guarda en todos los partidos o en ninguno.
-    const partidos = await Partido.find({ _id: { $in: ids } }).select('nombrePartido fecha fechaConfirmada estado competencia fase').lean();
+    const partidos = await Partido.find({ _id: { $in: ids } }).select('nombrePartido fecha fechaConfirmada estado competencia fase equipoLocal equipoVisitante').lean();
     if (partidos.length !== new Set(ids.map(String)).size) return res.status(404).json({ error: 'Alguno de los partidos ya no existe' });
     const ambitos = new Map();
     for (const p of partidos) {
@@ -294,8 +296,15 @@ router.put('/cuerpo', verificarToken, cargarRolDesdeBD, async (req, res) => {
       }
     }
 
+    for (const partido of partidos) {
+      const error = await errorDeDesignaciones({ partido, puestos, equipos });
+      if (error) return res.status(400).json({ error });
+    }
+
+    if (equipos !== undefined) for (const partido of partidos) await guardarDesignaciones({ partido, equipos, uid: req.user.uid });
     await guardarCuerpo({ partidos, puestos, uid: req.user.uid });
-    return res.json({ ok: true, avisos: await choquesDeHorario(partidos) });
+    const deEquipos = (await choquesDeEquipos(partidos)).map((c) => c.texto);
+    return res.json({ ok: true, avisos: [...await choquesDeHorario(partidos), ...new Set(deEquipos)] });
   } catch (error) {
     console.error('Error al guardar el cuerpo arbitral:', error);
     return res.status(500).json({ error: 'No pudimos guardar el cuerpo arbitral' });
@@ -364,6 +373,55 @@ router.delete('/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (
   } catch (error) {
     console.error('Error al revocar asignación:', error);
     res.status(500).json({ error: 'Error al revocar la asignación' });
+  }
+});
+
+/**
+ * @swagger
+ * /api/asignaciones-partido/designaciones/{id}:
+ *   get:
+ *     summary: Equipos designados para arbitrar un partido
+ *     tags: [AsignacionPartido]
+ *     security:
+ *       - bearerAuth: []
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: Equipo y qué puestos pone cada uno }
+ */
+router.get('/designaciones/:id', validarObjectId, verificarToken, cargarRolDesdeBD, async (req, res) => {
+  try {
+    const permiso = await puedeAsignar(req, { partidoId: req.params.id });
+    if (!permiso.ok) return res.status(permiso.status).json({ error: permiso.motivo });
+    return res.json(await designacionesDePartidos([req.params.id]));
+  } catch (error) {
+    console.error('Error al listar designaciones:', error);
+    return res.status(500).json({ error: 'No pudimos cargar los equipos designados' });
+  }
+});
+
+/**
+ * @swagger
+ * /api/asignaciones-partido/designaciones/sorteo:
+ *   post:
+ *     summary: Sortea qué equipos arbitran los partidos de una fase, según su reglamento
+ *     tags: [AsignacionPartido]
+ *     security:
+ *       - bearerAuth: []
+ *     responses:
+ *       200: { description: Cuántos partidos quedaron cubiertos y cuántos no }
+ *       400: { description: La fase no tiene la regla definida }
+ */
+router.post('/designaciones/sorteo', verificarToken, cargarRolDesdeBD, async (req, res) => {
+  try {
+    const { fase, rehacer } = req.body ?? {};
+    const permiso = await puedeAsignar(req, { faseId: String(fase ?? '') });
+    if (!permiso.ok) return res.status(permiso.status).json({ error: permiso.motivo });
+    return res.json(await sortearFase({ faseId: String(fase), uid: req.user.uid, rehacer: rehacer === true }));
+  } catch (error) {
+    if (error.status) return res.status(error.status).json({ error: error.message });
+    console.error('Error al sortear equipos árbitros:', error);
+    return res.status(500).json({ error: 'No pudimos hacer el sorteo' });
   }
 });
 

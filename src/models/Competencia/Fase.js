@@ -1,4 +1,11 @@
 import mongoose from 'mongoose';
+import { puestoArbitralSchema } from '../Partido/DesignacionArbitral.js';
+import { CUERPO_ARBITRAL } from '../../constants/matchPermissions.js';
+
+/** Entre todos los equipos designados no pueden pedir más gente que lugares hay en cada puesto. */
+const entranEnElCuerpo = (equipos = []) => equipos.length <= 4 && equipos.every((e) => e.puestos.length)
+  && Object.entries(CUERPO_ARBITRAL).every(([rol, maximo]) => equipos.flatMap((e) => e.puestos)
+    .filter((p) => p.rol === rol).reduce((n, p) => n + p.cantidad, 0) <= maximo);
 
 const FaseSchema = new mongoose.Schema({
   
@@ -38,6 +45,17 @@ const FaseSchema = new mongoose.Schema({
       penalizacionNoArbitro: { type: Number, default: 0 }, // Puntos menos por no traer árbitro
     },
     
+    // Equipos que ponen gente para arbitrar los partidos que no juegan. Cada elemento de `equipos`
+    // es un equipo a designar y lo que le toca poner; cuál es sale del sorteo.
+    arbitraje: {
+      equipos: {
+        type: [new mongoose.Schema({ puestos: [puestoArbitralSchema] }, { _id: false })],
+        default: [],
+        validate: { validator: entranEnElCuerpo, message: 'Los equipos designados piden más gente que lugares hay, o alguno no tiene puestos' },
+      },
+      sortearConFixture: { type: Boolean, default: false },
+    },
+
     // Criterios de desempate en orden de prioridad
     // Ej: ['PUNTOS', 'DIF_SETS', 'SETS_FAVOR', 'CARA_A_CARA']
     criteriosDesempate: [

@@ -20,6 +20,7 @@ import { hasOrgPermission } from './orgPermissionService.js';
 import { hasCompetenciaPermission } from './competenciaPermissionService.js';
 import { StandingsService } from './StandingsService.js';
 import { crearFixture } from './fixtureService.js';
+import { sortearFase } from './designacionArbitralService.js';
 import { crear as crearAviso, avisarSinBloquear, adminsDelEquipo } from './notificacionService.js';
 import { textoSolicitudPendiente } from '../utils/avisosPuros.js';
 import { reconocerEquipos } from './reconocerEquiposService.js';
@@ -422,10 +423,14 @@ async function guardar({ pedido, usuarioId, session, certamenId = null }) {
       fase: primera, competencia, temporadaId: nuevaTemporada._id, uid: usuarioId, fecha: temporada.fechaInicio, session,
     });
   }
-  return { competencia, temporadaId: nuevaTemporada._id, directos, invitados, solicitudes, partidos };
+  const arbitraje = primera.configuracion?.arbitraje;
+  const faseASortear = partidos && arbitraje?.sortearConFixture && arbitraje.equipos.length ? primera._id : null;
+  return { competencia, temporadaId: nuevaTemporada._id, directos, invitados, solicitudes, partidos, faseASortear };
 }
 
-function avisar({ competencia, directos, solicitudes, temporada, usuarioId }) {
+function avisar({ competencia, directos, solicitudes, temporada, usuarioId, faseASortear }) {
+  // Copiada de una temporada que sorteaba los equipos árbitros junto con el fixture.
+  if (faseASortear) avisarSinBloquear(() => sortearFase({ faseId: faseASortear, uid: usuarioId }));
   const liga = competencia.nombre || 'una liga';
   for (const { equipo } of directos) {
     avisarSinBloquear(async () => crearAviso(await adminsDelEquipo(equipo), {

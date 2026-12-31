@@ -24,9 +24,10 @@ const miembroOrganizacionSchema = new mongoose.Schema({
   permisos: [{ 
     type: String 
   }], // Permisos extra
+  // 'postulado': se ofreció para arbitrar y la organización todavía no contestó. No es parte del staff.
   estado: { 
     type: String, 
-    enum: ['activo', 'suspendido', 'inactivo'], 
+    enum: ['activo', 'suspendido', 'inactivo', 'postulado'], 
     default: 'activo' 
   },
   notas: { 

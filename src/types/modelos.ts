@@ -47,6 +47,7 @@ export type CompetenciaEstado = 'programada' | 'en_curso' | 'finalizada' | 'canc
 export type CompetenciaModalidad = 'Foam' | 'Cloth';
 export type CompetenciaTipo = 'liga' | 'torneo' | 'otro';
 export type ConvocatoriaEstado = 'borrador' | 'enviada' | 'cerrada';
+export type DesignacionArbitralOrigen = 'manual' | 'sorteo';
 export type EjercicioObjetivo = 'tiro' | 'atrape' | 'bloqueo' | 'esquive' | 'transicion' | 'opening_rush' | 'fisico' | 'otro';
 export type EntrenamientoEstado = 'programado' | 'realizado' | 'cancelado';
 export type EntrenamientoTipo = 'general' | 'fisico' | 'tactico' | 'tecnico' | 'amistoso_interno' | 'otro';
@@ -105,13 +106,13 @@ export type MiembroEquipoEstado = 'invitado' | 'activo' | 'suspendido' | 'inacti
 export type MiembroEquipoPermisos = 'stats.capture' | 'stats.edit' | 'stats.view_private' | 'players.view_private' | 'matches.manage' | 'lineup.manage' | 'trainings.manage' | 'members.manage' | 'team.settings.manage' | 'team.*';
 export type MiembroEquipoRol = 'jugador' | 'entrenador' | 'video_analista' | 'preparador_fisico' | 'community_manager' | 'sponsor_manager' | 'staff' | 'otro';
 export type MiembroEquipoRoles = 'jugador' | 'entrenador' | 'video_analista' | 'preparador_fisico' | 'community_manager' | 'sponsor_manager' | 'staff' | 'otro';
-export type MiembroOrganizacionEstado = 'activo' | 'suspendido' | 'inactivo';
+export type MiembroOrganizacionEstado = 'activo' | 'suspendido' | 'inactivo' | 'postulado';
 export type MiembroOrganizacionRol = 'organizador' | 'video_analista' | 'planillero' | 'arbitro' | 'presidente' | 'secretario' | 'tesorero' | 'delegado' | 'coordinador' | 'staff';
 export type MiembroOrganizacionRoles = 'organizador' | 'video_analista' | 'planillero' | 'arbitro' | 'presidente' | 'secretario' | 'tesorero' | 'delegado' | 'coordinador' | 'staff';
 export type Motivo = 'time_out' | 'revision' | 'otro';
 export type NotasRivalEstilo = 'contraataque' | 'posesion' | 'mixto';
 export type NotificacionApp = 'manager' | 'dt' | 'organizaciones';
-export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'convocatoria-convocado' | 'convocatoria-cambiada' | 'convocatoria-respuesta' | 'convocatoria-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta' | 'arbitraje-asignado' | 'arbitraje-cambiado' | 'resultado-confirmar' | 'resultado-resuelto' | 'afiliacion-pedida' | 'afiliacion-resuelta' | 'afiliacion-cortada' | 'equipo-no-participa' | 'anfitriona-pedida' | 'anfitriona-resuelta' | 'anfitriona-terminada' | 'organizacion-oculta';
+export type NotificacionTipo = 'entrenamiento-convocado' | 'entrenamiento-cambiado' | 'entrenamiento-respuesta' | 'entrenamiento-recordatorio' | 'convocatoria-convocado' | 'convocatoria-cambiada' | 'convocatoria-respuesta' | 'convocatoria-recordatorio' | 'solicitud-pendiente' | 'solicitud-resuelta' | 'arbitraje-asignado' | 'arbitraje-cambiado' | 'arbitraje-equipo' | 'arbitro-postulado' | 'arbitro-resuelto' | 'resultado-confirmar' | 'resultado-resuelto' | 'afiliacion-pedida' | 'afiliacion-resuelta' | 'afiliacion-cortada' | 'equipo-no-participa' | 'anfitriona-pedida' | 'anfitriona-resuelta' | 'anfitriona-terminada' | 'organizacion-oculta';
 export type Origen = 'inscripcion_web' | 'ranked' | 'partido' | 'manual';
 export type Outcome = 'win' | 'loss' | 'draw';
 export type ParticipacionTemporadaEstado = 'activo' | 'baja' | 'expulsado';
@@ -136,6 +137,7 @@ export type PropuestaIngestaTipo = 'organizacion' | 'competencia' | 'temporada' 
 export type ReporteOrganizacionMotivo = 'se-hace-pasar' | 'no-existe' | 'contenido';
 export type Respuesta = 'sin_respuesta' | 'voy' | 'no_voy';
 export type RespuestaPrevia = 'voy' | 'no_voy';
+export type Rol = 'arbitro' | 'arbitro_segundo' | 'arbitro_linea' | 'cronometrista' | 'planillero' | 'mesa';
 export type SetPartidoEstadoSet = 'en_juego' | 'finalizado';
 export type SetPartidoGanadorSet = 'local' | 'visitante' | 'empate' | 'pendiente';
 export type Slot = 'local' | 'visitante';
@@ -269,6 +271,7 @@ export interface AsignacionPartido {
   partido?: Ref<Partido>;
   fase?: Ref<Fase>;
   rol: AsignacionPartidoRol;
+  equipo: Ref<Equipo> | null;
   permisos?: Array<AsignacionPartidoPermisos>;
   estado: AsignacionPartidoEstado;
   desde: string;
@@ -421,6 +424,20 @@ export interface Convocatoria {
   enviadaEn: string | null;
   fechaPartido: string | null;
   lugarPartido: string;
+  creadoPor: string;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface DesignacionArbitral {
+  partido: Ref<Partido>;
+  equipo: Ref<Equipo>;
+  puestos: Array<{
+    rol: Rol;
+    cantidad: number;
+    }>;
+  origen: DesignacionArbitralOrigen;
   creadoPor: string;
   _id: string;
   createdAt?: string;
@@ -702,6 +719,15 @@ export interface Fase {
       perderPorW: number;
       arbitroPresentado: number;
       penalizacionNoArbitro: number;
+    };
+    arbitraje?: {
+      equipos: Array<{
+    puestos?: Array<{
+    rol: Rol;
+    cantidad: number;
+    }>;
+    }>;
+      sortearConFixture: boolean;
     };
     criteriosDesempate?: Array<FaseCriteriosDesempate>;
     progresion?: {

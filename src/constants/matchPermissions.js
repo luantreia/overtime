@@ -42,7 +42,10 @@ export const MATCH_ROLE_PERMISSION_PRESETS = {
 };
 
 /** Puestos del cuerpo arbitral de un partido y cuántas personas entran en cada uno. */
-export const CUERPO_ARBITRAL = { arbitro: 1, arbitro_segundo: 1, arbitro_linea: 4, cronometrista: 1, planillero: 3 };
+export const CUERPO_ARBITRAL = { arbitro: 1, arbitro_segundo: 1, arbitro_linea: 4, cronometrista: 1, planillero: 3, mesa: 2 };
+
+/** Los que dirigen: nadie ocupa dos de estos en el mismo partido. */
+export const ROLES_ARBITRO = ['arbitro', 'arbitro_segundo', 'arbitro_linea'];
 
 export const NOMBRE_ROL_PARTIDO = {
   arbitro: 'Árbitro principal',

@@ -30,6 +30,9 @@ const asignacionPartidoSchema = new Schema({
     required: true,
   },
 
+  // El equipo designado que puso a esta persona (DesignacionArbitral). Null: la eligió la organización.
+  equipo: { type: Schema.Types.ObjectId, ref: 'Equipo', default: null },
+
   permisos: [{
     type: String,
     enum: MATCH_PERMISSION_VALUES,
