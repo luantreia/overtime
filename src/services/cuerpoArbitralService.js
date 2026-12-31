@@ -5,13 +5,14 @@
 import AsignacionPartido from '../models/Partido/AsignacionPartido.js';
 import DesignacionArbitral from '../models/Partido/DesignacionArbitral.js';
 import Partido from '../models/Partido/Partido.js';
+import Actividad from '../models/Actividad/Actividad.js';
 import Usuario from '../models/Usuario.js';
 import Jugador from '../models/Jugador/Jugador.js';
 import { CUERPO_ARBITRAL, NOMBRE_ROL_PARTIDO, ROLES_ARBITRO } from '../constants/matchPermissions.js';
 import { margenEntrePartidos } from './margenJornadaService.js';
 import { adminsDelEquipo, avisarSinBloquear, crear } from './notificacionService.js';
 import { enOtraSede, mismaJornada } from '../utils/lugarPartido.js';
-import { esSoloDia, textoAsignado, textoAsignacionCambiada } from '../utils/avisosPuros.js';
+import { esSoloDia, textoAsignado, textoAsignacionCambiada, textoSuspendido } from '../utils/avisosPuros.js';
 
 const HORA = 3600000;
 // Hasta dónde se buscan otros partidos: cubre la jornada con los partidos más largos.
@@ -156,6 +157,20 @@ export async function sincronizarAsignaciones(partidoId, { avisar = true } = {})
       entidad: 'partido',
       entidadId: partidoId,
     });
+  }
+}
+
+/** Se suspendió o canceló: se enteran los dos equipos y quienes lo arbitran. En una jornada va junto con lo demás, al tocar «Avisar». */
+export async function avisarSuspension(partidoId) {
+  const partido = await Partido.findById(partidoId).select('fecha fechaConfirmada estado nombrePartido actividad equipoLocal equipoVisitante').lean();
+  if (!partido || !['suspendido', 'cancelado'].includes(partido.estado) || partido.fechaConfirmada === false || new Date(partido.fecha) < Date.now() - 24 * HORA) return;
+  if (partido.actividad && await Actividad.exists({ _id: partido.actividad, tipo: 'jornada' })) return;
+  const base = { ...textoSuspendido(partido), entidad: 'partido', entidadId: partidoId };
+  const asignados = await AsignacionPartido.find({ partido: partidoId, estado: 'activa' }).distinct('usuarioId');
+  await crear(asignados, { ...base, tipo: 'arbitraje-cambiado', link: '/arbitros', app: 'manager' });
+  const designados = await DesignacionArbitral.find({ partido: partidoId }).distinct('equipo');
+  for (const equipo of new Set([partido.equipoLocal, partido.equipoVisitante, ...designados].filter(Boolean).map(String))) {
+    await crear(await adminsDelEquipo(equipo, 'lineup.manage'), { ...base, tipo: 'jornada-programada', link: '/partidos', app: 'dt' });
   }
 }
 

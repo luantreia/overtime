@@ -442,8 +442,8 @@ async function cambiosSinAvisar(jornada) {
     return !a || +a.fecha !== +p.fecha || (a.cancha ?? null) !== (p.cancha ?? null) || a.lugar !== (p.ubicacion ?? '');
   });
   const faltan = [...antes.keys()].filter((x) => !hoy.some((p) => id(p) === x));
-  // Los que pasaron a otra jornada se avisan desde ahí.
-  const sacados = faltan.length ? await Partido.find({ _id: { $in: faltan }, estado: 'programado', fechaConfirmada: false }).select(CAMPOS).populate(POBLAR).lean() : [];
+  // Los que se suspendieron o quedaron sin fecha. Los que pasaron a otra jornada se avisan desde ahí.
+  const sacados = faltan.length ? await Partido.find({ _id: { $in: faltan }, $or: [{ estado: 'programado', fechaConfirmada: false }, { estado: { $in: ['suspendido', 'cancelado'] } }] }).select(CAMPOS).populate(POBLAR).lean() : [];
   return { cantidad: nuevos.length + sacados.length, hoy, nuevos, sacados };
 }
 

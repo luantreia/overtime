@@ -95,7 +95,15 @@ const categoriaDe = (p) => [p.competencia?.modalidad, p.competencia?.categoria].
 const lugaresDe = (ps) => [...new Set(ps.map((p) => p.ubicacion).filter(Boolean))];
 const conLugar = (fecha, ps) => `${elDia(fecha)}${lugaresDe(ps).length === 1 ? `, en ${lugaresDe(ps)[0]}` : ''}`;
 const canchaDe = (p, ps) => [lugaresDe(ps).length > 1 ? p.ubicacion : '', p.cancha].filter(Boolean).join(', ');
-const quedanSinFecha = (ps) => (ps.length ? `Sin fecha por ahora: ${ps.map(cruce).join(', ')}.` : '');
+const suspendido = (p) => p.estado === 'suspendido' || p.estado === 'cancelado';
+/** Lo que ya no se juega ese día: suspendido, o sacado de la jornada. */
+const yaNoVan = (ps) => [['No se juega', ps.filter(suspendido)], ['Sin fecha por ahora', ps.filter((p) => !suspendido(p))]]
+  .filter(([, lista]) => lista.length).map(([que, lista]) => `${que}: ${lista.map(cruce).join(', ')}.`).join(' ');
+
+/** Un partido que se suspendió o canceló, fuera de una jornada. */
+export function textoSuspendido({ estado, nombrePartido, fecha }) {
+  return { titulo: `Se ${estado === 'cancelado' ? 'canceló' : 'suspendió'} un partido`, mensaje: `${nombrePartido || 'Partido'}. No se juega el ${formatoPartido(fecha)}.`.slice(0, 500) };
+}
 
 /** Todo lo que le toca a un equipo ese día, en un solo aviso. */
 export function textoJornadaEquipo({ fecha, equipo, juega, arbitra, sacados }) {
@@ -112,7 +120,7 @@ export function textoJornadaEquipo({ fecha, equipo, juega, arbitra, sacados }) {
       partidos.length || deArbitros.length ? `${conLugar(fecha, todos)}.` : '',
       partidos.length ? `${partidos.join('; ')}.` : '',
       deArbitros.length ? `Arbitran: ${deArbitros.join('; ')}.` : '',
-      quedanSinFecha(sacados),
+      yaNoVan(sacados),
     ].filter(Boolean).join(' ').slice(0, 500),
   };
 }
@@ -122,7 +130,7 @@ export function textoArbitrajeJornada({ fecha, partidos, sacados }) {
     titulo: partidos.length ? `Arbitrás el ${elDia(fecha)}` : 'Cambió una jornada que arbitrabas',
     mensaje: [
       partidos.length ? `${conLugar(fecha, partidos)}. ${partidos.map((p) => `${soloHora(p.fecha)} ${cruce(p)}${canchaDe(p, partidos) ? ` (${canchaDe(p, partidos)})` : ''}`).join('; ')}.` : '',
-      quedanSinFecha(sacados),
+      yaNoVan(sacados),
     ].filter(Boolean).join(' ').slice(0, 500),
   };
 }

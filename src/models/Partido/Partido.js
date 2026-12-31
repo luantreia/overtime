@@ -366,6 +366,7 @@ PartidoSchema.post('save', function () {
 const enSegundoPlano = (tarea, que) => void tarea().catch((e) => console.error(`No se pudo ${que}:`, e.message));
 PartidoSchema.pre('save', function (next) {
   this.$locals.cambiaFecha = !this.isNew && this.isModified('fecha');
+  this.$locals.seSuspende = !this.isNew && this.isModified('estado') && ['suspendido', 'cancelado'].includes(this.estado);
   this.$locals.tocaResultado = ['estado', 'marcadorLocal', 'marcadorVisitante', 'equipoLocal', 'equipoVisitante'].some((c) => this.isModified(c));
   next();
 });
@@ -374,6 +375,9 @@ PartidoSchema.post('save', function () {
   const avisar = !this.$locals.avisoArbitralAparte;
   if (this.$locals.cambiaFecha) {
     enSegundoPlano(async () => (await import('../../services/cuerpoArbitralService.js')).sincronizarAsignaciones(id, { avisar }), 'actualizar el cuerpo arbitral');
+  }
+  if (this.$locals.seSuspende) {
+    enSegundoPlano(async () => (await import('../../services/cuerpoArbitralService.js')).avisarSuspension(id), 'avisar la suspensión');
   }
   if (this.$locals.tocaResultado && this.estado === 'finalizado') {
     enSegundoPlano(async () => (await import('../../services/confirmacionResultadoService.js')).abrirConfirmacion(id), 'pedir la confirmación del resultado');

@@ -157,6 +157,33 @@ describe('jornadas', () => {
     expect((await pedir('post', `/jornadas/${j}/avisar`)).body).toEqual({ equipos: 0, arbitros: 0 });
   });
 
+  it('suspender un partido de una jornada ya avisada queda como cambio a avisar', async () => {
+    const [p1, p2] = [await partido(foam, 'A', 'B'), await partido(cloth, 'C', 'D')];
+    const j = await nueva();
+    await M.Asignacion.create({ usuarioId: 'ana', rol: 'arbitro', partido: p1._id, creadoPor: 'jefa' });
+    await programar(j, [[p1, 0], [p2, 40]]);
+    await pedir('post', `/jornadas/${j}/avisar`);
+    await hasta(async () => (await M.Aviso.countDocuments({})) === 5);
+    await M.Aviso.deleteMany({});
+    const doc = await M.Partido.findById(p1._id);
+    await doc.set({ estado: 'suspendido' }).save();
+    expect((await pedir('get', `/jornadas/${j}`)).body.jornada.sinAvisar).toBe(1);
+    expect((await pedir('post', `/jornadas/${j}/avisar`)).body).toEqual({ equipos: 2, arbitros: 1 });
+    expect((await hasta(() => M.Aviso.findOne({ usuario: 'ana' }).lean())).mensaje).toContain('No se juega: Equipo A vs Equipo B.');
+    expect((await pedir('get', `/jornadas/${j}`)).body.jornada.sinAvisar).toBe(0);
+    await new Promise((ok) => { setTimeout(ok, 200); });
+    expect(await M.Aviso.countDocuments({})).toBe(3);
+  });
+
+  it('suspender un partido suelto avisa a los equipos y a quien arbitra', async () => {
+    const p = await partido(foam, 'A', 'B', { fechaConfirmada: true, fecha: INICIO });
+    await M.Asignacion.create({ usuarioId: 'ana', rol: 'arbitro', partido: p._id, creadoPor: 'jefa' });
+    const doc = await M.Partido.findById(p._id);
+    await doc.set({ estado: 'suspendido' }).save();
+    await hasta(async () => (await M.Aviso.countDocuments({})) === 3);
+    expect((await M.Aviso.find({ titulo: 'Se suspendió un partido' }).distinct('usuario')).sort()).toEqual(['ana', 'dtA', 'dtB']);
+  });
+
   it('sortea equipos árbitros sólo en sus partidos, y pueden arbitrar en el turno siguiente al que juegan', async () => {
     const equiposRegla = [{ puestos: [{ rol: 'arbitro_linea', cantidad: 2 }] }];
     await M.Fase.updateOne({ _id: foam.f._id }, { $set: { 'configuracion.arbitraje': { equipos: equiposRegla, sortearConFixture: false } } });
