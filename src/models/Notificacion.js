@@ -33,6 +33,7 @@ export const TIPOS_NOTIFICACION = [
   'afiliacion-resuelta',
   'afiliacion-cortada',
   'equipo-no-participa',
+  'reglas-cambiadas',
   'anfitriona-pedida',
   'anfitriona-resuelta',
   'anfitriona-terminada',

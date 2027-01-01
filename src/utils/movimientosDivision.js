@@ -42,6 +42,34 @@ export function leerReglas(body, base = REGLAS_POR_DEFECTO) {
   return reglas;
 }
 
+/** "baja 1, suben 2 y hay 1 partido de promoción". */
+export function resumenReglas({ descienden: d, ascienden: s, promocion: p }) {
+  if (!d && !s && !p) return 'nadie cambia de división';
+  return `${d ? `${d === 1 ? 'baja' : 'bajan'} ${d}` : 'no baja nadie directo'}, ${
+    s ? `${s === 1 ? 'sube' : 'suben'} ${s}` : 'no sube nadie directo'} y ${
+    p ? `${p === 1 ? 'hay 1 partido' : `hay ${p} partidos`} de promoción` : 'no hay promoción'}`;
+}
+
+const EN_PALABRAS = {
+  promocionEmpatada: ['si la promoción termina empatada', { cancha: 'se desempata en la cancha', queda_el_de_arriba: 'se queda el de la división de arriba' }],
+  cubreBaja: ['si se bajan más equipos de los que descienden, el lugar es', { perdedor_promocion: 'para el que perdió la promoción', siguiente_de_abajo: 'para el siguiente de la división de abajo', nadie: 'para nadie' }],
+  bajaEnCurso: ['si un equipo se baja con el torneo empezado', { pierde_lo_que_falta: 'pierde los partidos que le faltan', anula_sus_partidos: 'no cuenta ninguno de sus partidos', segun_lo_jugado: 'depende de si jugó la mitad' }],
+  entranNuevos: ['los equipos nuevos entran', { cada_torneo: 'antes de cada torneo', inicio_de_anio: 'sólo al empezar el año' }],
+  divisionNuevos: ['los equipos nuevos van', { mas_baja: 'a la división más baja', organizacion: 'a la que elija la organización' }],
+};
+const oracion = (texto) => `${texto[0].toUpperCase()}${texto.slice(1)}.`;
+
+/** Qué cambió, para avisarles a los equipos. Sólo nombra lo que es distinto. */
+export function textoCambioDeReglas(antes, despues) {
+  if (!antes) return oracion(`al terminar, ${resumenReglas(despues)}`);
+  const partes = NUMEROS.some((c) => antes[c] !== despues[c])
+    ? [oracion(`ahora ${resumenReglas(despues)}`), oracion(`antes: ${resumenReglas(antes)}`)] : [];
+  for (const [campo, [pregunta, opciones]] of Object.entries(EN_PALABRAS)) {
+    if (antes[campo] !== despues[campo]) partes.push(oracion(`${pregunta} ${opciones[despues[campo]]}`));
+  }
+  return partes.join(' ');
+}
+
 /** De la más alta a la más baja: A, B, C… */
 export const ordenarDivisiones = (nombres) => [...new Set(nombres.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es', { numeric: true }));
 

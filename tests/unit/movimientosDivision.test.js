@@ -3,7 +3,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
-import { REGLAS_POR_DEFECTO, calcularMovimientos, exigirQueEntren, leerReglas, zonasDeTabla } from '../../src/utils/movimientosDivision.js';
+import { REGLAS_POR_DEFECTO, calcularMovimientos, exigirQueEntren, leerReglas, textoCambioDeReglas, zonasDeTabla } from '../../src/utils/movimientosDivision.js';
 
 jest.unstable_mockModule('../../src/middleware/authMiddleware.js', () => ({
   default: (req, res, next) => {
@@ -138,6 +138,14 @@ it('valida las reglas y que alcancen los equipos', () => {
   expect(() => exigirQueEntren(con(), [])).not.toThrow();
 });
 
+describe('texto del cambio de reglas', () => {
+  it('sólo nombra lo que cambió', () => {
+    expect(textoCambioDeReglas(con({}), con({ ascienden: 2 }))).toBe('Ahora baja 1, suben 2 y hay 1 partido de promoción. Antes: baja 1, sube 1 y hay 1 partido de promoción.');
+    expect(textoCambioDeReglas(con({}), con({ cubreBaja: 'nadie' }))).toBe('Si se bajan más equipos de los que descienden, el lugar es para nadie.');
+    expect(textoCambioDeReglas(null, con({ descienden: 0, ascienden: 0, promocion: 0 }))).toBe('Al terminar, nadie cambia de división.');
+  });
+});
+
 describe('zonas de la tabla', () => {
   const filas = tabla({ A: ['a1', 'a2', 'a3', 'a4'], B: ['b1', 'b2', 'b3', 'b4', 'b5'], C: ['c1', 'c2', 'c3'] });
   const zonas = (reglas, fuera = []) => Object.fromEntries(zonasDeTabla({ filas, reglas: con(reglas), fuera: new Set(fuera) }));
@@ -175,6 +183,7 @@ describe('rutas', () => {
     app.use(express.json());
     app.use('/fases', await cargar('routes/Competencias/fases.js'));
     app.use('/competencias', await cargar('routes/Competencias/competencias.js'));
+    M.Aviso = await cargar('models/Notificacion.js');
     M.EP = await cargar('models/Equipo/EquipoPartido.js');
     await Promise.all(Object.values(M).map((m) => m.createCollection()));
   }, 120000);
@@ -211,6 +220,32 @@ describe('rutas', () => {
     const { configuracion, cambiosDeReglas: [cambio] } = await M.Fase.findById(fase._id).lean();
     expect(configuracion.movimientos.descienden).toBe(0);
     expect(cambio).toMatchObject({ por: 'jefa', antes: { descienden: 1 }, despues: { descienden: 0 } });
+  });
+
+  it('avisa a los equipos que siguen, una vez, sólo si el torneo ya empezó y el cambio se confirmó', async () => {
+    const avisos = () => M.Aviso.find({ tipo: 'reglas-cambiadas' }).lean();
+    const esperar = async (n) => { for (let i = 0; i < 100 && (await avisos()).length < n; i += 1) await new Promise((r) => { setTimeout(r, 20); }); };
+    await Promise.all(equipos.map((e, i) => M.Equipo.updateOne({ _id: e._id }, { creadoPor: i === 0 ? 'jefa' : `dt${i + 1}` })));
+    await M.PT.updateOne({ equipo: equipos[7]._id }, { estado: 'baja' });
+    await guardar({});
+    await M.Partido.collection.insertOne({ fase: fase._id, estado: 'finalizado', equipoLocal: equipos[0]._id, equipoVisitante: equipos[1]._id, marcadorLocal: 2, marcadorVisitante: 1 });
+    expect((await guardar({ descienden: 0, promocion: 0 })).body.codigo).toBe('CONFIRMAR');
+    await new Promise((r) => { setTimeout(r, 150); });
+    expect(await avisos()).toEqual([]);
+
+    await guardar({ descienden: 0, promocion: 0, confirmar: true });
+    await esperar(6);
+    const lista = await avisos();
+    // Ni quien hizo el cambio (E1) ni el que se bajó (E8).
+    expect(lista.map((a) => a.usuario).sort()).toEqual(['dt2', 'dt3', 'dt4', 'dt5', 'dt6', 'dt7']);
+    const de = (u) => lista.find((a) => a.usuario === u);
+    expect(de('dt4')).toMatchObject({ titulo: 'Cambiaron las reglas de ascenso: Liga, Apertura', app: 'dt', link: '/competencias' });
+    expect(de('dt4').mensaje).toContain('Con la tabla de hoy, E4 iba a B y ahora va a A.');
+    expect(de('dt2').mensaje).not.toContain('Con la tabla de hoy');
+
+    await guardar({ descienden: 0, promocion: 0, confirmar: true });
+    await new Promise((r) => { setTimeout(r, 150); });
+    expect(await avisos()).toHaveLength(6);
   });
 
   it('la tabla pública trae las reglas, las zonas y el cambio de reglas, sin decir quién lo hizo', async () => {

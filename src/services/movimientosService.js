@@ -7,7 +7,7 @@ import Partido from '../models/Partido/Partido.js';
 import { StandingsService } from './StandingsService.js';
 import { ordenarFases } from '../utils/altaGuiadaPura.js';
 import {
-  ReglasError, calcularMovimientos, exigirQueEntren, leerReglas, ordenarDivisiones,
+  ReglasError, calcularMovimientos, exigirQueEntren, leerReglas, ordenarDivisiones, textoCambioDeReglas,
 } from '../utils/movimientosDivision.js';
 import Equipo from '../models/Equipo/Equipo.js';
 import ParticipacionTemporada from '../models/Equipo/ParticipacionTemporada.js';
@@ -16,6 +16,7 @@ import Temporada from '../models/Competencia/Temporada.js';
 import mongoose from 'mongoose';
 import { enFila } from './avanceLlaveService.js';
 import { guardarPartidos } from './fixtureService.js';
+import { adminsDelEquipo, avisarSinBloquear, crear } from './notificacionService.js';
 
 /**
  * Lo que sigue a este torneo en la misma temporada. La promoción es la que lo nombra o, si ninguna, la
@@ -227,6 +228,26 @@ export async function divisionesParaLaSiguiente(faseId) {
 
 const destinoEnTexto = (e) => e?.a ?? (e?.cambio === 'a_definir' ? 'promoción' : null);
 
+/** Avisa a quienes administran cada equipo que sigue en el torneo: qué cambió y, si le toca, a dónde va ahora. */
+function avisarCambio({ faseId, antes, reglas, movidos, equipos, uid }) {
+  avisarSinBloquear(async () => {
+    const fase = await Fase.findById(faseId).select('nombre temporada')
+      .populate({ path: 'temporada', select: 'competencia', populate: { path: 'competencia', select: 'nombre' } }).lean();
+    const torneo = [fase?.temporada?.competencia?.nombre, fase?.nombre].filter(Boolean).join(', ');
+    const cambio = textoCambioDeReglas(antes, reglas);
+    for (const equipo of equipos) {
+      const m = movidos.find((e) => e.equipo === equipo);
+      const lugar = (d) => (d === 'promoción' ? 'jugaba la promoción' : `iba a ${d}`);
+      const efecto = antes && m?.antes && m?.despues
+        ? ` Con la tabla de hoy, ${m.nombre ?? 'tu equipo'} ${lugar(m.antes)} y ahora ${m.despues === 'promoción' ? 'juega la promoción' : `va a ${m.despues}`}.` : '';
+      await crear(await adminsDelEquipo(equipo, 'team.*'), {
+        tipo: 'reglas-cambiadas', titulo: `${antes ? 'Cambiaron las' : 'Hay'} reglas de ascenso: ${torneo}`.slice(0, 160),
+        mensaje: `${cambio}${efecto}`.slice(0, 500), link: '/competencias', app: 'dt', entidad: 'fase', entidadId: faseId, excluir: [uid],
+      });
+    }
+  });
+}
+
 /**
  * Guarda las reglas del torneo. Con partidos ya jugados no se prohíbe, pero hay que confirmarlo: el
  * error dice qué equipos cambian de destino. Queda registrado quién lo hizo y qué había antes.
@@ -241,19 +262,25 @@ export async function guardarReglas({ faseId, body, uid }) {
 
   if (antes && Object.keys(reglas).every((k) => reglas[k] === antes[k])) return { reglas, cambio: false };
   const empezado = !!(await Partido.exists({ fase: faseId, estado: { $in: ['en_juego', 'finalizado'] } }));
-  if (empezado && body?.confirmar !== true) {
+  let movidos = [];
+  if (empezado) {
     const despues = calcularMovimientos({ ...datos, reglas }).equipos;
     const previo = new Map((antes ? calcularMovimientos({ ...datos, reglas: antes }).equipos : []).map((e) => [e.equipo, e]));
     const nombres = await nombresDe(datos.filas.map((f) => f.equipo));
-    const error = new ReglasError(409, 'El torneo ya empezó: cambiar las reglas ahora puede perjudicar a un equipo. Confirmá si querés hacerlo igual.', 'CONFIRMAR');
-    error.afectados = despues
+    movidos = despues
       .map((e) => ({ equipo: e.equipo, nombre: nombres.get(e.equipo) ?? null, antes: antes ? destinoEnTexto(previo.get(e.equipo)) : e.de, despues: destinoEnTexto(e) }))
       .filter((e) => e.antes !== e.despues);
-    throw error;
+  }
+  if (empezado && body?.confirmar !== true) {
+    throw Object.assign(new ReglasError(409, 'El torneo ya empezó: cambiar las reglas ahora puede perjudicar a un equipo. Confirmá si querés hacerlo igual.', 'CONFIRMAR'), { afectados: movidos });
   }
   await Fase.updateOne({ _id: faseId }, {
     $set: { 'configuracion.movimientos': reglas },
     ...(empezado ? { $push: { cambiosDeReglas: { por: uid, en: new Date(), antes, despues: reglas } } } : {}),
   }, { runValidators: true });
+  if (empezado) {
+    const seBajaron = new Set(datos.bajas);
+    avisarCambio({ faseId, antes, reglas, movidos, equipos: datos.filas.map((f) => f.equipo).filter((e) => !seBajaron.has(e)), uid });
+  }
   return { reglas, cambio: true };
 }
