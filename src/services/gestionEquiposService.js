@@ -18,6 +18,7 @@ import { AfiliacionError } from './afiliacionService.js';
 import { esAdminDeOrganizacion, hasOrgPermission } from './orgPermissionService.js';
 import { gestionDelEquipo, hasTeamPermission } from './teamPermissionService.js';
 import { adminsDeLaOrganizacion, avisarSinBloquear, crear } from './notificacionService.js';
+import { SIN_EQUIPOS_DE_COLOR } from '../utils/equiposDeColor.js';
 
 const YA_TIENE = 'Ya lo administra otra organización.';
 const prendida = (origen, por) => ({ activa: true, origen, por, desde: new Date(), hasta: null });
@@ -143,7 +144,7 @@ export async function equiposQueGestiona({ organizacion, uid, rol }) {
 /** Para Overtime: equipos sin admin propio y, si ya tienen, la organización que los administra. */
 export async function equiposSinAdmin() {
   const [equipos, filas] = await Promise.all([
-    Equipo.find().select('nombre escudo pais creadoPor administradores').sort({ nombre: 1 }).lean(),
+    Equipo.find({ nombre: SIN_EQUIPOS_DE_COLOR }).select('nombre escudo pais creadoPor administradores').sort({ nombre: 1 }).lean(),
     Afiliacion.find({ equipo: { $ne: null }, estado: 'activa', 'gestion.activa': true }).select('equipo organizacion').populate('organizacion', 'nombre').lean(),
   ]);
   const libres = await sinAdminPropio(equipos);

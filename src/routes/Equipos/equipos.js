@@ -21,6 +21,7 @@ import { datosDeUsuarios } from '../../services/staffService.js';
 import { administradoresVisibles, usuarioOpcional } from '../../services/privacidadEmails.js';
 import { hasTeamPermission } from '../../services/teamPermissionService.js';
 import { apagarPorAdminPropio, avisarTraspaso } from '../../services/gestionEquiposService.js';
+import { SIN_EQUIPOS_DE_COLOR } from '../../utils/equiposDeColor.js';
 
 const router = express.Router();
 const { Types } = mongoose;
@@ -313,10 +314,10 @@ router.get('/', async (req, res) => {
   try {
     const { search } = req.query;
     const { page, limit, skip } = getPaginationParams(req);
-    const query = {};
+    const query = { nombre: { ...SIN_EQUIPOS_DE_COLOR } };
 
     if (search) {
-      query.nombre = regexBusqueda(search);
+      query.nombre.$regex = regexBusqueda(search);
     }
 
     const [total, equipos] = await Promise.all([

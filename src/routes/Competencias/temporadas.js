@@ -8,6 +8,7 @@ import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import { sinCamposProtegidos } from '../../utils/camposProtegidos.js';
 import { ordenarTemporadas } from '../../utils/ordenarTemporadas.js';
 import { esAdminDeEntidad } from '../../middleware/esAdminDeEntidad.js';
+import { borrarTemporada, exigirNombreLibre, exigirTemporadaEditable } from '../../services/proteccionCompetencias.js';
 
 const router = express.Router();
 
@@ -152,6 +153,7 @@ router.post('/',
         return res.status(403).json({ error: 'No tienes permisos para crear temporadas en esta competencia' });
       }
 
+      await exigirNombreLibre({ competencia, nombre });
       const nuevaTemporada = new Temporada({
         competencia,
         nombre,
@@ -165,7 +167,7 @@ router.post('/',
       const guardada = await nuevaTemporada.save();
       res.status(201).json(guardada);
     } catch (error) {
-      res.status(400).json({ error: error.message || 'Error al crear temporada' });
+      res.status(error.status ?? 400).json({ error: error.message || 'Error al crear temporada' });
     }
   }
 );
@@ -238,11 +240,13 @@ router.put('/:id',
       // El permiso se validó sobre la competencia actual: mover la temporada a otra o sumarle
       // administradores se saltearía ese chequeo.
       const protegidos = ['edicion', ...(req.user.rol === 'admin' ? [] : ['administradores', 'competencia'])];
+      const inicioAnterior = req.temporada.fechaInicio;
       Object.assign(req.temporada, sinCamposProtegidos(req.body, protegidos));
+      await exigirTemporadaEditable(req.temporada, inicioAnterior);
       const actualizada = await req.temporada.save();
       res.json(actualizada);
     } catch (error) {
-      res.status(400).json({ error: error.message || 'Error al actualizar temporada' });
+      res.status(error.status ?? 400).json({ error: error.message || 'Error al actualizar temporada' });
     }
   }
 );
@@ -280,10 +284,10 @@ router.delete('/:id',
   cargarTemporadaYValidarAdmin,
   async (req, res) => {
     try {
-      await req.temporada.deleteOne();
+      await borrarTemporada(req.temporada);
       res.json({ mensaje: 'Temporada eliminada correctamente' });
     } catch (error) {
-      res.status(400).json({ error: 'Error al eliminar temporada' });
+      res.status(error.status ?? 400).json({ error: error.status ? error.message : 'Error al eliminar temporada' });
     }
   }
 );

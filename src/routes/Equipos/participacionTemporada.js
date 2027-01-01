@@ -17,6 +17,7 @@ import Competencia from '../../models/Competencia/Competencia.js';
 import { exigirConsentimiento } from '../../services/altaGuiadaService.js';
 import { equiposAfiliados } from '../../services/afiliacionService.js';
 import { BajaError, darDeBaja, temporadasPorEmpezar } from '../../services/bajaTemporadaService.js';
+import { SIN_EQUIPOS_DE_COLOR } from '../../utils/equiposDeColor.js';
 
 const router = express.Router();
 const { Types } = mongoose;
@@ -178,7 +179,7 @@ router.get('/opciones', verificarToken, async (req, res) => {
       const ocupados = new Set(part.map(p => p.equipo?.toString()));
 
       // Filtro base de equipos
-      const filtroEquipos = { _id: { $nin: Array.from(ocupados) } };
+      const filtroEquipos = { _id: { $nin: Array.from(ocupados) }, nombre: SIN_EQUIPOS_DE_COLOR };
       if (q) {
         const regex = regexBusqueda(q);
         filtroEquipos.$or = [{ nombre: regex }, { tipo: regex }, { pais: regex }];

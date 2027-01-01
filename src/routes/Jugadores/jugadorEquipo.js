@@ -9,6 +9,7 @@ import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import { hasTeamPermission } from '../../services/teamPermissionService.js';
 import { contratoSolapado, mensajeSolapamiento } from '../../services/contratoEquipoService.js';
+import { SIN_EQUIPOS_DE_COLOR } from '../../utils/equiposDeColor.js';
 
 const router = express.Router();
 const { Types } = mongoose;
@@ -483,7 +484,8 @@ router.get('/opciones', verificarToken, cargarRolDesdeBD, async (req, res) => {
     const equiposOcupados = new Set(relacionesJugador.map(rel => rel.equipo?.toString()));
 
     const filtrosEquipo = {
-      _id: { $nin: Array.from(equiposOcupados) }
+      _id: { $nin: Array.from(equiposOcupados) },
+      nombre: SIN_EQUIPOS_DE_COLOR,
     };
 
     if (q) {

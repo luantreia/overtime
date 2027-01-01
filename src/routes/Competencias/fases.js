@@ -16,6 +16,7 @@ import { StandingsService } from '../../services/StandingsService.js';
 import { recalcularFase } from '../../services/participacionFaseService.js';
 import { requireCompetenciaPermission } from '../../middleware/requireCompetenciaPermission.js';
 import { getCompetenciaIdFromTemporada } from '../../services/competenciaPermissionService.js';
+import { borrarFase } from '../../services/proteccionCompetencias.js';
 
 const router = express.Router();
 
@@ -471,10 +472,10 @@ router.delete(
   esAdminDeEntidad(Fase, 'fase'),
   async (req, res) => {
     try {
-      await req.fase.deleteOne();
+      await borrarFase(req.fase._id);
       res.json({ mensaje: 'Fase eliminada correctamente' });
     } catch (error) {
-      res.status(400).json({ error: 'Error al eliminar fase' });
+      res.status(error.status ?? 400).json({ error: error.status ? error.message : 'Error al eliminar fase' });
     }
   }
 );

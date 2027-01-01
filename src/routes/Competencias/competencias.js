@@ -19,6 +19,7 @@ import { crearAltaGuiada, datosParaAlta } from '../../services/altaGuiadaService
 import { administradoresVisibles, usuarioOpcional } from '../../services/privacidadEmails.js';
 import { estadoDeOrganizaciones } from '../../services/reconocimientoService.js';
 import { sinCamposProtegidos } from '../../utils/camposProtegidos.js';
+import { borrarCompetencia, exigirCambioPermitido, queTieneCompetencia } from '../../services/proteccionCompetencias.js';
 
 const router = express.Router();
 
@@ -309,6 +310,8 @@ router.get(
       res.json({
         ...competencia,
         esAdmin,
+        // Si ya tiene algo cargado, modalidad, categoría y ranking no se cambian más.
+        tiene: await queTieneCompetencia(id),
         temporadas: temporadasConDatos,
       });
     } catch (error) {
@@ -417,10 +420,11 @@ router.put( '/:id',
       // si no, quien organiza una competencia podría sumar gente o llevársela.
       const protegidos = ['certamen', ...(req.user.rol === 'admin' ? [] : ['administradores', 'organizacion'])];
       Object.assign(req.competencia, sinCamposProtegidos(req.body, protegidos));
+      await exigirCambioPermitido(req.competencia);
       const actualizada = await req.competencia.save();
       res.json(actualizada);
     } catch (error) {
-      res.status(400).json({ error: 'Error al actualizar competencia' });
+      res.status(error.status ?? 400).json({ error: error.status ? error.message : 'Error al actualizar competencia' });
     }
   }
 );
@@ -642,10 +646,10 @@ router.delete(
       if (!(await puedeSumarGenteACompetencia({ competenciaId: req.params.id, usuarioId: req.user.uid, rolGlobal: req.user.rol }))) {
         return res.status(403).json({ message: 'Sólo quien administra la organización puede borrar una competencia' });
       }
-      await req.competencia.deleteOne();
+      await borrarCompetencia(req.competencia._id);
       res.json({ mensaje: 'Competencia eliminada correctamente' });
     } catch (error) {
-      res.status(400).json({ error: 'Error al eliminar competencia' });
+      res.status(error.status ?? 400).json({ error: error.status ? error.message : 'Error al eliminar competencia' });
     }
   }
 );

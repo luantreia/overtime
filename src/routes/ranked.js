@@ -29,6 +29,7 @@ import {
   parsearLimiteHistorial,
   recortarHistorial,
 } from '../utils/historialRating.js';
+import { EQUIPO_AZUL, EQUIPO_ROJO } from '../utils/equiposDeColor.js';
 
 const router = express.Router();
 
@@ -345,10 +346,10 @@ router.post('/match', permisoCompetencia(competenciaDesdeBody, 'match.resultado'
       return eq._id;
     };
     if (!localId || !mongoose.isValidObjectId(localId)) {
-      localId = await ensureEquipo('Ranked Rojo');
+      localId = await ensureEquipo(EQUIPO_ROJO);
     }
     if (!visitanteId || !mongoose.isValidObjectId(visitanteId)) {
-      visitanteId = await ensureEquipo('Ranked Azul');
+      visitanteId = await ensureEquipo(EQUIPO_AZUL);
     }
 
     // Competencia is optional; set only if valid ObjectId
@@ -1180,11 +1181,17 @@ router.get('/periods', async (req, res) => {
       const { desde, hasta } = rangoDePeriodo(actual);
       if (await Partido.exists({ competencia: competenciaId, isRanked: true, fecha: { $gte: desde, $lt: hasta } })) periodos.add(actual);
     }
+    // Qué cuartos tienen tabla para mostrar: el que recién empieza puede no tener ninguna.
+    const q = { competenciaId, matchesPlayed: { $gt: 0 } };
+    if (req.query.modalidad) q.modalidad = normalizeEnum(req.query.modalidad);
+    if (req.query.categoria) q.categoria = normalizeEnum(req.query.categoria);
+    const propios = await RatingPeriodo.distinct('periodo', await soloJugadoresExistentes(RatingPeriodo, q));
+    const conTabla = new Set([...previas.keys(), ...propios]);
     const comoTemporada = (p) => {
       const temporada = temporadaDePeriodo(p);
       return previas.has(p) ? { ...temporada, nombre: `${previas.get(p).nombre} · ${temporada.nombre}` } : temporada;
     };
-    const items = [...new Set([...periodos, ...previas.keys()])].sort().map(comoTemporada);
+    const items = [...new Set([...periodos, ...previas.keys()])].sort().map((p) => ({ ...comoTemporada(p), conDatos: conTabla.has(p) }));
     res.json({ ok: true, actual: comoTemporada(actual), items });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });

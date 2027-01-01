@@ -87,6 +87,35 @@ export const exigirCategoriaLibre = async ({ certamenId, modalidad, categoria, m
   }
 };
 
+/** O todas llevan ranking de jugadores (es una LoD) o ninguna: funcionan distinto y no se mezclan. */
+export const exigirMismoTipo = async ({ certamenId, rankedEnabled, menos = null }, session = null) => {
+  const distinta = rankedEnabled ? { $ne: true } : true;
+  if (await Competencia.exists({ certamen: certamenId, rankedEnabled: distinta, _id: { $ne: menos } }).session(session)) {
+    throw new CertamenError(409, 'Una LoD no se puede juntar con categorías sin ranking de jugadores.');
+  }
+};
+
+const terminarAnfitrionas = (ediciones, session) => Anfitriona.updateMany(
+  { edicion: { $in: ediciones }, vigente: true },
+  { $set: { estado: 'terminada', vigente: false, terminadaEn: new Date() } },
+  { session },
+);
+
+/** Una edición sin temporadas no se ve en ningún lado: no se deja suelta. */
+export async function borrarEdicionVacia(id, session = null) {
+  if (await Temporada.exists({ edicion: id }).session(session)) return;
+  await terminarAnfitrionas([id], session);
+  await Edicion.deleteOne({ _id: id }, { session });
+}
+
+/** Lo mismo con un certamen sin categorías. */
+export async function borrarCertamenVacio(id, session = null) {
+  if (await Competencia.exists({ certamen: id }).session(session)) return;
+  await terminarAnfitrionas(await Edicion.find({ certamen: id }).session(session).distinct('_id'), session);
+  await Edicion.deleteMany({ certamen: id }, { session });
+  await Certamen.deleteOne({ _id: id }, { session });
+}
+
 const textoDe = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
 export async function crearCertamen({ organizacion, nombre, tipo, creadoPor }, session = null) {
@@ -119,24 +148,19 @@ export async function ubicarCategoria(competencia, certamenId, session = null) {
   const anterior = competencia.certamen;
   if (certamenId) {
     await exigirCategoriaLibre({ certamenId, modalidad: competencia.modalidad, categoria: competencia.categoria, menos: competencia._id }, session);
+    await exigirMismoTipo({ certamenId, rankedEnabled: competencia.rankedEnabled, menos: competencia._id }, session);
   }
   await Competencia.updateOne({ _id: competencia._id }, { $set: { certamen: certamenId } }, { session });
   for (const t of await Temporada.find({ competencia: competencia._id }).select('nombre edicion').session(session).lean()) {
     const edicion = await edicionPara({ temporada: t, certamenId, session });
     await Temporada.updateOne({ _id: t._id }, { $set: { edicion } }, { session });
   }
-  // Un certamen sin categorías no se ve en ningún lado: no se deja suelto.
-  if (anterior && String(anterior) !== String(certamenId) && !(await Competencia.exists({ certamen: anterior }).session(session))) {
-    const ediciones = await Edicion.find({ certamen: anterior }).session(session).distinct('_id');
-    await Anfitriona.updateMany({ edicion: { $in: ediciones }, vigente: true }, { $set: { estado: 'terminada', vigente: false, terminadaEn: new Date() } }, { session });
-    await Edicion.deleteMany({ certamen: anterior }, { session });
-    await Certamen.deleteOne({ _id: anterior }, { session });
-  }
+  if (anterior && String(anterior) !== String(certamenId)) await borrarCertamenVacio(anterior, session);
 }
 
 /** `certamen`: id de uno de la misma organización, o null para dejarla suelta. `nombre`: uno nuevo. */
 export async function asignarCategoria({ competenciaId, certamen, nombre, usuario }) {
-  const competencia = await Competencia.findById(competenciaId).select('organizacion certamen modalidad categoria tipo').lean();
+  const competencia = await Competencia.findById(competenciaId).select('organizacion certamen modalidad categoria tipo rankedEnabled').lean();
   if (!competencia) throw new CertamenError(404, 'No encontramos esa categoría.');
   await exigirOrganizacion(competencia.organizacion, usuario);
   if (!nombre && certamen !== null) {

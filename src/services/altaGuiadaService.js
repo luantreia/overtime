@@ -27,7 +27,7 @@ import { reconocerEquipos } from './reconocerEquiposService.js';
 import { esNueva } from './reconocimientoService.js';
 import { hasTeamPermission } from './teamPermissionService.js';
 import { equiposAfiliados } from './afiliacionService.js';
-import { crearCertamen, exigirCategoriaLibre, ordenarCategorias } from './certamenService.js';
+import { crearCertamen, exigirCategoriaLibre, exigirMismoTipo, ordenarCategorias } from './certamenService.js';
 import Certamen from '../models/Competencia/Certamen.js';
 import { shuffleArray } from '../utils/helpers.js';
 import {
@@ -339,6 +339,9 @@ export async function sumarAFaseInicial({ participacion, faseId, zona, session }
 
 async function guardar({ pedido, usuarioId, session, certamenId = null }) {
   const { competenciaId, nueva, temporada, copiarDe, formato, clasifican, equipos, generarFixture } = pedido;
+
+  // Una LoD no lleva equipos ni fases: sus modalidades se suman con altaLod.
+  if (certamenId) await exigirMismoTipo({ certamenId, rankedEnabled: false }, session);
 
   let competencia;
   if (competenciaId) {
