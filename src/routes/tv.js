@@ -52,7 +52,7 @@ router.get('/videos', async (_req, res) => {
       .select('youtubeId inicio duracion titulo partido competencia canalYoutube canalOrg parte')
       .populate({
         path: 'partido',
-        select: 'fecha marcadorLocal marcadorVisitante equipoLocal equipoVisitante fase',
+        select: 'fecha modalidad categoria marcadorLocal marcadorVisitante equipoLocal equipoVisitante fase',
         populate: [{ path: 'equipoLocal', select: 'nombre escudo' }, { path: 'equipoVisitante', select: 'nombre escudo' }, { path: 'fase', select: 'nombre' }],
       })
       .populate('competencia', 'nombre')
@@ -103,6 +103,8 @@ router.get('/videos', async (_req, res) => {
           duracion: tramos.reduce((t, x) => t + x.duracion, 0),
           ...(tramos.length > 1 ? { partes: tramos } : {}),
           fecha: p?.fecha,
+          modalidad: p?.modalidad,
+          categoria: p?.categoria,
           marcadorLocal: p?.marcadorLocal,
           marcadorVisitante: p?.marcadorVisitante,
           equipoLocal: p?.equipoLocal,
