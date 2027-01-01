@@ -5,6 +5,9 @@
 import Afiliacion from '../models/Organizacion/Afiliacion.js';
 import Organizacion from '../models/Organizacion.js';
 import Equipo from '../models/Equipo/Equipo.js';
+import Competencia from '../models/Competencia/Competencia.js';
+import Temporada from '../models/Competencia/Temporada.js';
+import ParticipacionTemporada from '../models/Equipo/ParticipacionTemporada.js';
 import { esAdminDeOrganizacion } from './orgPermissionService.js';
 import { hasTeamPermission } from './teamPermissionService.js';
 import { organizacionesNuevas } from './reconocimientoService.js';
@@ -248,6 +251,42 @@ export async function cadena(organizacionId) {
     nivel = siguiente;
   }
   return { equipos: [...equipos.values()].sort(porNombre), organizaciones: [...organizaciones.values()].sort(porNombre) };
+}
+
+/**
+ * A quién le conviene invitar: los equipos que juegan sus ligas y las organizaciones a las que
+ * pertenecen. Salen los que ya están afiliados o tienen un pedido en curso, y las que están por encima.
+ */
+export async function sugerencias({ organizacion, uid, rol }) {
+  if (!(await administra({ organizacion }, 'organizacion', { uid, rol }))) throw new AfiliacionError(403, 'Sólo quien administra puede invitar.');
+  const ligas = await Competencia.find({ organizacion }).distinct('_id');
+  const temporadas = await Temporada.find({ competencia: { $in: ligas } }).distinct('_id');
+  const jugaron = await ParticipacionTemporada.find({ temporada: { $in: temporadas }, estado: 'activo' }).distinct('equipo');
+  const [equipos, deEquipos, propias] = await Promise.all([
+    Equipo.find({ _id: { $in: jugaron } }).select(DATOS_EQUIPO).lean(),
+    Afiliacion.find({ equipo: { $in: jugaron }, organizacion: { $ne: organizacion }, estado: 'activa' }).populate('organizacion', DATOS_ORG).lean(),
+    Afiliacion.find({ organizacion, vigente: true, $or: [{ estado: 'activa' }, pendienteVigente()] }).select('equipo afiliada').lean(),
+  ]);
+  const ya = new Set(propias.map((a) => String(a.equipo ?? a.afiliada)));
+  const nombreDe = new Map(equipos.map((e) => [String(e._id), e.nombre]));
+  const organizaciones = new Map();
+  const pertenece = new Map();
+  for (const { equipo, organizacion: o } of deEquipos) {
+    if (!o || o.activa === false || !nombreDe.has(String(equipo))) continue;
+    const id = String(o._id);
+    if (!organizaciones.has(id)) organizaciones.set(id, { _id: o._id, nombre: o.nombre, tipo: 'organizacion', relacion: [] });
+    organizaciones.get(id).relacion.push(nombreDe.get(String(equipo)));
+    pertenece.set(String(equipo), [...(pertenece.get(String(equipo)) ?? []), o.nombre]);
+  }
+  const posibles = [];
+  for (const [id, o] of organizaciones) {
+    if (!ya.has(id) && !(await estaPorEncima(id, organizacion))) posibles.push({ ...o, relacion: o.relacion.sort() });
+  }
+  return [
+    ...posibles.sort(porNombre),
+    ...equipos.filter((e) => !ya.has(String(e._id)))
+      .map((e) => ({ _id: e._id, nombre: e.nombre, tipo: 'equipo', relacion: (pertenece.get(String(e._id)) ?? []).sort() })).sort(porNombre),
+  ];
 }
 
 const ocultaPor = (a, lado) => ({ actividades: !!a.oculta?.[lado]?.actividades, sedes: !!a.oculta?.[lado]?.sedes });

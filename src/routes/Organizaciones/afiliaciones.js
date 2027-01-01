@@ -4,7 +4,7 @@ import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import { LADOS_AFILIACION } from '../../models/Organizacion/Afiliacion.js';
-import { AfiliacionError, afiliadoA, cadena, elegirVisibilidad, paraGestionar, pedir, responder, terminar } from '../../services/afiliacionService.js';
+import { AfiliacionError, afiliadoA, cadena, elegirVisibilidad, paraGestionar, pedir, responder, sugerencias, terminar } from '../../services/afiliacionService.js';
 import { cambiarGestion } from '../../services/gestionEquiposService.js';
 import { agendaDeOrganizacion } from '../../services/agendaAfiliadosService.js';
 
@@ -93,6 +93,21 @@ router.use(verificarToken, cargarRolDesdeBD);
  *       403: { description: No administra ese lado }
  */
 router.get('/gestion', manejar((req, quien) => paraGestionar({ ...unoDe(req.query, 'equipo', 'organizacion'), ...quien })));
+
+/**
+ * @swagger
+ * /api/afiliaciones/sugerencias:
+ *   get:
+ *     summary: A quién invitar - equipos de sus ligas y las organizaciones a las que pertenecen
+ *     tags: [Afiliaciones]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: query, name: organizacion, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "relacion = equipos suyos en la liga (organización) o a quién pertenece (equipo)" }
+ *       403: { description: No administra la organización }
+ */
+router.get('/sugerencias', manejar((req, quien) => sugerencias({ organizacion: idDe(req.query.organizacion, 'la organización'), ...quien })));
 
 /**
  * @swagger

@@ -210,6 +210,15 @@ describe('cuando aparece el administrador', () => {
     expect((await M.Afiliacion.findById(a._id)).gestion.origen).toBe('equipo');
   });
 
+  it('sumar un director técnico no le saca el equipo: no es el administrador', async () => {
+    await asignar(liga, [libre]);
+    const { body } = await invitar(SUPER, libre, { roles: ['entrenador'] });
+    expect((await pedir('post', `/invitaciones/link/${body.token}/aceptar`, 'nuevo', {})).status).toBe(200);
+    expect(await puede('nuevo', libre, 'lineup.manage')).toBe(true);
+    expect(await puede('nuevo', libre, 'team.*')).toBe(false);
+    expect(await puede('jefa', libre, 'members.manage')).toBe(true);
+  });
+
   it('también por el alta directa y por el reclamo aprobado', async () => {
     await asignar(liga, [libre, suelto]);
     await pedir('post', `/equipos/${id(libre)}/administradores`, SUPER, { adminUid: 'nuevo' });

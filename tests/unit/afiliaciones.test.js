@@ -355,3 +355,25 @@ describe('no participamos', () => {
     expect(await M.PF.countDocuments({ participacionTemporada: item._id })).toBe(1);
   });
 });
+
+describe('sugerencias para invitar', () => {
+  it('los equipos de sus ligas y las organizaciones a las que pertenecen, sin los que ya están', async () => {
+    const t = await M.Temporada.create({ nombre: '2026', competencia: liga._id, fechaInicio: new Date(), creadoPor: 'jefa' });
+    await M.PT.create([0, 1, 2, 3].map((i) => ({ equipo: equipos[i]._id, temporada: t._id, estado: 'activo', creadoPor: 'jefa' })));
+    await afiliar(0, club, 'clubista');
+    await afiliar(1, club, 'clubista');
+    await afiliar(1, federacion, 'fede');
+    await afiliar(2); // ya afiliado
+    await solicitar('jefa', asociacion, { equipo: id(equipos[3]) }, 'organizacion'); // ya invitado
+    const { body: arriba } = await solicitar('jefa', federacion, { afiliada: id(asociacion) }, 'afiliado');
+    await responder('fede', arriba); // está por encima: sería un círculo
+
+    const ver = (user) => pedir('get', `/afiliaciones/sugerencias?organizacion=${id(asociacion)}`, undefined, user);
+    expect((await ver('dt0')).status).toBe(403);
+    expect((await ver('jefa')).body.map((s) => [s.nombre, s.tipo, s.relacion])).toEqual([
+      ['Club', 'organizacion', ['Equipo 0', 'Equipo 1']],
+      ['Equipo 0', 'equipo', ['Club']],
+      ['Equipo 1', 'equipo', ['Club', 'Federación']],
+    ]);
+  });
+});
