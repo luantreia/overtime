@@ -138,6 +138,17 @@ const PartidoSchema = new Schema({
     default: 'programado'
   },
 
+  // Un equipo se bajó con el torneo empezado (services/bajaEnCursoService.js). 'perdido': se canceló y
+  // la tabla le da la victoria al rival. 'anulado': no cuenta para la tabla, aunque se haya jugado.
+  baja: {
+    type: new Schema({
+      equipo: { type: Schema.Types.ObjectId, ref: 'Equipo', required: true },
+      efecto: { type: String, enum: ['perdido', 'anulado'], required: true },
+      estadoAntes: { type: String, required: true },
+    }, { _id: false }),
+    default: null,
+  },
+
   // Ranked fields (optional)
   isRanked: { type: Boolean, default: false },
   rankedMeta: {

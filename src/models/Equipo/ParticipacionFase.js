@@ -19,6 +19,15 @@ const participacionFaseSchema = new Schema({
   eliminado: { type: Boolean, default: false },
   seed: { type: Number, default: null },
   posicion: { type: Number, default: null },
+  // Se bajó con el torneo empezado: queda último, sin borrar lo que jugó.
+  baja: {
+    type: new Schema({
+      efecto: { type: String, enum: ['perdido', 'anulado'], required: true },
+      por: { type: String, ref: 'Usuario' },
+      en: { type: Date },
+    }, { _id: false }),
+    default: null,
+  },
 }, { timestamps: true });
 
 participacionFaseSchema.index({ fase: 1, participacionTemporada: 1 }, { unique: true });

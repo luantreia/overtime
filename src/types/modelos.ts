@@ -52,6 +52,7 @@ export type ConvocatoriaEstado = 'borrador' | 'enviada' | 'cerrada';
 export type CubreBaja = 'perdedor_promocion' | 'siguiente_de_abajo' | 'nadie';
 export type DesignacionArbitralOrigen = 'manual' | 'sorteo';
 export type DivisionNuevos = 'mas_baja' | 'organizacion';
+export type Efecto = 'perdido' | 'anulado';
 export type EjercicioObjetivo = 'tiro' | 'atrape' | 'bloqueo' | 'esquive' | 'transicion' | 'opening_rush' | 'fisico' | 'otro';
 export type EntranNuevos = 'cada_torneo' | 'inicio_de_anio';
 export type EntrenamientoEstado = 'programado' | 'realizado' | 'cancelado';
@@ -1216,6 +1217,11 @@ export interface ParticipacionFase {
   eliminado: boolean;
   seed: number | null;
   posicion: number | null;
+  baja: {
+    efecto: Efecto;
+    por?: string;
+    en?: string;
+    } | null;
   _id: string;
   createdAt?: string;
   updatedAt?: string;
@@ -1317,6 +1323,11 @@ export interface Partido {
   creadoPor: string;
   administradores?: Array<string>;
   estado: PartidoEstado;
+  baja: {
+    equipo: Ref<Equipo>;
+    efecto: Efecto;
+    estadoAntes: string;
+    } | null;
   isRanked: boolean;
   rankedMeta?: {
     applied: boolean;

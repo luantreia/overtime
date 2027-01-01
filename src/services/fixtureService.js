@@ -30,7 +30,7 @@ export async function crearFixtureUnaVez(datos) {
 }
 
 export const participacionesParaFixture = (faseId, session = null) =>
-  ParticipacionFase.find({ fase: faseId })
+  ParticipacionFase.find({ fase: faseId, baja: null })
     .populate({ path: 'participacionTemporada', populate: { path: 'equipo', select: 'nombre escudo tipo pais' } })
     .session(session)
     .lean();

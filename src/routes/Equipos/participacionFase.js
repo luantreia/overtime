@@ -483,7 +483,8 @@ router.put(
   esAdminDeEntidad(ParticipacionFase, 'participacionFase'),
   async (req, res) => {
     try {
-      Object.assign(req.participacionFase, req.body);
+      const { baja: _baja, ...cambios } = req.body ?? {};
+      Object.assign(req.participacionFase, cambios);
       const actualizado = await req.participacionFase.save();
       res.json(actualizado);
     } catch (error) {

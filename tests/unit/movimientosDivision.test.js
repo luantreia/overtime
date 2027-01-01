@@ -206,6 +206,73 @@ describe('rutas', () => {
     expect((await guardar({ descienden: 4 })).body.codigo).toBe('NO_ALCANZAN');
   });
 
+  describe('un equipo se baja con el torneo empezado', () => {
+    const baja = (n, metodo = 'post', body = {}, user = 'jefa') => request(app)[metodo](`/fases/${fase._id}/bajas/${equipos[n - 1]._id}`).set('Authorization', user).send(body);
+    const tablaA = async () => Object.fromEntries((await request(app).get(`/fases/${fase._id}/tabla`)).body.posiciones
+      .filter((f) => f.division === 'A').map((f) => [f.equipo.nombre, [f.posicion, f.puntos, f.partidosJugados, f.seBajo]]));
+    // E1 le ganó a E2 y perdió con E3; le falta E4. E2 le ganó a E3.
+    beforeEach(async () => {
+      jest.spyOn(console, 'log').mockImplementation(() => {});
+      await M.Partido.deleteMany({});
+      const par = (l, v, marcadorLocal, marcadorVisitante) => M.Partido.create({
+        fase: fase._id, temporada: fase.temporada, modalidad: 'Foam', categoria: 'Mixto', fecha: new Date('2026-03-01'), creadoPor: 'jefa',
+        equipoLocal: equipos[l - 1]._id, equipoVisitante: equipos[v - 1]._id,
+        ...(marcadorLocal === undefined ? {} : { estado: 'finalizado', marcadorLocal, marcadorVisitante }),
+      });
+      await par(1, 2, 5, 1);
+      await par(3, 1, 2, 0);
+      await par(4, 1);
+      await par(2, 3, 4, 0);
+    });
+
+    it('lo que falta lo gana el rival, queda último y no toca lo jugado', async () => {
+      expect((await baja(1, 'get')).body).toEqual({ regla: 'pierde_lo_que_falta', jugados: 2, faltan: 1, jugoLaMitad: true });
+      expect((await baja(1, 'post', {}, 'ajeno')).status).toBe(403);
+      expect((await baja(1)).body).toEqual({ efecto: 'perdido', partidos: 1 });
+      const t = await tablaA();
+      expect([t.E1, t.E4]).toEqual([[4, 3, 3, true], [expect.any(Number), 3, 1, false]]);
+      // Cancelado: no es un resultado, así que no suma al ranking ni a las estadísticas.
+      const faltaba = await M.Partido.findOne({ equipoLocal: equipos[3]._id }).lean();
+      expect([faltaba.estado, faltaba.baja.efecto]).toEqual(['cancelado', 'perdido']);
+      expect(await M.Partido.countDocuments({ estado: 'finalizado' })).toBe(3);
+      expect((await baja(1)).body.codigo).toBe('YA_SE_BAJO');
+
+      // Ocupa el descenso directo, así que no baja nadie más.
+      await guardar({ promocion: 0, confirmar: true });
+      const { resultado } = (await request(app).get(`/fases/${fase._id}/movimientos`)).body;
+      expect(resultado.equipos.filter((e) => e.cambio === 'baja').map((e) => e.nombre)).toEqual(['E1']);
+      expect(resultado.equipos.filter((e) => e.cambio === 'desciende')).toEqual([]);
+    });
+
+    it('si se anulan, no cuentan ni los jugados; deshacerlo vuelve todo a como estaba', async () => {
+      const { recalcularFase } = await import('../../src/services/participacionFaseService.js');
+      await recalcularFase(fase._id);
+      const antes = await tablaA();
+      expect((await baja(1, 'post', { regla: 'anula_sus_partidos' })).body).toEqual({ efecto: 'anulado', partidos: 3 });
+      expect(await tablaA()).toMatchObject({ E1: [4, 0, 0, true], E2: [1, 3, 1, false], E3: [expect.any(Number), 0, 1, false], E4: [expect.any(Number), 0, 0, false] });
+      expect(await M.Partido.countDocuments({ estado: 'finalizado' })).toBe(3);
+
+      expect((await baja(1, 'delete')).status).toBe(200);
+      expect(await tablaA()).toEqual(antes);
+      expect(await M.Partido.countDocuments({ estado: 'programado', baja: null })).toBe(1);
+      expect(await M.PT.countDocuments({ estado: 'baja' })).toBe(0);
+      expect((await baja(1, 'delete')).body.codigo).toBe('NO_SE_BAJO');
+    });
+
+    it('según lo jugado depende de la mitad, y no se puede con un partido en juego ni con la tabla cerrada', async () => {
+      await guardar({ bajaEnCurso: 'segun_lo_jugado', confirmar: true });
+      expect((await baja(4)).body.efecto).toBe('anulado');
+      await baja(4, 'delete');
+      expect((await baja(1)).body.efecto).toBe('perdido');
+      await baja(1, 'delete');
+      await M.Partido.collection.updateOne({ equipoLocal: equipos[3]._id }, { $set: { estado: 'en_juego' } });
+      expect((await baja(1)).body.codigo).toBe('EN_JUEGO');
+      expect((await baja(1, 'post', { regla: 'x' })).status).toBe(409);
+      await M.Fase.updateOne({ _id: fase._id }, { estado: 'finalizada' });
+      expect((await baja(1)).body.codigo).toBe('TABLA_CERRADA');
+    });
+  });
+
   describe('aplicar el cambio', () => {
     const cerrar = () => request(app).post(`/fases/${fase._id}/finalizar`).set('Authorization', 'jefa').send({});
     const confirmar = (body = {}, user = 'jefa') => request(app).post(`/fases/${fase._id}/movimientos/confirmar`).set('Authorization', user).send(body);

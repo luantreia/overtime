@@ -52,7 +52,14 @@ export async function actualizarParticipacionFase(id, faseId) {
   }
   if (orConds.length === 0) return;
 
-  const partidos = await Partido.find({ fase: faseId, estado: 'finalizado', $or: orConds }).lean();
+  // Por una baja, un partido puede no contar aunque se haya jugado, o contar sin haberse jugado.
+  const partidos = await Partido.find({
+    fase: faseId,
+    $and: [{ $or: orConds }, { $or: [
+      { estado: 'finalizado', 'baja.efecto': { $ne: 'anulado' } },
+      { estado: 'cancelado', 'baja.efecto': 'perdido' },
+    ] }],
+  }).lean();
 
   let puntos = 0;
   let partidosJugados = 0;
@@ -65,6 +72,17 @@ export async function actualizarParticipacionFase(id, faseId) {
 
   for (const p of partidos) {
     partidosJugados++;
+
+    if (p.estado === 'cancelado') {
+      if (String(p.baja.equipo) === String(equipoId)) {
+        partidosPerdidos++;
+        puntos += (rules.perderPorW ?? 0);
+      } else {
+        partidosGanados++;
+        puntos += (rules.victoria ?? 3);
+      }
+      continue;
+    }
 
     let esLocal = false;
     if (pf?._id && (p?.participacionFaseLocal?.toString?.() === pf._id.toString())) esLocal = true;

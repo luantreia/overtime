@@ -1,5 +1,6 @@
 import { sinCamposProtegidos } from '../../utils/camposProtegidos.js';
 import express from 'express';
+import mongoose from 'mongoose';
 import Fase from '../../models/Competencia/Fase.js';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
@@ -17,6 +18,7 @@ import { recalcularFase } from '../../services/participacionFaseService.js';
 import { requireCompetenciaPermission } from '../../middleware/requireCompetenciaPermission.js';
 import { getCompetenciaIdFromTemporada } from '../../services/competenciaPermissionService.js';
 import { borrarFase } from '../../services/proteccionCompetencias.js';
+import { bajarEquipo, deshacerBaja, verBaja } from '../../services/bajaEnCursoService.js';
 import { armarPromocion, confirmarMovimientos, guardarReglas, verMovimientos } from '../../services/movimientosService.js';
 
 const router = express.Router();
@@ -274,6 +276,7 @@ router.get('/:id/tabla', validarObjectId, async (req, res) => {
           diferenciaPuntos: p.diferenciaPuntos ?? 0,
           clasificado: Boolean(p.clasificado),
           eliminado: Boolean(p.eliminado),
+          seBajo: Boolean(p.baja),
         };
       })
       .sort((a, b) => {
@@ -388,6 +391,49 @@ router.put('/:id/movimientos', validarObjectId, verificarToken, cargarRolDesdeBD
  */
 router.post('/:id/movimientos/confirmar', validarObjectId, verificarToken, cargarRolDesdeBD, esAdminDeEntidad(Fase, 'fase'),
   responderReglas((req) => confirmarMovimientos({ faseId: req.params.id, body: req.body, uid: req.user.uid })));
+
+/**
+ * @swagger
+ * /api/fases/{id}/bajas/{equipo}:
+ *   get:
+ *     summary: "Qué pasaría si el equipo se baja con el torneo empezado: { regla, jugados, faltan, jugoLaMitad }"
+ *     tags: [Fases]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *       - { in: path, name: equipo, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: Resumen }
+ *   post:
+ *     summary: "Baja al equipo. Body opcional { regla } para aplicar otra que la del torneo"
+ *     tags: [Fases]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *       - { in: path, name: equipo, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "{ efecto: perdido | anulado, partidos }" }
+ *       409: { description: "TABLA_CERRADA, YA_SE_BAJO o EN_JUEGO" }
+ *   delete:
+ *     summary: Deshace la baja mientras la tabla esté abierta
+ *     tags: [Fases]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *       - { in: path, name: equipo, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: Deshecha }
+ *       409: { description: "TABLA_CERRADA o NO_SE_BAJO" }
+ */
+const conEquipo = (fn) => responderReglas((req) => {
+  const { id, equipo } = req.params;
+  if (!mongoose.isObjectIdOrHexString(equipo)) throw Object.assign(new Error('El equipo no es válido.'), { status: 400 });
+  return fn({ faseId: id, equipoId: equipo, uid: req.user.uid, regla: req.body?.regla });
+});
+const soloAdmin = [validarObjectId, verificarToken, cargarRolDesdeBD, esAdminDeEntidad(Fase, 'fase')];
+router.get('/:id/bajas/:equipo', soloAdmin, conEquipo(verBaja));
+router.post('/:id/bajas/:equipo', soloAdmin, conEquipo(bajarEquipo));
+router.delete('/:id/bajas/:equipo', soloAdmin, conEquipo(deshacerBaja));
 
 // Crear fase (usuario autenticado)
 /**

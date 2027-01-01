@@ -38,6 +38,8 @@ export const StandingsService = {
     // Función para procesar y ordenar un grupo de participaciones
     const ordenarGrupo = (lista) => {
       return [...lista].sort((a, b) => {
+        // El que se bajó queda último, tenga los puntos que tenga.
+        if (!a.baja !== !b.baja) return a.baja ? 1 : -1;
         for (const criterio of criterios) {
           if (criterio === 'PUNTOS') {
             const ptsA = Number(a.puntos || 0);
@@ -121,7 +123,7 @@ export const StandingsService = {
       // Aplicar reglas de clasificado/eliminado basadas en 'progresion'
       if (config.progresion) {
         const { clasificanDirecto } = config.progresion;
-        if (clasificanDirecto && pos <= clasificanDirecto) {
+        if (clasificanDirecto && pos <= clasificanDirecto && !p.baja) {
           updateData.clasificado = true;
           updateData.eliminado = false;
         } else {
@@ -205,7 +207,7 @@ export const StandingsService = {
     if (!progresion) return { mensaje: 'No hay configuración de progresión' };
 
     // Calculamos standings finales
-    const standings = await this.calculateStandings(faseId);
+    const standings = (await this.calculateStandings(faseId)).filter((p) => !p.baja);
 
     const sigueEmpatado = await this.comparadorDeEmpates(faseId);
 
