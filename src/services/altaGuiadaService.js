@@ -85,7 +85,8 @@ async function exigirPermiso({ competenciaId, organizacionId, usuarioId, rolGlob
 
 /**
  * Con qué división seguiría cada equipo. Si el último torneo tiene reglas de ascenso, sale de ellas; si
- * no, es la última que jugó, corregida por la promoción si se jugó.
+ * no, es la última que jugó, corregida por la promoción si se jugó. `tablaAbierta`: el nombre del
+ * torneo, si salió de una tabla que todavía puede cambiar.
  */
 async function zonasParaRepetir(fases) {
   const zonas = new Map();
@@ -94,7 +95,7 @@ async function zonasParaRepetir(fases) {
   const segunReglas = ultimo?.configuracion?.movimientos ? await divisionesParaLaSiguiente(ultimo._id) : null;
   if (segunReglas?.equipos.length) {
     for (const { equipo, ...e } of segunReglas.equipos) zonas.set(equipo, e);
-    return zonas;
+    return { zonas, tablaAbierta: segunReglas.confirmado || segunReglas.tablaCerrada ? null : ultimo.nombre };
   }
   const conZona = await ParticipacionFase.find({ fase: { $in: fases.map((f) => f._id) } })
     .select('fase grupo division participacionTemporada')
@@ -117,7 +118,7 @@ async function zonasParaRepetir(fases) {
       zonas.set(String(s.equipoId), { zona: s.divisionSugerida, cambio: s.divisionSugerida < s.divisionActual ? 'asciende' : 'desciende' });
     }
   }
-  return zonas;
+  return { zonas, tablaAbierta: null };
 }
 
 /** Lo que necesita el asistente para abrir otra temporada de una liga. */
@@ -145,7 +146,7 @@ export async function datosParaAlta({ competenciaId, usuarioId, rolGlobal }) {
   if (base) {
     const deBase = fases.filter((f) => String(f.temporada) === String(base._id));
     const ordenadas = ordenarFases(deBase);
-    const zonas = await zonasParaRepetir(deBase);
+    const { zonas, tablaAbierta } = await zonasParaRepetir(deBase);
     const enBase = new Set(participaciones.filter((p) => String(p.temporada) === String(base._id)).map((p) => String(p.equipo)));
     // En el orden de `equipos` (por nombre), sin los que ya no existen ni los que ahora necesitan invitación.
     const jugaron = equipos.map((e) => String(e._id)).filter((e) => enBase.has(e) && !zonas.get(e)?.noSigue);
@@ -155,6 +156,7 @@ export async function datosParaAlta({ competenciaId, usuarioId, rolGlobal }) {
       fases: ordenadas.map((f) => ({ nombre: f.nombre, tipo: f.tipo })),
       preguntaClasificados: preguntaClasificados(ordenadas),
       clasifican: ordenadas[0]?.configuracion?.progresion?.clasificanDirecto ?? 0,
+      tablaAbierta,
       equipos: jugaron.map((equipo) => ({ equipo, zona: null, cambio: null, ...zonas.get(equipo) })),
     };
   }
@@ -348,7 +350,7 @@ export async function sumarAFaseInicial({ participacion, faseId, zona, session }
 }
 
 async function guardar({ pedido, usuarioId, session, certamenId = null }) {
-  const { competenciaId, nueva, temporada, copiarDe, formato, clasifican, equipos, generarFixture } = pedido;
+  const { competenciaId, nueva, temporada, copiarDe, formato, clasifican, torneos, movimientos, equipos, generarFixture } = pedido;
 
   // Una LoD no lleva equipos ni fases: sus modalidades se suman con altaLod.
   if (certamenId) await exigirMismoTipo({ certamenId, rankedEnabled: false }, session);
@@ -392,7 +394,7 @@ async function guardar({ pedido, usuarioId, session, certamenId = null }) {
     plan = fasesCopiadas(viejas, clasifican);
   } else {
     if (formato.endsWith('_playoff') && clasifican < 1) throw new AltaGuiadaError(400, 'Elegí cuántos pasan a playoffs.');
-    plan = fasesDeFormato(formato, clasifican);
+    plan = fasesDeFormato(formato, clasifican, { torneos, movimientos });
   }
   validarZonas(plan[0].tipo, equipos);
 

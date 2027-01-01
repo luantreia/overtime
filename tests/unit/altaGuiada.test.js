@@ -189,6 +189,23 @@ describe('liga nueva', () => {
     expect(r.status).toBe(201);
   });
 
+  it('en divisiones crea Apertura y Clausura, cada uno con su promoción y sus reglas', async () => {
+    const movimientos = { descienden: 1, ascienden: 2, promocion: 1 };
+    const pedido = (nombre, extra) => alta({ competencia: { organizacion: String(org._id), nombre, modalidad: 'Cloth', categoria: 'Mixto' }, temporada, formato: 'liga', equipos: [], ...extra });
+    const fasesDe = async (r) => M.Fase.find({ temporada: r.body.temporadaId }).sort('orden').lean();
+
+    const dos = await fasesDe(await pedido('Dos', { torneos: 2, movimientos }));
+    expect(dos.map((f) => [f.nombre, f.tipo])).toEqual([['Apertura', 'liga'], ['Promoción Apertura', 'promocion'], ['Clausura', 'liga'], ['Promoción Clausura', 'promocion']]);
+    expect([dos[1].faseOrigenA, dos[3].faseOrigenA]).toEqual([dos[0]._id, dos[2]._id]);
+    expect([dos[0], dos[2]].map((f) => f.configuracion.movimientos)).toEqual([0, 1].map(() => expect.objectContaining({ ...movimientos, cubreBaja: 'perdedor_promocion' })));
+
+    expect((await fasesDe(await pedido('Una', { movimientos: { promocion: 0 } }))).map((f) => f.nombre)).toEqual(['Fase Regular']);
+    const sinReglas = await fasesDe(await pedido('Sin', {}));
+    expect([sinReglas.length, sinReglas[0].configuracion.movimientos]).toEqual([1, null]);
+    expect((await pedido('Mal', { torneos: 3 })).status).toBe(400);
+    expect((await pedido('Mal', { movimientos: { ascienden: 99 } })).status).toBe(400);
+  });
+
   it('no arma partidos si todavía nadie aceptó, y no guarda nada', async () => {
     const antes = await contar();
     expect((await alta(nueva({ generarFixture: true }))).body.codigo).toBe('POCOS_EQUIPOS');

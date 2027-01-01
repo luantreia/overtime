@@ -3,6 +3,8 @@
 // Reglas del alta guiada de ligas, sin base de datos: validar el pedido, ordenar las fases y armar
 // el formato. El servicio (services/altaGuiadaService.js) sólo guarda lo que sale de acá.
 
+import { leerReglas } from './movimientosDivision.js';
+
 export const FORMATOS = ['liga', 'liga_playoff', 'grupos_playoff', 'eliminacion'];
 export const MAX_EQUIPOS = 64;
 
@@ -68,6 +70,11 @@ export function leerPedido(body = {}) {
   const clasifican = Number(body.clasifican ?? 0);
   if (!Number.isInteger(clasifican) || clasifican < 0 || clasifican > MAX_EQUIPOS) invalido('La cantidad que clasifica no es válida.');
 
+  // Con divisiones se elige si el año es un solo torneo o Apertura y Clausura, y quién sube y baja.
+  const torneos = body.torneos ?? 1;
+  if (![1, 2].includes(torneos)) invalido('Elegí un torneo en el año, o Apertura y Clausura.');
+  const conReglas = !copiarDe && body.formato === 'liga';
+
   return {
     competenciaId,
     nueva,
@@ -75,6 +82,8 @@ export function leerPedido(body = {}) {
     copiarDe,
     formato: copiarDe ? null : body.formato,
     clasifican,
+    torneos: conReglas ? torneos : 1,
+    movimientos: conReglas && body.movimientos ? leerReglas(body.movimientos) : null,
     equipos,
     generarFixture: body.generarFixture === true,
   };
@@ -95,14 +104,23 @@ export function ordenarFases(fases = []) {
 }
 
 /** Fases nuevas de un formato simple. `destino` y `origen` son posiciones dentro de la lista. */
-export function fasesDeFormato(formato, clasifican) {
+export function fasesDeFormato(formato, clasifican, { torneos = 1, movimientos = null } = {}) {
   const tabla = (nombre, tipo) => ({
     nombre, tipo,
     configuracion: { puntuacion: PUNTUACION, criteriosDesempate: DESEMPATE },
     ...(tipo === 'grupo' ? { numeroClasificados: clasifican } : {}),
   });
   if (formato === 'eliminacion') return [{ nombre: 'Playoffs', tipo: 'playoff' }];
-  if (formato === 'liga') return [tabla('Fase Regular', 'liga')];
+  if (formato === 'liga') {
+    return (torneos === 2 ? ['Apertura', 'Clausura'] : ['Fase Regular']).flatMap((nombre, i) => {
+      const liga = tabla(nombre, 'liga');
+      if (!movimientos) return [liga];
+      liga.configuracion.movimientos = movimientos;
+      if (!movimientos.promocion) return [liga];
+      // Cada torneo tiene su promoción: la que lo nombra como origen.
+      return [liga, { nombre: torneos === 2 ? `Promoción ${nombre}` : 'Promoción', tipo: 'promocion', origenA: i * 2 }];
+    });
+  }
   return [
     { ...tabla(formato === 'grupos_playoff' ? 'Fase de grupos' : 'Fase Regular', formato === 'grupos_playoff' ? 'grupo' : 'liga'), clasifican, destino: 1 },
     { nombre: 'Playoffs', tipo: 'playoff', origenA: 0 },

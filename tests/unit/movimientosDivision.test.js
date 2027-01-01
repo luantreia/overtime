@@ -273,18 +273,20 @@ describe('rutas', () => {
 
     it('la edición siguiente arranca con todos ubicados, y reabrir la tabla borra lo confirmado', async () => {
       await M.Fase.deleteOne({ _id: clausura._id });
-      await cerrar();
       const liga = (await M.Temporada.findById(fase.temporada).lean()).competencia;
-      const anterior = async () => (await request(app).get(`/competencias/${liga}/alta-guiada`).set('Authorization', 'jefa')).body.anterior.equipos;
+      const anterior = async () => (await request(app).get(`/competencias/${liga}/alta-guiada`).set('Authorization', 'jefa')).body.anterior;
+      expect((await anterior()).tablaAbierta).toBe(fase.nombre);
+      await cerrar();
+      expect((await anterior()).tablaAbierta).toBeNull();
       const zonas = (lista) => Object.fromEntries(lista.map((e) => [e.equipo, e.zona]));
       // Sin la promoción, esos dos figuran a definir donde estaban.
-      expect((await anterior()).filter((e) => e.aDefinir).map((e) => e.equipo).sort()).toEqual([id(3), id(6)].sort());
+      expect((await anterior()).equipos.filter((e) => e.aDefinir).map((e) => e.equipo).sort()).toEqual([id(3), id(6)].sort());
 
       await jugarPromocion(1, 3);
-      expect(zonas(await anterior())).toMatchObject({ [id(3)]: 'B', [id(4)]: 'B', [id(5)]: 'A', [id(6)]: 'A' });
+      expect(zonas((await anterior()).equipos)).toMatchObject({ [id(3)]: 'B', [id(4)]: 'B', [id(5)]: 'A', [id(6)]: 'A' });
       const r = await confirmar({ bajas: [id(1)] });
       expect([r.status, r.body.proximo]).toEqual([200, null]);
-      const lista = await anterior();
+      const lista = (await anterior()).equipos;
       expect(lista.some((e) => e.equipo === id(1))).toBe(false);
       expect(lista.find((e) => e.equipo === id(5)).cambio).toBe('asciende');
 
