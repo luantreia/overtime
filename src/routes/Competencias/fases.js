@@ -20,6 +20,7 @@ import { getCompetenciaIdFromTemporada } from '../../services/competenciaPermiss
 import { borrarFase } from '../../services/proteccionCompetencias.js';
 import { bajarEquipo, deshacerBaja, verBaja } from '../../services/bajaEnCursoService.js';
 import { armarPromocion, confirmarMovimientos, guardarReglas, verMovimientos } from '../../services/movimientosService.js';
+import { zonasDeTabla } from '../../utils/movimientosDivision.js';
 
 const router = express.Router();
 
@@ -232,6 +233,16 @@ router.get('/:id', validarObjectId, async (req, res) => {
  *       404: { $ref: '#/components/responses/NotFound' }
  */
 
+const cantidades = ({ descienden, ascienden, promocion }) => ({ descienden, ascienden, promocion });
+
+/** Zonas por fila. Sin posiciones calculadas o sin partidos jugados, marcarlas sería inventar. */
+function zonasDeLaTabla({ filas, reglas, fuera }) {
+  const conDivision = filas.filter((f) => f.division);
+  const empezo = conDivision.some((f) => f.partidosJugados > 0) && conDivision.every((f) => f.posicion !== null);
+  if (!reglas || !empezo) return new Map();
+  return zonasDeTabla({ filas: conDivision.map((f) => ({ equipo: f._id, division: f.division, posicion: f.posicion })), reglas, fuera });
+}
+
 /**
  * Tabla de posiciones para consumo de cualquier panel.
  *
@@ -246,13 +257,13 @@ router.get('/:id', validarObjectId, async (req, res) => {
  */
 router.get('/:id/tabla', validarObjectId, async (req, res) => {
   try {
-    const fase = await Fase.findById(req.params.id).select('nombre tipo configuracion').lean();
+    const fase = await Fase.findById(req.params.id).select('nombre tipo configuracion cambiosDeReglas cambioDivisiones').lean();
     if (!fase) return res.status(404).json({ error: 'Fase no encontrada' });
 
     const participaciones = await ParticipacionFase.find({ fase: req.params.id })
       .populate({
         path: 'participacionTemporada',
-        select: 'equipo',
+        select: 'equipo estado',
         populate: { path: 'equipo', select: 'nombre escudo' },
       })
       .lean();
@@ -290,12 +301,25 @@ router.get('/:id/tabla', validarObjectId, async (req, res) => {
         return b.diferenciaPuntos - a.diferenciaPuntos;
       });
 
+    const reglas = fase.tipo === 'liga' ? fase.configuracion?.movimientos ?? null : null;
+    // Con el cambio de divisiones ya confirmado, quien se baja después no corre las zonas.
+    const fuera = new Set(participaciones
+      .filter((p) => p.baja || (!fase.cambioDivisiones && p.participacionTemporada?.estado !== 'activo'))
+      .map((p) => String(p._id)));
+    const zonas = zonasDeLaTabla({ filas, reglas, fuera });
+    const ultimoCambio = reglas ? fase.cambiosDeReglas?.at(-1) : null;
+
     return res.json({
       fase: { _id: String(fase._id), nombre: fase.nombre, tipo: fase.tipo },
+      // null: torneo sin reglas de ascenso. `cambio`: la última vez que se tocaron con el torneo empezado.
+      reglas: reglas && {
+        ...cantidades(reglas),
+        cambio: ultimoCambio ? { en: ultimoCambio.en, antes: ultimoCambio.antes ? cantidades(ultimoCambio.antes) : null } : null,
+      },
       // Si nunca se recalculó, el orden que se devuelve es el de respaldo y conviene decirlo:
       // la UI puede avisar que la tabla es provisoria en vez de presentarla como oficial.
       calculada: filas.some((f) => f.posicion !== null),
-      posiciones: filas,
+      posiciones: filas.map((f) => ({ ...f, zona: zonas.get(f._id) ?? null })),
     });
   } catch (error) {
     console.error('Error obteniendo la tabla de posiciones:', error);

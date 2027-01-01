@@ -89,6 +89,16 @@ function segunLaTabla({ filas, divisiones, reglas, fuera }) {
   return { quedan, destino, rol, cruces };
 }
 
+/**
+ * En qué zona de la tabla está cada equipo: 'asciende', 'promocion' o 'desciende'. Es la foto de hoy,
+ * sin mirar cómo salió la promoción. `fuera`: los que se bajaron, que ocupan un descenso directo.
+ * @returns {Map<string, 'asciende'|'promocion'|'desciende'>} los que no están en una zona no aparecen
+ */
+export function zonasDeTabla({ filas, reglas, fuera = new Set() }) {
+  const { rol } = segunLaTabla({ filas, divisiones: ordenarDivisiones(filas.map((f) => f.division)), reglas, fuera });
+  return new Map([...rol].map(([equipo, r]) => [equipo, r.startsWith('promo-') ? 'promocion' : r]));
+}
+
 /** El equipo que gana el cruce, o null si falta jugarlo o desempatarlo. */
 function ganadorDe({ arriba, abajo, marcadorArriba, marcadorAbajo, jugado }, { promocionEmpatada }) {
   if (!jugado) return null;

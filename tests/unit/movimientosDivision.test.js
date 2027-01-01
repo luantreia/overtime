@@ -3,7 +3,7 @@ import express from 'express';
 import mongoose from 'mongoose';
 import request from 'supertest';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
-import { REGLAS_POR_DEFECTO, calcularMovimientos, exigirQueEntren, leerReglas } from '../../src/utils/movimientosDivision.js';
+import { REGLAS_POR_DEFECTO, calcularMovimientos, exigirQueEntren, leerReglas, zonasDeTabla } from '../../src/utils/movimientosDivision.js';
 
 jest.unstable_mockModule('../../src/middleware/authMiddleware.js', () => ({
   default: (req, res, next) => {
@@ -138,6 +138,23 @@ it('valida las reglas y que alcancen los equipos', () => {
   expect(() => exigirQueEntren(con(), [])).not.toThrow();
 });
 
+describe('zonas de la tabla', () => {
+  const filas = tabla({ A: ['a1', 'a2', 'a3', 'a4'], B: ['b1', 'b2', 'b3', 'b4', 'b5'], C: ['c1', 'c2', 'c3'] });
+  const zonas = (reglas, fuera = []) => Object.fromEntries(zonasDeTabla({ filas, reglas: con(reglas), fuera: new Set(fuera) }));
+
+  it('la división del medio tiene de los dos lados, y las puntas de uno', () => {
+    expect(zonas({})).toEqual({
+      a3: 'promocion', a4: 'desciende', b1: 'asciende', b2: 'promocion', b4: 'promocion', b5: 'desciende', c1: 'asciende', c2: 'promocion',
+    });
+    expect(zonas({ descienden: 0, ascienden: 0, promocion: 0 })).toEqual({});
+  });
+
+  it('el que se bajó ocupa el descenso directo y no está en ninguna zona', () => {
+    const z = zonas({}, ['a4']);
+    expect([z.a4, z.a3, z.a2]).toEqual([undefined, 'promocion', undefined]);
+  });
+});
+
 describe('rutas', () => {
   const M = {};
   let app, mongo, fase, equipos;
@@ -194,6 +211,26 @@ describe('rutas', () => {
     const { configuracion, cambiosDeReglas: [cambio] } = await M.Fase.findById(fase._id).lean();
     expect(configuracion.movimientos.descienden).toBe(0);
     expect(cambio).toMatchObject({ por: 'jefa', antes: { descienden: 1 }, despues: { descienden: 0 } });
+  });
+
+  it('la tabla pública trae las reglas, las zonas y el cambio de reglas, sin decir quién lo hizo', async () => {
+    const verTabla = async () => (await request(app).get(`/fases/${fase._id}/tabla`)).body;
+    const marcadas = (t) => Object.fromEntries(t.posiciones.filter((f) => f.zona).map((f) => [f.equipo.nombre, f.zona]));
+    expect((await verTabla()).reglas).toBeNull();
+    await guardar({});
+    // Todavía no se jugó nada: hay reglas pero no zonas.
+    let t = await verTabla();
+    expect([t.reglas, marcadas(t)]).toEqual([{ descienden: 1, ascienden: 1, promocion: 1, cambio: null }, {}]);
+
+    const pfs = await M.PF.find({ fase: fase._id }).sort({ puntos: -1 });
+    await Promise.all(pfs.map((pf, i) => M.PF.updateOne({ _id: pf._id }, { posicion: (i % 4) + 1, partidosJugados: 3 })));
+    expect(marcadas(await verTabla())).toEqual({ E3: 'promocion', E4: 'desciende', E5: 'asciende', E6: 'promocion' });
+
+    await M.Partido.collection.insertOne({ fase: fase._id, estado: 'finalizado', equipoLocal: equipos[0]._id, equipoVisitante: equipos[1]._id });
+    await guardar({ promocion: 0, confirmar: true });
+    t = await verTabla();
+    expect(marcadas(t)).toEqual({ E4: 'desciende', E5: 'asciende' });
+    expect(t.reglas).toEqual({ descienden: 1, ascienden: 1, promocion: 0, cambio: { en: expect.any(String), antes: { descienden: 1, ascienden: 1, promocion: 1 } } });
   });
 
   it('editar la fase no pisa ni cambia las reglas, y un ajeno no puede tocarlas', async () => {
