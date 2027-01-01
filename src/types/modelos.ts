@@ -125,6 +125,8 @@ export type PartidoModalidad = 'Foam' | 'Cloth';
 export type PartidoModoEstadisticas = 'automatico' | 'manual';
 export type PartidoModoVisualizacion = 'automatico' | 'manual' | 'mixto';
 export type PartidoVisitante = 'rojo' | 'azul';
+export type PedidoJugarEstado = 'nuevo' | 'contactado' | 'derivado' | 'vino' | 'no_vino';
+export type PedidoJugarExperiencia = 'nunca' | 'alguna_vez' | 'juego';
 export type PlanillaEquipoEstado = 'borrador' | 'pendiente_oficializacion' | 'oficializada' | 'rechazada';
 export type PlanillaEquipoFuentePreferida = 'oficial' | 'planilla';
 export type PlanillaEquipoModo = 'sets' | 'directa';
@@ -1303,6 +1305,20 @@ export interface Partido {
     delta?: number;
     _id: string;
     }>;
+  _id: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PedidoJugar {
+  nombre: string;
+  telefono: string;
+  zona: string;
+  experiencia: PedidoJugarExperiencia;
+  dias: string;
+  sede: Ref<Sede> | null;
+  estado: PedidoJugarEstado;
+  nota: string;
   _id: string;
   createdAt?: string;
   updatedAt?: string;

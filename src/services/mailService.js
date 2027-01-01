@@ -143,3 +143,15 @@ export async function enviarMailOrganizacionAprobada({ to, nombre, organizacion 
       `Entrá con el mismo usuario y contraseña que usás en Overtime.`,
   });
 }
+
+/** Alguien quiere empezar a jugar. El teléfono no va en el mail: se ve sólo en Admin. */
+export async function enviarMailPedidoJugar({ to, nombre, zona, sede }) {
+  const base = (process.env.ADMIN_URL || 'https://admin.overtimedodgeball.com').replace(/\/+$/, '');
+  return enviarMail({
+    to,
+    subject: `${nombre} quiere jugar en ${zona}`,
+    text:
+      `${nombre} (${zona}) quiere empezar a jugar.${sede ? `\nLo pidió desde la sede ${sede}.` : ''}\n\n` +
+      `Escribile por WhatsApp desde acá:\n${base}/pedidos-jugar`,
+  });
+}
