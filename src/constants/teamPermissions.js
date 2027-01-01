@@ -13,6 +13,12 @@ export const TEAM_PERMISSION_VALUES = [
   'team.*',
 ];
 
+/**
+ * Lo que puede hacer la organización a la que le dieron el equipo. Afuera a propósito: lo que el
+ * staff anota, alineación y resultados (si organiza la liga sería juez y parte), el staff y el borrado.
+ */
+export const PERMISOS_GESTION_ORGANIZACION = ['team.settings.manage', 'members.manage', 'trainings.manage'];
+
 export const TEAM_MEMBER_ROLE_VALUES = [
   'jugador',
   'entrenador',

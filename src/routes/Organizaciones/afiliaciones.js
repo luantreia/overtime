@@ -5,6 +5,7 @@ import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import { LADOS_AFILIACION } from '../../models/Organizacion/Afiliacion.js';
 import { AfiliacionError, afiliadoA, cadena, elegirVisibilidad, paraGestionar, pedir, responder, terminar } from '../../services/afiliacionService.js';
+import { cambiarGestion } from '../../services/gestionEquiposService.js';
 import { agendaDeOrganizacion } from '../../services/agendaAfiliadosService.js';
 
 const router = express.Router();
@@ -177,6 +178,25 @@ router.put('/:id/visibilidad', validarObjectId, manejar(async (req, quien) => {
   const { actividades, sedes } = req.body?.oculta ?? {};
   if (typeof actividades !== 'boolean' || typeof sedes !== 'boolean') throw new AfiliacionError(400, 'Indicá qué querés ocultar');
   await elegirVisibilidad({ id: req.params.id, lado: ladoDe(req.body.lado), oculta: { actividades, sedes }, ...quien });
+  return { ok: true };
+}));
+
+/**
+ * @swagger
+ * /api/afiliaciones/{id}/gestion:
+ *   put:
+ *     summary: El equipo deja (o deja de dejar) que la organización lo administre. La organización sólo puede soltarlo.
+ *     tags: [Afiliaciones]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: Guardado }
+ *       409: { description: La afiliación terminó o ya lo administra otra organización }
+ */
+router.put('/:id/gestion', validarObjectId, manejar(async (req, quien) => {
+  if (typeof req.body?.activa !== 'boolean') throw new AfiliacionError(400, 'Indicá si la organización administra el equipo');
+  await cambiarGestion({ id: req.params.id, lado: ladoDe(req.body.lado), activa: req.body.activa, ...quien });
   return { ok: true };
 }));
 

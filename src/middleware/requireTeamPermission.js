@@ -1,5 +1,6 @@
 import { hasTeamPermission } from '../services/teamPermissionService.js';
 
+/** `permission` puede ser una lista: alcanza con tener uno. */
 export const requireTeamPermission = ({ permission, resolveEquipoId, missingMessage }) => {
   return async (req, res, next) => {
     try {
@@ -8,12 +9,11 @@ export const requireTeamPermission = ({ permission, resolveEquipoId, missingMess
         return res.status(400).json({ error: missingMessage || 'No se pudo resolver el equipo para validar permisos' });
       }
 
-      const allowed = await hasTeamPermission({
-        equipoId,
-        usuarioId: req.user?.uid,
-        rolGlobal: req.user?.rol,
-        permission,
-      });
+      let allowed = false;
+      for (const uno of [].concat(permission)) {
+        allowed = await hasTeamPermission({ equipoId, usuarioId: req.user?.uid, rolGlobal: req.user?.rol, permission: uno });
+        if (allowed) break;
+      }
 
       if (!allowed) {
         return res.status(403).json({ error: 'No tienes permisos suficientes para esta acción en el equipo' });

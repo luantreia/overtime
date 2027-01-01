@@ -214,7 +214,7 @@ export function appParaSolicitud(tipo) {
 
 /** A quién se le avisa y en qué panel lo resuelve: el equipo en el de DT, la organización en el suyo. */
 export function destinatariosPorApp(tipo, grupos = {}) {
-  const APPS = { equipo: 'dt', competencia: 'organizaciones', organizacion: 'organizaciones', jugador: 'manager' };
+  const APPS = { gestores: 'organizaciones', equipo: 'dt', competencia: 'organizaciones', organizacion: 'organizaciones', jugador: 'manager' };
   const porApp = {};
   const vistos = new Set();
   for (const grupo of [...Object.keys(APPS).filter((g) => grupos[g]), ...Object.keys(grupos).filter((g) => !APPS[g])]) {

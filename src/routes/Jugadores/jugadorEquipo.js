@@ -7,6 +7,7 @@ import Equipo from '../../models/Equipo/Equipo.js';
 import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
+import { hasTeamPermission } from '../../services/teamPermissionService.js';
 import { contratoSolapado, mensajeSolapamiento } from '../../services/contratoEquipoService.js';
 
 const router = express.Router();
@@ -18,6 +19,10 @@ const { Types } = mongoose;
  *   name: JugadorEquipo
  *   description: Gestión de las relaciones entre jugadores y equipos
  */
+
+/** Admin del equipo, o la organización que lo administra. */
+const manejaPlantel = (equipoId, user) =>
+  hasTeamPermission({ equipoId: String(equipoId), usuarioId: user.uid, rolGlobal: user.rol, permission: 'members.manage' });
 
 // --- Middleware: Verifica si usuario puede gestionar una solicitud
 async function esAdminEquipoOJugadorSolicitante(req, res, next) {
@@ -37,10 +42,7 @@ async function esAdminEquipoOJugadorSolicitante(req, res, next) {
 
   if (!equipo || !jugador) return res.status(404).json({ message: 'Equipo o jugador no encontrados' });
 
-  const esAdminEquipo =
-    equipo.creadoPor?.toString() === usuarioId ||
-    equipo.administradores?.includes(usuarioId) ||
-    rol === 'admin';
+  const esAdminEquipo = await manejaPlantel(equipo._id, req.user);
 
   const esAdminJugador =
     jugador.creadoPor?.toString() === usuarioId ||
@@ -54,6 +56,7 @@ async function esAdminEquipoOJugadorSolicitante(req, res, next) {
   }
 
   req.relacion = relacion;
+  req.manejaPlantel = esAdminEquipo;
   req.equipo = equipo;
   req.jugador = jugador;
   next();
@@ -99,7 +102,7 @@ async function puedeCrearRelacionJugadorEquipo(req, res, next) {
     // Excepción: una ficha de jugador sin administradores (nadie la reclamó) no tiene a quién
     // pedirle consentimiento, así que el admin del equipo puede ficharla.
     const jugadorSinDuenio = !(jugador.administradores || []).length;
-    if (!esAdminDe(equipo) || (!esAdminDe(jugador) && !jugadorSinDuenio)) {
+    if (!(await manejaPlantel(equipoId, req.user)) || (!esAdminDe(jugador) && !jugadorSinDuenio)) {
       return res.status(403).json({
         message: 'Para crear el contrato directo tenés que administrar el equipo y el jugador. Si no, mandá una solicitud de fichaje para que la otra parte la apruebe.',
       });
@@ -420,12 +423,7 @@ router.get('/opciones', verificarToken, cargarRolDesdeBD, async (req, res) => {
       const equipoDB = await Equipo.findById(equipo).lean();
       if (!equipoDB) return res.status(404).json({ message: 'Equipo no encontrado' });
 
-      const esAdminEquipo =
-        rol === 'admin' ||
-        equipoDB.creadoPor?.toString() === usuarioId ||
-        (equipoDB.administradores || []).map(id => id?.toString?.()).includes(usuarioId);
-
-      if (!esAdminEquipo) return res.status(403).json({ message: 'No autorizado' });
+      if (!(await manejaPlantel(equipo, req.user))) return res.status(403).json({ message: 'No autorizado' });
 
       const relaciones = await JugadorEquipo.find({
         equipo,
@@ -714,7 +712,7 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, esAdminEquipoOJugadorSolici
     }
 
     const fueEquipo = fueHechaPorEquipo(relacion, req.equipo);
-    const esAdminEquipo = req.equipo?.creadoPor?.toString() === usuarioId || (req.equipo?.administradores || []).some((a) => String(a) === String(usuarioId)) || rol === 'admin';
+    const esAdminEquipo = req.manejaPlantel;
     const esAdminJugador = req.jugador?.creadoPor?.toString() === usuarioId || (req.jugador?.administradores || []).some((a) => String(a) === String(usuarioId)) || rol === 'admin';
 
     // --- Cambios de estado si está pendiente

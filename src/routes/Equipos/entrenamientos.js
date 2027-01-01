@@ -37,6 +37,9 @@ const equipoDelEntrenamiento = async (id) => {
   return doc ? String(doc.equipo) : null;
 };
 
+/** Quien carga los entrenamientos ve la agenda, aunque no vea las estadísticas (la organización que administra). */
+const VER_AGENDA = ['stats.view_private', 'trainings.manage'];
+
 const permisoPorEquipoEnQuery = (permission) =>
   requireTeamPermission({
     permission,
@@ -77,7 +80,7 @@ router.get(
   '/',
   verificarToken,
   cargarRolDesdeBD,
-  permisoPorEquipoEnQuery('stats.view_private'),
+  permisoPorEquipoEnQuery(VER_AGENDA),
   async (req, res) => {
     try {
       const equipoId = req.equipoIdPermisos;
@@ -342,7 +345,7 @@ const avisarHorario = (equipoId, excluir, texto) =>
     });
   });
 
-router.get('/horarios', verificarToken, cargarRolDesdeBD, permisoPorEquipoEnQuery('stats.view_private'), async (req, res) => {
+router.get('/horarios', verificarToken, cargarRolDesdeBD, permisoPorEquipoEnQuery(VER_AGENDA), async (req, res) => {
   try {
     const horarios = await ActividadRecurrente.find({ equipo: req.equipoIdPermisos, activa: true }).lean();
     const orden = (h) => (DIAS_SEMANA.indexOf(h.diaSemana) + 6) % 7;
@@ -875,6 +878,10 @@ router.put(
         });
       }
 
+      if (!(await veNotasDelStaff(req))) {
+        delete actualizado.cierre;
+        delete actualizado.ejercicios;
+      }
       return res.json({ ...actualizado, _id: String(actualizado._id) });
     } catch (error) {
       console.error('Error editando entrenamiento:', error);

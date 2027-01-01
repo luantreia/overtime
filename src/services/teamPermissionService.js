@@ -5,10 +5,27 @@ import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import EstadisticasJugadorSet from '../models/Jugador/EstadisticasJugadorSet.js';
 import EstadisticasJugadorPartido from '../models/Jugador/EstadisticasJugadorPartido.js';
 import EstadisticasJugadorPartidoManual from '../models/Jugador/EstadisticasJugadorPartidoManual.js';
-import { permissionImplies, mergePermissions } from '../constants/teamPermissions.js';
+import Organizacion from '../models/Organizacion.js';
+import Afiliacion from '../models/Organizacion/Afiliacion.js';
+import { PERMISOS_GESTION_ORGANIZACION, permissionImplies, mergePermissions } from '../constants/teamPermissions.js';
+import { hasOrgPermission } from './orgPermissionService.js';
 import { rolesDe } from '../utils/rolesDeMiembro.js';
 
 const { Types } = mongoose;
+
+/** La organización que hoy administra el equipo: `{ _id, organizacion, gestion }` o null. */
+export async function gestionDelEquipo(equipoId, session = null) {
+  const a = await Afiliacion.findOne({ equipo: equipoId, estado: 'activa', 'gestion.activa': true })
+    .select('organizacion gestion').session(session).lean();
+  if (!a || !(await Organizacion.exists({ _id: a.organizacion, activa: { $ne: false } }).session(session))) return null;
+  return a;
+}
+
+async function gestionaDesdeOrganizacion({ equipoId, usuarioId, permission }) {
+  if (!PERMISOS_GESTION_ORGANIZACION.includes(permission)) return false;
+  const gestion = await gestionDelEquipo(equipoId);
+  return !!gestion && hasOrgPermission({ organizacionId: String(gestion.organizacion), usuarioId, permission: 'teams.manage' });
+}
 
 export async function hasTeamPermission({ equipoId, usuarioId, rolGlobal, permission }) {
   if (!usuarioId || !equipoId || !Types.ObjectId.isValid(equipoId)) return false;
@@ -28,10 +45,8 @@ export async function hasTeamPermission({ equipoId, usuarioId, rolGlobal, permis
     estado: 'activo',
   }).select('rol roles permisos').lean();
 
-  if (!miembro) return false;
-
-  const permisos = mergePermissions(rolesDe(miembro), miembro.permisos || []);
-  return permissionImplies(permisos, permission);
+  const permisos = miembro ? mergePermissions(rolesDe(miembro), miembro.permisos || []) : [];
+  return permissionImplies(permisos, permission) || gestionaDesdeOrganizacion({ equipoId, usuarioId, permission });
 }
 
 export async function getEquipoIdFromJugadorPartido(jugadorPartidoId) {

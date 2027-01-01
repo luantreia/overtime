@@ -33,6 +33,7 @@ export type ActividadTipo = 'lod' | 'recreativo' | 'jornada' | 'evento' | 'talle
 export type AfiliacionCortadaPorLado = 'afiliado' | 'organizacion';
 export type AfiliacionEstado = 'pendiente' | 'activa' | 'rechazada' | 'cancelada' | 'vencida' | 'cortada';
 export type AfiliacionIniciadaPor = 'afiliado' | 'organizacion';
+export type AfiliacionOrigen = 'equipo' | 'overtime';
 export type AnfitrionaEstado = 'pendiente' | 'activa' | 'rechazada' | 'cancelada' | 'vencida' | 'terminada';
 export type AsignacionPartidoEstado = 'activa' | 'revocada';
 export type AsignacionPartidoPermisos = 'match.lineup' | 'match.sets' | 'match.resultado' | 'match.stats' | 'match.view_private' | 'match.video' | 'match.broadcast' | 'match.*';
@@ -258,6 +259,13 @@ export interface Afiliacion {
       actividades: boolean;
       sedes: boolean;
     };
+  };
+  gestion?: {
+    activa: boolean;
+    origen: AfiliacionOrigen | null;
+    por: string | null;
+    desde: string | null;
+    hasta: string | null;
   };
   clave: string;
   vigente: boolean;

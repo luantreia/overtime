@@ -16,8 +16,9 @@ import Usuario from '../models/Usuario.js';
 import { TEAM_STAFF_ROLES } from '../constants/teamPermissions.js';
 import { ORG_STAFF_ROLES } from '../constants/orgPermissions.js';
 import { rolesDe } from '../utils/rolesDeMiembro.js';
-import { hasTeamPermission } from './teamPermissionService.js';
-import { esAdminDeOrganizacion } from './orgPermissionService.js';
+import { gestionDelEquipo, hasTeamPermission } from './teamPermissionService.js';
+import { apagarPorAdminPropio } from './gestionEquiposService.js';
+import { esAdminDeOrganizacion, hasOrgPermission } from './orgPermissionService.js';
 
 const { Types } = mongoose;
 
@@ -29,6 +30,16 @@ export const TIPOS_STAFF = {
 export const esAdminDeStaff = (tipo, entidadId, { uid, rol }) => (tipo === 'equipo'
   ? hasTeamPermission({ equipoId: String(entidadId), usuarioId: uid, rolGlobal: rol, permission: 'team.*' })
   : esAdminDeOrganizacion({ organizacionId: String(entidadId), usuarioId: uid, rolGlobal: rol }));
+
+/**
+ * La organización que recibió de Overtime un equipo sin dueño puede invitar a su primer admin, y nada
+ * más. Si el equipo ya tenía admin y sólo le prestó la gestión, no: sería quedarse con el equipo.
+ */
+export async function puedeBuscarleAdmin(tipo, entidadId, { uid }) {
+  if (tipo !== 'equipo') return false;
+  const g = await gestionDelEquipo(entidadId);
+  return g?.gestion.origen === 'overtime' && hasOrgPermission({ organizacionId: String(g.organizacion), usuarioId: uid, permission: 'teams.manage' });
+}
 
 /** Una lista con los ids válidos, sin repetir. */
 export const idsValidos = (lista) => [...new Set((Array.isArray(lista) ? lista : []).map(String).filter((id) => Types.ObjectId.isValid(id)))];
@@ -65,12 +76,15 @@ export async function conRolesYCompetencias(organizacionId, miembros) {
   });
 }
 
-/** Suma roles a una persona (la agrega si no estaba) o la hace admin. Va dentro de una transacción. */
+/**
+ * Suma roles a una persona (la agrega si no estaba) o la hace admin. Va dentro de una transacción.
+ * Devuelve la afiliación cuya organización dejó de administrar el equipo, si pasó.
+ */
 export async function sumarAlStaff({ tipo, entidadId, usuarioId, admin, roles, competencias, creadoPor, session }) {
   const { Entidad, Miembro } = TIPOS_STAFF[tipo];
   if (admin) {
     await Entidad.updateOne({ _id: entidadId }, { $addToSet: { administradores: usuarioId } }, { session });
-    return;
+    return tipo === 'equipo' ? apagarPorAdminPropio({ equipoId: entidadId, usuarioId, session }) : null;
   }
   const previo = await Miembro.findOne({ [tipo]: entidadId, usuarioId }).session(session);
   const miembro = previo || new Miembro({ [tipo]: entidadId, usuarioId, creadoPor, roles });
@@ -87,6 +101,7 @@ export async function sumarAlStaff({ tipo, entidadId, usuarioId, admin, roles, c
       organizacionId: entidadId, usuarioId, session, competencias: [...actuales.map((c) => c._id), ...(competencias || [])],
     });
   }
+  return null;
 }
 
 /** Nombre y email de cada persona, por uid. */

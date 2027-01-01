@@ -6,7 +6,8 @@ import { cargarRolDesdeBD } from '../middleware/cargarRolDesdeBD.js';
 import InvitacionStaff from '../models/InvitacionStaff.js';
 import Competencia from '../models/Competencia/Competencia.js';
 import Usuario from '../models/Usuario.js';
-import { TIPOS_STAFF, esAdminDeStaff, idsValidos, sumarAlStaff } from '../services/staffService.js';
+import { TIPOS_STAFF, esAdminDeStaff, idsValidos, puedeBuscarleAdmin, sumarAlStaff } from '../services/staffService.js';
+import { avisarTraspaso } from '../services/gestionEquiposService.js';
 
 /**
  * Invitaciones por link al staff de un equipo o una organización. Sólo las crea, ve y anula el
@@ -27,11 +28,14 @@ const conErrores = (fn) => async (req, res) => {
 };
 const fallar = (status, message) => { throw Object.assign(new Error(message), { status }); };
 
-async function exigirAdmin(req, tipo, entidadId) {
+/** `paraAdmin`: la invitación es para administrar; también la maneja la organización que le busca admin al equipo. */
+async function exigirAdmin(req, tipo, entidadId, paraAdmin = false) {
   if (!Object.hasOwn(TIPOS_STAFF, String(tipo)) || !mongoose.Types.ObjectId.isValid(String(entidadId || ''))) {
     fallar(400, 'Indicá el equipo o la organización');
   }
-  if (!(await esAdminDeStaff(tipo, entidadId, req.user))) fallar(403, 'Sólo quien administra puede sumar gente');
+  if (await esAdminDeStaff(tipo, entidadId, req.user)) return true;
+  if (paraAdmin && await puedeBuscarleAdmin(tipo, entidadId, req.user)) return false;
+  return fallar(403, 'Sólo quien administra puede sumar gente');
 }
 
 /** La invitación si todavía sirve. Deja de servir si quien la mandó ya no administra. */
@@ -42,8 +46,10 @@ async function vigente(token) {
   if (invitacion.expiresAt < new Date()) fallar(410, 'Esta invitación venció. Pedí un link nuevo.');
   const entidad = await TIPOS_STAFF[invitacion.tipo].Entidad.findById(invitacion.entidad).select('nombre').lean();
   const autor = await Usuario.findById(invitacion.creadoPor).select('rol').lean();
+  const quien = { uid: invitacion.creadoPor, rol: autor?.rol };
   const sigueSiendoAdmin = entidad && autor
-    && await esAdminDeStaff(invitacion.tipo, invitacion.entidad, { uid: invitacion.creadoPor, rol: autor.rol });
+    && (await esAdminDeStaff(invitacion.tipo, invitacion.entidad, quien)
+      || (invitacion.admin && await puedeBuscarleAdmin(invitacion.tipo, invitacion.entidad, quien)));
   if (!sigueSiendoAdmin) fallar(410, 'Esta invitación ya no es válida. Pedí un link nuevo.');
   return { invitacion, entidad };
 }
@@ -66,8 +72,8 @@ async function vigente(token) {
  */
 router.post('/', verificarToken, cargarRolDesdeBD, conErrores(async (req, res) => {
   const { tipo, entidad, nota } = req.body || {};
-  await exigirAdmin(req, tipo, entidad);
-  const admin = req.body.admin === true;
+  const admin = req.body?.admin === true;
+  await exigirAdmin(req, tipo, entidad, admin);
   const roles = admin ? [] : [...new Set(Array.isArray(req.body.roles) ? req.body.roles : [])];
   if (!admin && !roles.length) fallar(400, 'Elegí al menos un rol');
   if (roles.some((r) => !TIPOS_STAFF[tipo].roles.includes(r))) fallar(400, 'Ese rol no existe');
@@ -99,8 +105,8 @@ router.post('/', verificarToken, cargarRolDesdeBD, conErrores(async (req, res) =
  */
 router.get('/', verificarToken, cargarRolDesdeBD, conErrores(async (req, res) => {
   const { tipo, entidad } = req.query;
-  await exigirAdmin(req, tipo, entidad);
-  res.json(await InvitacionStaff.find({ tipo: String(tipo), entidad: String(entidad), usedAt: null, expiresAt: { $gt: new Date() } })
+  const veTodas = await exigirAdmin(req, tipo, entidad, true);
+  res.json(await InvitacionStaff.find({ tipo: String(tipo), entidad: String(entidad), ...(veTodas ? {} : { admin: true }), usedAt: null, expiresAt: { $gt: new Date() } })
     .select('admin roles competencias nota expiresAt createdAt')
     .populate('competencias', 'nombre')
     .sort({ createdAt: -1 })
@@ -118,7 +124,7 @@ router.get('/', verificarToken, cargarRolDesdeBD, conErrores(async (req, res) =>
 router.delete('/:id', verificarToken, cargarRolDesdeBD, conErrores(async (req, res) => {
   const invitacion = mongoose.Types.ObjectId.isValid(req.params.id) ? await InvitacionStaff.findById(req.params.id) : null;
   if (!invitacion) fallar(404, 'Invitación no encontrada');
-  await exigirAdmin(req, invitacion.tipo, invitacion.entidad);
+  await exigirAdmin(req, invitacion.tipo, invitacion.entidad, invitacion.admin);
   await InvitacionStaff.deleteOne({ _id: invitacion._id, usedAt: null });
   res.json({ message: 'Invitación anulada' });
 }));
@@ -159,6 +165,7 @@ router.post('/link/:token/aceptar', verificarToken, cargarRolDesdeBD, conErrores
     fallar(409, `Ya administrás ${entidad.nombre}: esta invitación es para otra persona.`);
   }
 
+  let traspaso = null;
   const session = await mongoose.startSession();
   try {
     await session.withTransaction(async () => {
@@ -168,7 +175,7 @@ router.post('/link/:token/aceptar', verificarToken, cargarRolDesdeBD, conErrores
         { session },
       );
       if (!tomada) fallar(410, 'Esta invitación ya se usó. Pedí un link nuevo.');
-      await sumarAlStaff({
+      traspaso = await sumarAlStaff({
         tipo: invitacion.tipo,
         entidadId: invitacion.entidad,
         usuarioId,
@@ -182,6 +189,7 @@ router.post('/link/:token/aceptar', verificarToken, cargarRolDesdeBD, conErrores
   } finally {
     await session.endSession();
   }
+  avisarTraspaso(traspaso);
   res.json({ tipo: invitacion.tipo, entidad, admin: invitacion.admin, roles: invitacion.roles });
 }));
 

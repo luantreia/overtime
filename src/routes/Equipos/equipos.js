@@ -20,6 +20,7 @@ import { errorDeInicios, fijarInicios, iniciosDe } from '../../services/etapasSt
 import { datosDeUsuarios } from '../../services/staffService.js';
 import { administradoresVisibles, usuarioOpcional } from '../../services/privacidadEmails.js';
 import { hasTeamPermission } from '../../services/teamPermissionService.js';
+import { apagarPorAdminPropio, avisarTraspaso } from '../../services/gestionEquiposService.js';
 
 const router = express.Router();
 const { Types } = mongoose;
@@ -422,7 +423,7 @@ router.get('/:id', validarObjectId, async (req, res) => {
  *       500:
  *         description: Error del servidor
  */
-router.put('/:id', verificarToken, validarObjectId, cargarRolDesdeBD, esAdminDeEntidad(Equipo, 'equipo'), async (req, res) => {
+router.put('/:id', verificarToken, validarObjectId, cargarRolDesdeBD, esAdminDeEntidad(Equipo, 'equipo', { permiso: 'team.settings.manage' }), async (req, res) => {
   const { id } = req.params;
   const datosActualizar = { ...req.body };
 
@@ -641,6 +642,7 @@ router.post('/:id/administradores', verificarToken, cargarRolDesdeBD, verificarE
     if (!equipo.administradores.includes(usuarioAdminId)) {
       equipo.administradores.push(usuarioAdminId);
       await equipo.save();
+      avisarTraspaso(await apagarPorAdminPropio({ equipoId: equipo._id, usuarioId: usuarioAdminId }));
     }
 
     await equipo.populate('administradores', 'email nombre');

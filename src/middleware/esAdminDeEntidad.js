@@ -11,7 +11,7 @@ const gestionaCompetencia = (competenciaId, usuario) =>
  * quien organiza la competencia, y una competencia, quien administra la organización.
  */
 const PERMISO_HEREDADO = {
-  Equipo: (id, usuario) => hasTeamPermission({ equipoId: String(id), usuarioId: usuario.uid, rolGlobal: usuario.rol, permission: 'team.*' }),
+  Equipo: (id, usuario, permission = 'team.*') => hasTeamPermission({ equipoId: String(id), usuarioId: usuario.uid, rolGlobal: usuario.rol, permission }),
   Organizacion: (id, usuario) => esAdminDeOrganizacion({ organizacionId: String(id), usuarioId: usuario.uid, rolGlobal: usuario.rol }),
   Competencia: gestionaCompetencia,
   Fase: async (id, usuario) => gestionaCompetencia(await getCompetenciaIdFromFase(id), usuario),
@@ -21,7 +21,7 @@ const PERMISO_HEREDADO = {
   },
 };
 
-export const esAdminDeEntidad = (Modelo, nombreCampoEntidad = 'entidad', { heredar = true } = {}) => {
+export const esAdminDeEntidad = (Modelo, nombreCampoEntidad = 'entidad', { heredar = true, permiso } = {}) => {
   return async (req, res, next) => {
     try {
       const usuarioId = req.user?.uid;
@@ -67,7 +67,7 @@ export const esAdminDeEntidad = (Modelo, nombreCampoEntidad = 'entidad', { hered
       }
 
       const heredado = heredar && PERMISO_HEREDADO[Modelo.modelName];
-      if (rolGlobal === 'admin' || esCreador || esAdmin || (heredado && await heredado(entidad._id, req.user))) {
+      if (rolGlobal === 'admin' || esCreador || esAdmin || (heredado && await heredado(entidad._id, req.user, permiso))) {
         req[nombreCampoEntidad] = entidad;
         return next();
       }

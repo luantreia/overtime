@@ -15,6 +15,7 @@ import { construirJugadorDesdeSolicitud, hayDuplicadoPendiente } from '../utils/
 import { avisarSinBloquear, crear as crearAviso, avisoDeInvitacion } from '../services/notificacionService.js';
 import { appParaSolicitud, destinatariosPorApp, textoFichaTransferida, textoSolicitudPendiente, textoSolicitudResuelta } from '../utils/avisosPuros.js';
 import { seleccionLote, seleccionCamposContrato, seleccionSegunAlcance } from '../utils/seleccionAprobacion.js';
+import { apagarPorAdminPropio, avisarTraspaso } from '../services/gestionEquiposService.js';
 import { obtenerAdminsParaSolicitud } from '../services/obtenerAdminsParaSolicitud.js';
 import { esReclamo, limpiarMotivo, pasarFicha, tieneOtroDuenio } from '../utils/reclamosJugador.js';
 import { avisarReclamoNuevo, escalarPorDesacuerdo, mandarMailReclamoResuelto, reclamosEnManosDeLaComunidad } from '../services/reclamosJugadorService.js';
@@ -1333,6 +1334,7 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
       const partidosConSetsNuevos = new Set();
       // Qué se incorporó y qué se descartó, si se aprobó sólo una parte.
       let resumenParcial = null;
+      let traspasoDeEquipo = null;
       // Ficha que cambió de dueño, para avisarle al anterior.
       let fichaTransferida = null;
 
@@ -1812,6 +1814,7 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
               if (!yaEsAdmin) {
                 equipo.administradores.push(solicitud.creadoPor);
                 await equipo.save({ session });
+                traspasoDeEquipo = await apagarPorAdminPropio({ equipoId: equipo._id, usuarioId: String(solicitud.creadoPor), session });
               }
             }
           } else if (solicitud.tipo === 'usuario-solicitar-admin-jugador') {
@@ -1922,6 +1925,8 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
       } finally {
         session.endSession();
       }
+
+      avisarTraspaso(traspasoDeEquipo);
 
       // Fuera de la transacción, ya con las filas visibles.
       for (const jugadorPartidoId of jugadorPartidosARecalcular) {

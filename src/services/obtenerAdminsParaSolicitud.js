@@ -25,6 +25,7 @@ import JugadorPartido from '../models/Jugador/JugadorPartido.js';
 import PlanillaEquipo from '../models/Equipo/PlanillaEquipo.js';
 import Sede from '../models/Sede/Sede.js';
 import { adminsDeLaOrganizacion } from './notificacionService.js';
+import { gestoresDelEquipo } from './gestionEquiposService.js';
 import { respondenPrimero } from '../utils/reclamosJugador.js';
 
 function extraerIds(doc, campos = []) {
@@ -99,7 +100,10 @@ export async function obtenerAdminsParaSolicitud(tipo, entidadId, datosPropuesto
       }
     }
 
-    grupos.equipo = extraerIds(equipo);
+    // La organización que administra el equipo decide como el equipo. Va también aparte para que el
+    // aviso le llegue a su app.
+    grupos.gestores = equipo ? await gestoresDelEquipo(equipo._id) : [];
+    grupos.equipo = [...new Set([...extraerIds(equipo), ...grupos.gestores])];
     grupos.jugador = extraerIds(jugador);
 
     if (!grupos.equipo.length && !grupos.jugador.length) {

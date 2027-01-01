@@ -283,6 +283,8 @@ export async function paraGestionar({ organizacion = null, equipo = null, uid, r
       vence: f.vence,
       oculta: ocultaPor(f, lado),
       ocultaElOtro: ocultaPor(f, otroLado(lado)),
+      // La organización administra el equipo.
+      ...(f.equipo ? { gestiona: !!f.gestion?.activa } : {}),
     };
     if (f.estado === 'activa') salida.activas.push(item);
     else if (new Date(f.vence) > new Date()) (f.iniciadaPor === lado ? salida.enviadas : salida.recibidas).push(item);
