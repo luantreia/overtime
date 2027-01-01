@@ -5,7 +5,8 @@ const { Schema, model } = mongoose;
  * Alguien que quiere empezar a jugar y dejó sus datos en Public (/quiero-jugar), sin cuenta.
  * El teléfono es privado: sólo lo ve el admin de Overtime, que lo conecta con un lugar.
  */
-export const ESTADOS_PEDIDO = ['nuevo', 'contactado', 'derivado', 'vino', 'no_vino'];
+export const ESTADOS_PEDIDO = ['nuevo', 'contactado', 'derivado', 'vino', 'volvio', 'no_vino'];
+export const ORIGENES = ['amigo', 'redes', 'buscador', 'otro'];
 export const EXPERIENCIAS = ['nunca', 'alguna_vez', 'juego'];
 
 const pedidoJugarSchema = new Schema({
@@ -15,6 +16,7 @@ const pedidoJugarSchema = new Schema({
   experiencia: { type: String, enum: EXPERIENCIAS, required: true },
   dias: { type: String, trim: true, maxlength: 200, default: '' },
   sede: { type: Schema.Types.ObjectId, ref: 'Sede', default: null }, // desde qué sede lo pidió
+  origen: { type: String, enum: [...ORIGENES, ''], default: '' }, // cómo nos encontró; '' = no contestó
   estado: { type: String, enum: ESTADOS_PEDIDO, default: 'nuevo' },
   nota: { type: String, trim: true, maxlength: 500, default: '' }, // a dónde se lo mandó
 }, { timestamps: true });

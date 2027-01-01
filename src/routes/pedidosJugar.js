@@ -1,7 +1,7 @@
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
-import PedidoJugar, { ESTADOS_PEDIDO, EXPERIENCIAS } from '../models/PedidoJugar.js';
+import PedidoJugar, { ESTADOS_PEDIDO, EXPERIENCIAS, ORIGENES } from '../models/PedidoJugar.js';
 import Sede from '../models/Sede/Sede.js';
 import Usuario from '../models/Usuario.js';
 import verificarToken from '../middleware/authMiddleware.js';
@@ -37,6 +37,28 @@ const manejar = (fn) => async (req, res) => {
 /** Una línea, sin saltos: el nombre y la zona van al asunto y al texto del mail. */
 const linea = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
 
+/**
+ * El embudo de los pedidos hechos desde `desde` (o de todos). Cada etapa incluye a las siguientes:
+ * quien volvió también vino, y quien vino también fue contactado.
+ */
+async function embudo(desde) {
+  const si = (condicion) => ({ $sum: { $cond: [condicion, 1, 0] } });
+  const [r] = await PedidoJugar.aggregate([
+    { $match: desde ? { createdAt: { $gte: desde } } : {} },
+    { $group: {
+      _id: null,
+      pedidos: { $sum: 1 },
+      contactados: si({ $ne: ['$estado', 'nuevo'] }),
+      vinieron: si({ $in: ['$estado', ['vino', 'volvio']] }),
+      volvieron: si({ $eq: ['$estado', 'volvio'] }),
+      porAmigo: si({ $eq: ['$origen', 'amigo'] }),
+      conOrigen: si({ $in: ['$origen', ORIGENES] }),
+    } },
+    { $project: { _id: 0 } },
+  ]);
+  return r ?? { pedidos: 0, contactados: 0, vinieron: 0, volvieron: 0, porAmigo: 0, conOrigen: 0 };
+}
+
 async function avisar(pedido, sede) {
   const fijo = process.env.PEDIDOS_JUGAR_MAIL?.trim();
   const para = fijo ? [fijo] : (await Usuario.find({ rol: 'admin' }).select('email').lean()).map((u) => u.email);
@@ -49,7 +71,7 @@ router.post('/', limite, manejar(async (req, res) => {
   // Campo trampa: las personas no lo ven. Al bot se le responde igual que a todos.
   if (b.sitio) return res.status(201).json({ ok: true });
 
-  const datos = { nombre: linea(b.nombre), telefono: linea(b.telefono), zona: linea(b.zona), dias: linea(b.dias), experiencia: b.experiencia };
+  const datos = { nombre: linea(b.nombre), telefono: linea(b.telefono), zona: linea(b.zona), dias: linea(b.dias), experiencia: b.experiencia, origen: ORIGENES.includes(b.origen) ? b.origen : '' };
   const rechazar = (error) => res.status(400).json({ error });
   if (!datos.nombre || datos.nombre.length > 80) return rechazar('Escribí tu nombre');
   const digitos = datos.telefono.replace(/\D/g, '');
@@ -75,16 +97,19 @@ router.post('/', limite, manejar(async (req, res) => {
   res.status(201).json({ ok: true });
 }));
 
-// GET /api/pedidos-jugar?estado= — sólo admin. Los 200 más nuevos y cuántos hay en cada estado.
+// GET /api/pedidos-jugar?estado= — sólo admin. Los 200 más nuevos, cuántos hay en cada estado y el embudo
+// de los últimos 30 días y de siempre.
 router.get('/', admin, manejar(async (req, res) => {
   const { estado } = req.query;
   if (estado && !ESTADOS_PEDIDO.includes(estado)) return res.status(400).json({ error: 'Ese estado no existe' });
-  const [items, conteo] = await Promise.all([
+  const [items, conteo, mes, siempre] = await Promise.all([
     PedidoJugar.find(estado ? { estado } : {}).sort({ createdAt: -1 }).limit(200).populate('sede', 'nombre').lean(),
     PedidoJugar.aggregate([{ $group: { _id: '$estado', n: { $sum: 1 } } }]),
+    embudo(new Date(Date.now() - 30 * UN_DIA)),
+    embudo(),
   ]);
   res.set('Cache-Control', 'no-store');
-  res.json({ items, conteo: Object.fromEntries(conteo.map((c) => [c._id, c.n])) });
+  res.json({ items, conteo: Object.fromEntries(conteo.map((c) => [c._id, c.n])), embudo: { mes, siempre } });
 }));
 
 // PATCH /api/pedidos-jugar/:id — sólo admin: estado y nota

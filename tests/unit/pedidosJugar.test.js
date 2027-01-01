@@ -72,9 +72,26 @@ test('sólo el admin ve, cambia y borra pedidos', async () => {
   }
   expect((await como(request(app).patch(una), 'jefe').send({ estado: 'inventado' })).status).toBe(400);
   expect((await como(request(app).patch(una), 'jefe').send({ estado: 'derivado', nota: 'Moran' })).body).toMatchObject({ estado: 'derivado', nota: 'Moran' });
-  expect((await como(request(app).get(`${RUTA}?estado=nuevo`), 'jefe')).body).toEqual({ items: [], conteo: { derivado: 1 } });
+  expect((await como(request(app).get(`${RUTA}?estado=nuevo`), 'jefe')).body).toMatchObject({ items: [], conteo: { derivado: 1 } });
   await como(request(app).delete(una), 'jefe');
   expect(await PedidoJugar.countDocuments()).toBe(0);
+});
+
+test('embudo: quien volvió también vino, y el mes no cuenta los pedidos viejos', async () => {
+  await PedidoJugar.create([
+    { ...sofi, estado: 'nuevo' }, { ...sofi, estado: 'no_vino', origen: 'redes' },
+    { ...sofi, estado: 'vino', origen: 'amigo' }, { ...sofi, estado: 'volvio', origen: 'amigo' },
+    { ...sofi, estado: 'volvio', createdAt: new Date(Date.now() - 40 * 24 * 60 * 60 * 1000) },
+  ]);
+  const { embudo } = (await como(request(app).get(RUTA), 'jefe')).body;
+  expect(embudo.mes).toEqual({ pedidos: 4, contactados: 3, vinieron: 2, volvieron: 1, porAmigo: 2, conOrigen: 3 });
+  expect(embudo.siempre).toMatchObject({ pedidos: 5, vinieron: 3, volvieron: 2 });
+});
+
+test('cómo nos encontró es opcional, y un valor raro no traba el pedido', async () => {
+  await pedir({ origen: 'amigo' });
+  await pedir({ telefono: '1199998888', origen: { $gt: '' } });
+  expect((await PedidoJugar.find().sort({ createdAt: 1 }).lean()).map((p) => p.origen)).toEqual(['amigo', '']);
 });
 
 test('frena los envíos en cadena desde una misma conexión', async () => {
