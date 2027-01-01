@@ -75,7 +75,7 @@ export async function detalleCertamen(id, ahora = Date.now()) {
   return { ...certamen, categorias, ediciones: lista };
 }
 
-const exigirOrganizacion = async (organizacionId, { uid, rol }) => {
+export const exigirOrganizacion = async (organizacionId, { uid, rol }) => {
   if (!(await hasOrgPermission({ organizacionId: String(organizacionId ?? ''), usuarioId: uid, rolGlobal: rol, permission: 'events.create' }))) {
     throw new CertamenError(403, 'No tenés permiso para cambiar las competencias de esta organización.');
   }

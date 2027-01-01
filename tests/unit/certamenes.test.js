@@ -200,3 +200,57 @@ describe('armar la edición completa', () => {
     expect((await alta({ certamenId: nacional, categorias: [propia] }, 'ayuda')).status).toBe(201);
   });
 });
+
+describe('LoD', () => {
+  const foamF = { modalidad: 'Foam', categoria: 'Femenino' };
+  const clothL = { modalidad: 'Cloth', categoria: 'Libre' };
+  const alta = (body, user) => pedir('post', '/certamenes/lod', body, user);
+  const nueva = (categorias, user) => alta({ organizacion: id(org), nombre: 'LoD Moran', categorias }, user);
+
+  it('nace con todas sus modalidades, con ranking y sin temporadas; después se le suma otra', async () => {
+    const r = await nueva([clothL, { modalidad: 'Foam', categoria: 'Libre' }]);
+    expect(r.status).toBe(201);
+    const s = await alta({ certamenId: r.body.certamenId, categorias: [foamF] });
+    expect(s.body.categorias).toEqual([expect.objectContaining({ nombre: 'LoD Moran Foam Femenino', ...foamF })]);
+    const d = await detalle(r.body.certamenId);
+    expect(d.categorias.map((c) => [c.modalidad, c.categoria, c.rankedEnabled, c.estado])).toEqual([
+      ['Foam', 'Femenino', true, 'en_curso'], ['Foam', 'Libre', true, 'en_curso'], ['Cloth', 'Libre', true, 'en_curso'],
+    ]);
+    expect(await M.Temporada.countDocuments()).toBe(0);
+  });
+
+  it('a una que iba sola la junta con la nueva, sin cambiarle el nombre', async () => {
+    await M.Competencia.updateOne({ _id: suelta._id }, { rankedEnabled: true });
+    const r = await alta({ competenciaId: id(suelta), categorias: [foamF] });
+    expect(r.status).toBe(201);
+    const d = await detalle(r.body.certamenId);
+    expect([d.nombre, d.categorias.map((c) => c.nombre)]).toEqual(['Copa', ['Copa Foam Femenino', 'Copa']]);
+  });
+
+  it('si algo no va, no queda nada a medias', async () => {
+    const { certamenId } = (await nueva([clothL])).body;
+    const torneo = (await agrupar(foam, { nombre: 'Nacional' })).body.certamen;
+    const antes = await contar();
+    const esperado = [
+      [{ certamenId, categorias: [foamF, clothL] }, undefined, 409],
+      [{ certamenId: torneo, categorias: [clothL] }, undefined, 400],
+      [{ competenciaId: id(suelta), categorias: [foamF] }, undefined, 400],
+      [{ certamenId, categorias: [] }, undefined, 400],
+      [{ certamenId, categorias: [{ modalidad: 'Foam', categoria: 'Otra' }] }, undefined, 400],
+      [{ certamenId, categorias: [foamF] }, 'ajeno', 403],
+      [{ certamenId, categorias: [foamF] }, null, 401],
+      [{ certamenId: { $ne: null }, categorias: [foamF] }, undefined, 404],
+      [{ organizacion: id(org), nombre: ' lod moran ', categorias: [foamF] }, undefined, 409],
+      [{ organizacion: id(org), nombre: ' ', categorias: [foamF] }, undefined, 400],
+    ];
+    for (const [body, user, status] of esperado) expect([body, (await alta(body, user)).status]).toEqual([body, status]);
+    expect(await contar()).toEqual(antes);
+  });
+
+  it('un doble toque no crea la modalidad dos veces', async () => {
+    const { certamenId } = (await nueva([clothL])).body;
+    const r = await Promise.all([1, 2].map(() => alta({ certamenId, categorias: [foamF] })));
+    expect(r.map((x) => x.status).sort()).toEqual([201, 409]);
+    expect(await M.Competencia.countDocuments({ certamen: certamenId, ...foamF })).toBe(1);
+  });
+});

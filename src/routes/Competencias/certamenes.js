@@ -3,6 +3,7 @@ import verificarToken from '../../middleware/authMiddleware.js';
 import { cargarRolDesdeBD } from '../../middleware/cargarRolDesdeBD.js';
 import { validarObjectId } from '../../middleware/validacionObjectId.js';
 import { asignarCategoria, detalleCertamen, editarCertamen } from '../../services/certamenService.js';
+import { altaLod } from '../../services/lodService.js';
 import { crearAltaEdicion, datosParaEdicion } from '../../services/altaGuiadaService.js';
 
 const router = express.Router();
@@ -42,6 +43,22 @@ const conSesion = [verificarToken, cargarRolDesdeBD];
  */
 router.post('/alta-guiada', conSesion, manejar(
   (req) => crearAltaEdicion({ body: req.body, usuarioId: req.user.uid, rolGlobal: req.user.rol }), 201));
+
+/**
+ * @swagger
+ * /api/certamenes/lod:
+ *   post:
+ *     summary: Crea una LoD (con ranking de jugadores) o le suma modalidades. Todo o nada
+ *     description: "Body { categorias: [{ modalidad, categoria }] } y uno de: certamenId, competenciaId (una que va sola) u organizacion y nombre"
+ *     tags: [Certamenes]
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       201: { description: Creada }
+ *       400: { description: Falta un dato o no es una LoD }
+ *       403: { description: Sin permiso }
+ *       409: { description: Ya existe }
+ */
+router.post('/lod', conSesion, manejar((req) => altaLod({ body: req.body, usuario: req.user }), 201));
 
 /**
  * @swagger
