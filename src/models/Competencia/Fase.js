@@ -1,11 +1,26 @@
 import mongoose from 'mongoose';
 import { puestoArbitralSchema } from '../Partido/DesignacionArbitral.js';
 import { CUERPO_ARBITRAL } from '../../constants/matchPermissions.js';
+import { MAX_MOVIMIENTOS, OPCIONES } from '../../utils/movimientosDivision.js';
 
 /** Entre todos los equipos designados no pueden pedir más gente que lugares hay en cada puesto. */
 const entranEnElCuerpo = (equipos = []) => equipos.length <= 4 && equipos.every((e) => e.puestos.length)
   && Object.entries(CUERPO_ARBITRAL).every(([rol, maximo]) => equipos.flatMap((e) => e.puestos)
     .filter((p) => p.rol === rol).reduce((n, p) => n + p.cantidad, 0) <= maximo);
+
+const cuantos = { type: Number, min: 0, max: MAX_MOVIMIENTOS, default: 1 };
+const elegida = (opciones) => ({ type: String, enum: opciones, default: opciones[0] });
+/** Ascensos, descensos, bajas y equipos nuevos. Qué significa cada una: .claude/MOTOR_DE_TORNEOS.md */
+const movimientosSchema = new mongoose.Schema({
+  descienden: cuantos,
+  ascienden: cuantos,
+  promocion: cuantos,
+  promocionEmpatada: elegida(OPCIONES.promocionEmpatada),
+  cubreBaja: elegida(OPCIONES.cubreBaja),
+  bajaEnCurso: elegida(OPCIONES.bajaEnCurso),
+  entranNuevos: elegida(OPCIONES.entranNuevos),
+  divisionNuevos: elegida(OPCIONES.divisionNuevos),
+}, { _id: false });
 
 const FaseSchema = new mongoose.Schema({
   
@@ -82,6 +97,10 @@ const FaseSchema = new mongoose.Schema({
       }
     },
 
+    // Torneo con divisiones: cómo se mueven los equipos al terminarlo. null = sin reglas cargadas.
+    // Se cambia por PUT /api/fases/:id/movimientos, que avisa si el torneo ya empezó.
+    movimientos: { type: movimientosSchema, default: null },
+
     // Detalle de Playoff (si aplica)
     playoff: {
       formato: { type: String, enum: ['simple', 'doble_eliminacion'], default: 'simple' },
@@ -97,6 +116,15 @@ const FaseSchema = new mongoose.Schema({
     ganadores: [{ type: mongoose.Schema.Types.ObjectId, ref: 'ParticipacionTemporada' }],
     perdedores: [{ type: mongoose.Schema.Types.ObjectId, ref: 'ParticipacionTemporada' }],
   },
+
+  // Cambios en `configuracion.movimientos` con el torneo ya empezado: quién, cuándo y qué había.
+  cambiosDeReglas: [{
+    _id: false,
+    por: { type: String, ref: 'Usuario' },
+    en: Date,
+    antes: { type: movimientosSchema, default: null },
+    despues: { type: movimientosSchema, default: null },
+  }],
 
   // Solo para tipo 'grupo' (Mantenido por compatibilidad, se puede migrar a configuracion.progresion)
   numeroClasificados: {

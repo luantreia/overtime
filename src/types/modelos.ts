@@ -42,14 +42,18 @@ export type AsistenciaEntrenamientoEstado = 'convocado' | 'presente' | 'tarde' |
 export type AsistenciaEntrenamientoMotivoFalta = 'lesion' | 'trabajo_estudio' | 'otro';
 export type AsistenciaEntrenamientoRespuesta = 'sin_respuesta' | 'voy' | 'no_voy';
 export type AuditoriaAccion = 'CREATE' | 'UPDATE' | 'DELETE' | 'APPROVE';
+export type BajaEnCurso = 'pierde_lo_que_falta' | 'anula_sus_partidos' | 'segun_lo_jugado';
 export type CertamenTipo = 'liga' | 'torneo' | 'otro';
 export type CompetenciaCategoria = 'Masculino' | 'Femenino' | 'Mixto' | 'Libre';
 export type CompetenciaEstado = 'programada' | 'en_curso' | 'finalizada' | 'cancelada' | 'en_creacion';
 export type CompetenciaModalidad = 'Foam' | 'Cloth';
 export type CompetenciaTipo = 'liga' | 'torneo' | 'otro';
 export type ConvocatoriaEstado = 'borrador' | 'enviada' | 'cerrada';
+export type CubreBaja = 'perdedor_promocion' | 'siguiente_de_abajo' | 'nadie';
 export type DesignacionArbitralOrigen = 'manual' | 'sorteo';
+export type DivisionNuevos = 'mas_baja' | 'organizacion';
 export type EjercicioObjetivo = 'tiro' | 'atrape' | 'bloqueo' | 'esquive' | 'transicion' | 'opening_rush' | 'fisico' | 'otro';
+export type EntranNuevos = 'cada_torneo' | 'inicio_de_anio';
 export type EntrenamientoEstado = 'programado' | 'realizado' | 'cancelado';
 export type EntrenamientoTipo = 'general' | 'fisico' | 'tactico' | 'tecnico' | 'amistoso_interno' | 'otro';
 export type EquipoCompetenciaEstado = 'suspendido' | 'aceptado' | 'baja';
@@ -136,6 +140,7 @@ export type PlanillaEquipoTipoDuenio = 'equipo' | 'jugador' | 'organizacion';
 export type PlanillaEquipoVisibilidadObjetivo = 'organizacion' | 'publica';
 export type PlanillaPresenteRol = 'jugador' | 'entrenador';
 export type PlanillaSetGanadorSet = 'local' | 'visitante' | 'empate' | 'pendiente';
+export type PromocionEmpatada = 'cancha' | 'queda_el_de_arriba';
 export type PropuestaIngestaEstado = 'propuesta' | 'aprobada' | 'rechazada' | 'cargada' | 'error';
 export type PropuestaIngestaTipo = 'organizacion' | 'competencia' | 'temporada' | 'fase' | 'equipo' | 'jugador' | 'jugadorEquipo' | 'partido';
 export type ReporteOrganizacionMotivo = 'se-hace-pasar' | 'no-existe' | 'contenido';
@@ -775,6 +780,16 @@ export interface Fase {
       destinoPerdedores?: Ref<Fase>;
       estrategiaSembrado: FaseEstrategiaSembrado;
     };
+    movimientos: {
+    descienden: number;
+    ascienden: number;
+    promocion: number;
+    promocionEmpatada: PromocionEmpatada;
+    cubreBaja: CubreBaja;
+    bajaEnCurso: BajaEnCurso;
+    entranNuevos: EntranNuevos;
+    divisionNuevos: DivisionNuevos;
+    } | null;
     playoff?: {
       formato: FaseFormato;
       idaYVuelta: boolean;
@@ -786,6 +801,30 @@ export interface Fase {
     ganadores?: Array<Ref<ParticipacionTemporada>>;
     perdedores?: Array<Ref<ParticipacionTemporada>>;
   };
+  cambiosDeReglas?: Array<{
+    por?: string;
+    en?: string;
+    antes: {
+    descienden: number;
+    ascienden: number;
+    promocion: number;
+    promocionEmpatada: PromocionEmpatada;
+    cubreBaja: CubreBaja;
+    bajaEnCurso: BajaEnCurso;
+    entranNuevos: EntranNuevos;
+    divisionNuevos: DivisionNuevos;
+    } | null;
+    despues: {
+    descienden: number;
+    ascienden: number;
+    promocion: number;
+    promocionEmpatada: PromocionEmpatada;
+    cubreBaja: CubreBaja;
+    bajaEnCurso: BajaEnCurso;
+    entranNuevos: EntranNuevos;
+    divisionNuevos: DivisionNuevos;
+    } | null;
+    }>;
   numeroClasificados?: number;
   faseOrigenA?: Ref<Fase>;
   faseOrigenB?: Ref<Fase>;

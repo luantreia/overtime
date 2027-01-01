@@ -17,6 +17,7 @@ import { recalcularFase } from '../../services/participacionFaseService.js';
 import { requireCompetenciaPermission } from '../../middleware/requireCompetenciaPermission.js';
 import { getCompetenciaIdFromTemporada } from '../../services/competenciaPermissionService.js';
 import { borrarFase } from '../../services/proteccionCompetencias.js';
+import { guardarReglas, verMovimientos } from '../../services/movimientosService.js';
 
 const router = express.Router();
 
@@ -330,6 +331,45 @@ router.get('/:id/sugerencia-divisiones', validarObjectId, async (req, res) => {
   }
 });
 
+const responderReglas = (fn) => async (req, res) => {
+  try {
+    res.json(await fn(req));
+  } catch (error) {
+    if (!error.status) console.error('Error en ascensos y descensos:', error);
+    res.status(error.status ?? 500).json({
+      error: error.status ? error.message : 'No se pudo completar. Probá de nuevo.', codigo: error.codigo, afectados: error.afectados,
+    });
+  }
+};
+
+/**
+ * @swagger
+ * /api/fases/{id}/movimientos:
+ *   get:
+ *     summary: Reglas de ascenso y descenso del torneo, y a dónde iría cada equipo con la tabla de ahora (público, no escribe)
+ *     tags: [Fases]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: "{ reglas, tablaCerrada, partidosPendientes, resultado }. Sin reglas, resultado es null" }
+ *       400: { description: La fase no es un torneo con tabla }
+ *       404: { description: No existe }
+ *   put:
+ *     summary: Guarda las reglas. Lo que no se manda queda como estaba
+ *     description: Con partidos jugados responde 409 CONFIRMAR con los equipos afectados; repetirlo con confirmar=true lo guarda y deja registro.
+ *     tags: [Fases]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: Guardado }
+ *       400: { description: Regla inválida o no alcanzan los equipos }
+ *       409: { description: El torneo ya empezó, falta confirmar }
+ */
+router.get('/:id/movimientos', validarObjectId, responderReglas((req) => verMovimientos(req.params.id)));
+router.put('/:id/movimientos', validarObjectId, verificarToken, cargarRolDesdeBD, esAdminDeEntidad(Fase, 'fase'),
+  responderReglas((req) => guardarReglas({ faseId: req.params.id, body: req.body, uid: req.user.uid })));
+
 // Crear fase (usuario autenticado)
 /**
  * @swagger
@@ -366,7 +406,7 @@ router.post(
   async (req, res) => {
     try {
       const nuevaFase = new Fase({
-        ...sinCamposProtegidos(req.body, ['pasaron']),
+        ...sinCamposProtegidos(req.body, ['pasaron', 'cambiosDeReglas']),
         creadoPor: req.user.uid,
         administradores: [req.user.uid],
       });
@@ -421,8 +461,12 @@ router.put(
   async (req, res) => {
     try {
       // `req.fase` trae sólo los campos del permiso.
-      const antes = await Fase.findById(req.fase._id).select('estado tipo temporada').lean();
-      Object.assign(req.fase, sinCamposProtegidos(req.body, ['temporada', 'pasaron']));
+      const antes = await Fase.findById(req.fase._id).select('estado tipo temporada configuracion.movimientos').lean();
+      const cambios = sinCamposProtegidos(req.body, ['temporada', 'pasaron', 'cambiosDeReglas']);
+      // Las reglas de ascenso tienen su propia ruta, que avisa si el torneo ya empezó.
+      for (const campo of Object.keys(cambios)) if (campo.startsWith('configuracion.')) delete cambios[campo];
+      if (cambios.configuracion) cambios.configuracion = { ...cambios.configuracion, movimientos: antes.configuracion?.movimientos ?? null };
+      Object.assign(req.fase, cambios);
       const actualizada = await req.fase.save();
       if (antes.estado === 'finalizada' && ['programada', 'en_curso'].includes(req.body?.estado)) {
         await descoronarPorTabla(antes);

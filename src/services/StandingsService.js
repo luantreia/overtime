@@ -12,8 +12,9 @@ export const StandingsService = {
   /**
    * Calcula y ordena la tabla de posiciones de una fase.
    * Aplica criterios de desempate configurados en la fase.
+   * `guardar: false` sólo la ordena, sin tocar las posiciones guardadas.
    */
-  async calculateStandings(faseId) {
+  async calculateStandings(faseId, { guardar = true } = {}) {
     const fase = await Fase.findById(faseId).lean();
     if (!fase) throw new Error('Fase no encontrada');
 
@@ -107,6 +108,8 @@ export const StandingsService = {
       sorted = ordenarGrupo(participaciones);
     }
 
+    if (!guardar) return sorted;
+
     // Actualizar posiciones en la base de datos
     for (let i = 0; i < sorted.length; i++) {
       const p = sorted[i];
@@ -177,6 +180,19 @@ export const StandingsService = {
     return puntosB - puntosA;
   },
 
+  /** ¿Ningún criterio separa a estos dos? */
+  async comparadorDeEmpates(faseId) {
+    const partidos = await Partido.find({ fase: faseId, estado: 'finalizado' }).lean();
+    return (a, b) =>
+      ['puntos', 'diferenciaPuntos'].every((c) => (a[c] || 0) === (b[c] || 0))
+      && (a.statsSets?.diferencia || 0) === (b.statsSets?.diferencia || 0) && this._compareHeadToHead(a, b, partidos) === 0;
+  },
+
+  /** La tabla ordenada, sin guardar nada. */
+  async leerTabla(faseId) {
+    return { tabla: await this.calculateStandings(faseId, { guardar: false }), sigueEmpatado: await this.comparadorDeEmpates(faseId) };
+  },
+
   /**
    * Cierra la fase: los clasificados pasan a la que sigue, con sus cruces, o sale el campeón.
    */
@@ -191,10 +207,7 @@ export const StandingsService = {
     // Calculamos standings finales
     const standings = await this.calculateStandings(faseId);
 
-    const partidos = await Partido.find({ fase: faseId, estado: 'finalizado' }).lean();
-    const sigueEmpatado = (a, b) =>
-      ['puntos', 'diferenciaPuntos'].every((c) => (a[c] || 0) === (b[c] || 0))
-      && (a.statsSets?.diferencia || 0) === (b.statsSets?.diferencia || 0) && this._compareHeadToHead(a, b, partidos) === 0;
+    const sigueEmpatado = await this.comparadorDeEmpates(faseId);
 
     const cruces = await pasarClasificados({ fase, tabla: standings, sigueEmpatado, uid });
     const nuevos = (cuales) => cruces.filter((c) => c.cuales === cuales).reduce((n, c) => n + c.nuevos, 0);
