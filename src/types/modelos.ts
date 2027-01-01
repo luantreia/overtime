@@ -825,6 +825,16 @@ export interface Fase {
     divisionNuevos: DivisionNuevos;
     } | null;
     }>;
+  cambioDivisiones: {
+    por?: string;
+    en?: string;
+    equipos?: Array<{
+    equipo?: Ref<Equipo>;
+    de: string | null;
+    a: string | null;
+    motivo?: string;
+    }>;
+    } | null;
   numeroClasificados?: number;
   faseOrigenA?: Ref<Fase>;
   faseOrigenB?: Ref<Fase>;

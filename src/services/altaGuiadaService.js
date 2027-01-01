@@ -20,6 +20,7 @@ import { hasOrgPermission } from './orgPermissionService.js';
 import { hasCompetenciaPermission } from './competenciaPermissionService.js';
 import { StandingsService } from './StandingsService.js';
 import { crearFixture } from './fixtureService.js';
+import { divisionesParaLaSiguiente } from './movimientosService.js';
 import { sortearFase } from './designacionArbitralService.js';
 import { crear as crearAviso, avisarSinBloquear, adminsDelEquipo } from './notificacionService.js';
 import { textoSolicitudPendiente } from '../utils/avisosPuros.js';
@@ -82,10 +83,19 @@ async function exigirPermiso({ competenciaId, organizacionId, usuarioId, rolGlob
   if (!permitido) throw new AltaGuiadaError(403, 'No tenés permiso para armar esta liga. Pedíselo a un admin de la organización.');
 }
 
-/** Con qué división seguiría cada equipo: la última que jugó, corregida por la promoción si se jugó. */
+/**
+ * Con qué división seguiría cada equipo. Si el último torneo tiene reglas de ascenso, sale de ellas; si
+ * no, es la última que jugó, corregida por la promoción si se jugó.
+ */
 async function zonasParaRepetir(fases) {
   const zonas = new Map();
   const ordenadas = ordenarFases(fases);
+  const ultimo = ordenadas.filter((f) => f.tipo === 'liga').at(-1);
+  const segunReglas = ultimo?.configuracion?.movimientos ? await divisionesParaLaSiguiente(ultimo._id) : null;
+  if (segunReglas?.equipos.length) {
+    for (const { equipo, ...e } of segunReglas.equipos) zonas.set(equipo, e);
+    return zonas;
+  }
   const conZona = await ParticipacionFase.find({ fase: { $in: fases.map((f) => f._id) } })
     .select('fase grupo division participacionTemporada')
     .populate('participacionTemporada', 'equipo')
@@ -138,7 +148,7 @@ export async function datosParaAlta({ competenciaId, usuarioId, rolGlobal }) {
     const zonas = await zonasParaRepetir(deBase);
     const enBase = new Set(participaciones.filter((p) => String(p.temporada) === String(base._id)).map((p) => String(p.equipo)));
     // En el orden de `equipos` (por nombre), sin los que ya no existen ni los que ahora necesitan invitación.
-    const jugaron = equipos.map((e) => String(e._id)).filter((e) => enBase.has(e));
+    const jugaron = equipos.map((e) => String(e._id)).filter((e) => enBase.has(e) && !zonas.get(e)?.noSigue);
     anterior = {
       _id: base._id,
       nombre: base.nombre,

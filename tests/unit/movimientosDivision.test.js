@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, jest } from '@je
 import express from 'express';
 import mongoose from 'mongoose';
 import request from 'supertest';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import { REGLAS_POR_DEFECTO, calcularMovimientos, exigirQueEntren, leerReglas } from '../../src/utils/movimientosDivision.js';
 
 jest.unstable_mockModule('../../src/middleware/authMiddleware.js', () => ({
@@ -145,7 +145,7 @@ describe('rutas', () => {
   const guardar = (body, user = 'jefa') => request(app).put(`/fases/${fase._id}/movimientos`).set('Authorization', user).send(body);
 
   beforeAll(async () => {
-    mongo = await MongoMemoryServer.create();
+    mongo = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     await mongoose.connect(mongo.getUri());
     M.Competencia = await cargar('models/Competencia/Competencia.js');
     M.Temporada = await cargar('models/Competencia/Temporada.js');
@@ -157,6 +157,9 @@ describe('rutas', () => {
     app = express();
     app.use(express.json());
     app.use('/fases', await cargar('routes/Competencias/fases.js'));
+    app.use('/competencias', await cargar('routes/Competencias/competencias.js'));
+    M.EP = await cargar('models/Equipo/EquipoPartido.js');
+    await Promise.all(Object.values(M).map((m) => m.createCollection()));
   }, 120000);
   afterAll(async () => { await mongoose.disconnect(); await mongo?.stop(); });
   beforeEach(async () => {
@@ -201,5 +204,92 @@ describe('rutas', () => {
     }
     expect((await guardar({ ascienden: 1 }, 'ajeno')).status).toBe(403);
     expect((await guardar({ descienden: 4 })).body.codigo).toBe('NO_ALCANZAN');
+  });
+
+  describe('aplicar el cambio', () => {
+    const cerrar = () => request(app).post(`/fases/${fase._id}/finalizar`).set('Authorization', 'jefa').send({});
+    const confirmar = (body = {}, user = 'jefa') => request(app).post(`/fases/${fase._id}/movimientos/confirmar`).set('Authorization', user).send(body);
+    const id = (n) => String(equipos[n - 1]._id);
+    let clausura, promocion;
+    const divisiones = async () => {
+      const pfs = await M.PF.find({ fase: clausura._id }).populate({ path: 'participacionTemporada', populate: 'equipo' }).lean();
+      return ['A', 'B'].map((d) => pfs.filter((p) => p.division === d).map((p) => p.participacionTemporada.equipo.nombre).sort());
+    };
+    beforeEach(async () => {
+      clausura = await M.Fase.create({ temporada: fase.temporada, nombre: 'Clausura', tipo: 'liga', orden: 2, creadoPor: 'jefa' });
+      promocion = await M.Fase.findOne({ tipo: 'promocion' });
+      await M.Partido.deleteMany({});
+      await guardar({});
+      jest.spyOn(console, 'log').mockImplementation(() => {});
+    });
+    const jugarPromocion = (marcadorLocal, marcadorVisitante) => M.Partido.collection.updateOne({ fase: promocion._id }, { $set: { estado: 'finalizado', marcadorLocal, marcadorVisitante } });
+
+    it('cerrar la tabla arma la promoción una sola vez, y el cambio espera su resultado', async () => {
+      expect((await confirmar()).body.codigo).toBe('TABLA_ABIERTA');
+      expect((await cerrar()).body.detalles.promocion).toEqual({ partidos: 1, aviso: null });
+      expect((await cerrar()).body.detalles.promocion).toEqual({ partidos: 0, aviso: null });
+      const [partido, ...otros] = await M.Partido.find({ fase: promocion._id }).lean();
+      expect(otros).toEqual([]);
+      expect([String(partido.equipoLocal), String(partido.equipoVisitante), partido.fechaConfirmada]).toEqual([id(3), id(6), false]);
+      expect(await M.EP.countDocuments({ partido: partido._id })).toBe(2);
+      const r = await confirmar();
+      expect([r.status, r.body.codigo, r.body.afectados]).toEqual([409, 'A_DEFINIR', [id(3), id(6)]]);
+      expect(await divisiones()).toEqual([[], []]);
+    });
+
+    it('confirma dos veces sin duplicar, con bajas y correcciones, y frena si ya hay partidos', async () => {
+      await cerrar();
+      await jugarPromocion(1, 3);
+      expect((await confirmar()).status).toBe(200);
+      expect((await confirmar()).status).toBe(200);
+      expect(await divisiones()).toEqual([['E1', 'E2', 'E5', 'E6'], ['E3', 'E4', 'E7', 'E8']]);
+
+      // E8 no sigue y la organización sube a E7.
+      expect((await confirmar({ bajas: [id(8)], ubicaciones: [{ equipo: id(7), division: 'A' }] })).status).toBe(200);
+      expect(await divisiones()).toEqual([['E1', 'E2', 'E5', 'E6', 'E7'], ['E3', 'E4']]);
+      const guardado = (await M.Fase.findById(fase._id).lean()).cambioDivisiones;
+      expect(guardado.por).toBe('jefa');
+      expect(guardado.equipos.find((e) => String(e.equipo) === id(7)).motivo).toBe('Ubicado por la organización');
+      expect(guardado.equipos.find((e) => String(e.equipo) === id(8)).a).toBeNull();
+
+      await M.Partido.collection.insertOne({ fase: clausura._id, estado: 'programado' });
+      expect((await confirmar()).body.codigo).toBe('YA_TIENE_PARTIDOS');
+      expect((await confirmar({ ubicaciones: [{ equipo: id(7), division: 'Z' }] })).status).toBe(400);
+      expect((await confirmar({}, 'ajeno')).status).toBe(403);
+    });
+
+    it('un equipo nuevo entra en la última, y un empate total lo decide la organización', async () => {
+      const nuevo = await M.Equipo.create({ nombre: 'E9', creadoPor: 'x' });
+      await M.PT.create({ equipo: nuevo._id, temporada: fase.temporada, creadoPor: 'jefa' });
+      await guardar({ promocion: 0 });
+      const pts = await M.PT.find({ equipo: { $in: [id(3), id(4)] } });
+      await M.PF.updateMany({ fase: fase._id, participacionTemporada: { $in: pts.map((p) => p._id) } }, { puntos: 5 });
+      expect((await cerrar()).body.detalles.promocion).toBeNull();
+      const r = await confirmar();
+      expect([r.body.codigo, r.body.afectados.sort()]).toEqual(['EMPATE', [id(3), id(4)].sort()]);
+      expect((await confirmar({ ubicaciones: [{ equipo: id(3), division: 'B' }, { equipo: id(4), division: 'A' }] })).status).toBe(200);
+      expect(await divisiones()).toEqual([['E1', 'E2', 'E4', 'E5'], ['E3', 'E6', 'E7', 'E8', 'E9']]);
+    });
+
+    it('la edición siguiente arranca con todos ubicados, y reabrir la tabla borra lo confirmado', async () => {
+      await M.Fase.deleteOne({ _id: clausura._id });
+      await cerrar();
+      const liga = (await M.Temporada.findById(fase.temporada).lean()).competencia;
+      const anterior = async () => (await request(app).get(`/competencias/${liga}/alta-guiada`).set('Authorization', 'jefa')).body.anterior.equipos;
+      const zonas = (lista) => Object.fromEntries(lista.map((e) => [e.equipo, e.zona]));
+      // Sin la promoción, esos dos figuran a definir donde estaban.
+      expect((await anterior()).filter((e) => e.aDefinir).map((e) => e.equipo).sort()).toEqual([id(3), id(6)].sort());
+
+      await jugarPromocion(1, 3);
+      expect(zonas(await anterior())).toMatchObject({ [id(3)]: 'B', [id(4)]: 'B', [id(5)]: 'A', [id(6)]: 'A' });
+      const r = await confirmar({ bajas: [id(1)] });
+      expect([r.status, r.body.proximo]).toEqual([200, null]);
+      const lista = await anterior();
+      expect(lista.some((e) => e.equipo === id(1))).toBe(false);
+      expect(lista.find((e) => e.equipo === id(5)).cambio).toBe('asciende');
+
+      await request(app).put(`/fases/${fase._id}`).set('Authorization', 'jefa').send({ estado: 'en_curso' });
+      expect((await M.Fase.findById(fase._id).lean()).cambioDivisiones).toBeNull();
+    });
   });
 });

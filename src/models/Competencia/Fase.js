@@ -126,6 +126,23 @@ const FaseSchema = new mongoose.Schema({
     despues: { type: movimientosSchema, default: null },
   }],
 
+  // A dónde fue cada equipo al terminar este torneo, confirmado por la organización. Lo escribe
+  // movimientosService; la edición siguiente arranca de acá.
+  cambioDivisiones: {
+    type: new mongoose.Schema({
+      por: { type: String, ref: 'Usuario' },
+      en: Date,
+      equipos: [{
+        _id: false,
+        equipo: { type: mongoose.Schema.Types.ObjectId, ref: 'Equipo' },
+        de: { type: String, default: null },
+        a: { type: String, default: null }, // null = no sigue
+        motivo: String,
+      }],
+    }, { _id: false }),
+    default: null,
+  },
+
   // Solo para tipo 'grupo' (Mantenido por compatibilidad, se puede migrar a configuracion.progresion)
   numeroClasificados: {
     type: Number,

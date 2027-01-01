@@ -59,6 +59,13 @@ export async function crearFixture({ fase, competencia, temporadaId, uid, fecha 
   }).filter((p) => (p.equipoLocal || p.equipoVisitante || p.llave) && p.fecha && p.categoria && p.modalidad);
   if (partidos.length === 0) throw errorCon(400, 'No se generaron partidos válidos');
 
+  const guardados = await guardarPartidos(partidos, { uid, session });
+  // El desempate de la gran final se juega sólo en un caso: no se cuenta.
+  return guardados.filter((p) => !p.condicional).length;
+}
+
+/** Inserta los partidos con sus dos EquipoPartido. */
+export async function guardarPartidos(partidos, { uid, session = null }) {
   const guardados = await Partido.insertMany(partidos, { session });
   const lados = guardados.flatMap((p) => [
     p.equipoLocal && { partido: p._id, equipo: p.equipoLocal, participacionFase: p.participacionFaseLocal, esLocal: true, creadoPor: uid },
@@ -75,6 +82,5 @@ export async function crearFixture({ fase, competencia, temporadaId, uid, fecha 
     }
     throw error;
   }
-  // El desempate de la gran final se juega sólo en un caso: no se cuenta.
-  return guardados.filter((p) => !p.condicional).length;
+  return guardados;
 }

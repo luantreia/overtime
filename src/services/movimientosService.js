@@ -11,15 +11,23 @@ import {
 } from '../utils/movimientosDivision.js';
 import Equipo from '../models/Equipo/Equipo.js';
 import ParticipacionTemporada from '../models/Equipo/ParticipacionTemporada.js';
+import ParticipacionFase from '../models/Equipo/ParticipacionFase.js';
+import Temporada from '../models/Competencia/Temporada.js';
+import mongoose from 'mongoose';
+import { enFila } from './avanceLlaveService.js';
+import { guardarPartidos } from './fixtureService.js';
 
-/** La promoción que sigue a este torneo: la que lo nombra o, si ninguna, la primera antes del próximo. */
-async function promocionDe(fase) {
-  const fases = ordenarFases(await Fase.find({ temporada: fase.temporada }).select('tipo orden faseOrigenA').lean());
-  const enlazada = fases.find((f) => f.tipo === 'promocion' && String(f.faseOrigenA ?? '') === String(fase._id));
-  if (enlazada) return enlazada;
+/**
+ * Lo que sigue a este torneo en la misma temporada. La promoción es la que lo nombra o, si ninguna, la
+ * primera antes del próximo torneo. Sin `proximo`, lo que sigue es la edición que viene.
+ */
+async function loQueSigue(fase) {
+  const fases = ordenarFases(await Fase.find({ temporada: fase.temporada }).select('nombre tipo orden estado faseOrigenA fechaInicio').lean());
   const despues = fases.slice(fases.findIndex((f) => String(f._id) === String(fase._id)) + 1);
   const proximo = despues.findIndex((f) => f.tipo === 'liga');
-  return (proximo < 0 ? despues : despues.slice(0, proximo)).find((f) => f.tipo === 'promocion' && !f.faseOrigenA) ?? null;
+  const promocion = fases.find((f) => f.tipo === 'promocion' && String(f.faseOrigenA ?? '') === String(fase._id))
+    ?? (proximo < 0 ? despues : despues.slice(0, proximo)).find((f) => f.tipo === 'promocion' && !f.faseOrigenA) ?? null;
+  return { promocion, proximo: despues[proximo] ?? null };
 }
 
 async function datosDe(fase) {
@@ -27,15 +35,21 @@ async function datosDe(fase) {
   const filas = tabla.filter((p) => p.participacionTemporada?.equipo && p.division).map((p) => ({
     equipo: String(p.participacionTemporada.equipo), division: p.division, posicion: p.posicionRelativa, fila: p,
   }));
-  const inscripciones = await ParticipacionTemporada.find({ temporada: fase.temporada, estado: { $ne: 'activo' } }).select('equipo').lean();
-  const promocion = await promocionDe(fase);
+  const inscripciones = await ParticipacionTemporada.find({ temporada: fase.temporada }).select('equipo estado').lean();
+  const { promocion, proximo } = await loQueSigue(fase);
   const partidos = promocion
     ? await Partido.find({ fase: promocion._id, estado: { $ne: 'cancelado' } }).sort({ fecha: 1, _id: 1 })
       .select('equipoLocal equipoVisitante marcadorLocal marcadorVisitante estado').lean()
     : [];
+  const enTabla = new Set(filas.map((f) => f.equipo));
+  const conEstado = (activo) => inscripciones.filter((i) => (i.estado === 'activo') === activo).map((i) => String(i.equipo));
   return {
     filas,
-    bajas: inscripciones.map((i) => String(i.equipo)),
+    inscripcionDe: new Map(inscripciones.map((i) => [String(i.equipo), i._id])),
+    nuevos: conEstado(true).filter((e) => !enTabla.has(e)),
+    promocion,
+    proximo,
+    bajas: conEstado(false),
     partidos: partidos.map((p) => ({
       local: String(p.equipoLocal ?? ''), visitante: String(p.equipoVisitante ?? ''),
       marcadorLocal: p.marcadorLocal ?? 0, marcadorVisitante: p.marcadorVisitante ?? 0, jugado: p.estado === 'finalizado',
@@ -45,7 +59,7 @@ async function datosDe(fase) {
 }
 
 async function buscarFase(faseId) {
-  const fase = await Fase.findById(faseId).select('temporada tipo estado configuracion.movimientos').lean();
+  const fase = await Fase.findById(faseId).select('temporada tipo estado configuracion.movimientos cambioDivisiones').lean();
   if (!fase) throw new ReglasError(404, 'No encontramos ese torneo.');
   if (fase.tipo !== 'liga') throw new ReglasError(400, 'Sólo hay ascensos y descensos en un torneo con tabla.');
   return fase;
@@ -53,17 +67,162 @@ async function buscarFase(faseId) {
 
 const nombresDe = async (ids) => new Map((await Equipo.find({ _id: { $in: ids } }).select('nombre').lean()).map((e) => [String(e._id), e.nombre]));
 
-/** A dónde iría cada equipo con la tabla de ahora. No escribe nada. `reglas: null`: el torneo no las tiene. */
-export async function verMovimientos(faseId) {
+/** El cálculo, más los equipos nuevos, que entran por abajo salvo que la regla diga otra cosa. */
+async function calcular(fase, bajas) {
+  const datos = await datosDe(fase);
+  const reglas = fase.configuracion.movimientos;
+  const resultado = calcularMovimientos({ ...datos, bajas: [...datos.bajas, ...bajas], reglas });
+  const ultima = resultado.divisiones.at(-1);
+  // Entre años, los nuevos se suman al armar la edición; acá sólo importan para el próximo torneo.
+  if (datos.proximo && ultima && reglas.entranNuevos === 'cada_torneo') {
+    for (const equipo of datos.nuevos.filter((e) => !bajas.includes(e))) {
+      const solo = reglas.divisionNuevos === 'mas_baja';
+      resultado.equipos.push({
+        equipo, de: null, a: solo ? ultima.nombre : null, cambio: solo ? 'nuevo' : 'a_definir',
+        motivo: solo ? 'Nuevo' : 'Nuevo: elegí su división',
+      });
+      if (solo) ultima.quedan += 1;
+    }
+  }
+  const nombres = await nombresDe(resultado.equipos.map((e) => e.equipo));
+  for (const e of resultado.equipos) e.nombre = nombres.get(e.equipo) ?? null;
+  return { datos, resultado };
+}
+
+/**
+ * A dónde iría cada equipo con la tabla de ahora. No escribe nada. `reglas: null`: el torneo no las
+ * tiene. `bajas`: equipos que avisaron que no siguen y todavía figuran inscriptos.
+ */
+export async function verMovimientos(faseId, { bajas = [] } = {}) {
   const fase = await buscarFase(faseId);
   const reglas = fase.configuracion?.movimientos ?? null;
   const pendientes = await Partido.countDocuments({ fase: faseId, estado: { $in: ['programado', 'en_juego'] } });
-  const base = { reglas, tablaCerrada: fase.estado === 'finalizada', partidosPendientes: pendientes };
-  if (!reglas) return { ...base, resultado: null };
-  const datos = await datosDe(fase);
-  const nombres = await nombresDe(datos.filas.map((f) => f.equipo));
-  const resultado = calcularMovimientos({ ...datos, reglas });
-  return { ...base, resultado: { ...resultado, equipos: resultado.equipos.map((e) => ({ ...e, nombre: nombres.get(e.equipo) ?? null })) } };
+  const base = { reglas, tablaCerrada: fase.estado === 'finalizada', partidosPendientes: pendientes, confirmado: fase.cambioDivisiones ?? null };
+  if (!reglas) return { ...base, proximo: null, resultado: null };
+  const { datos, resultado } = await calcular(fase, bajas);
+  return { ...base, proximo: datos.proximo && { _id: datos.proximo._id, nombre: datos.proximo.nombre }, resultado };
+}
+
+/**
+ * Al cerrar la tabla, arma los partidos de promoción. Sin fecha confirmada, como el resto del fixture.
+ * @returns {Promise<{ partidos: number, aviso: string|null }|null>} null: este torneo no lleva promoción
+ */
+export async function armarPromocion({ faseId, uid }) {
+  const fase = await Fase.findById(faseId).select('temporada tipo estado configuracion.movimientos').lean();
+  if (fase?.tipo !== 'liga' || !fase.configuracion?.movimientos?.promocion) return null;
+  const { datos, resultado } = await calcular(fase, []);
+  const { promocion } = datos;
+  if (!resultado.promocion.length) return null;
+  if (!promocion) return { partidos: 0, aviso: 'No hay una fase de promoción: creala para poder armar los partidos.' };
+  return enFila(String(promocion._id), async () => {
+    const ya = await Partido.find({ fase: promocion._id, estado: { $ne: 'cancelado' } }).select('equipoLocal equipoVisitante').lean();
+    const par = (a, b) => [String(a), String(b)].sort().join('/');
+    if (ya.length) {
+      const estan = new Set(ya.map((p) => par(p.equipoLocal, p.equipoVisitante)));
+      const iguales = resultado.promocion.every((c) => estan.has(par(c.arriba, c.abajo)));
+      return { partidos: 0, aviso: iguales ? null : `${promocion.nombre} ya tenía otros partidos y no los cambiamos. Revisalos a mano.` };
+    }
+    const enJuego = new Set(resultado.promocion.flatMap((c) => [c.arriba, c.abajo]));
+    if (resultado.empates.some((e) => e.equipos.some((x) => enJuego.has(x)))) {
+      return { partidos: 0, aviso: 'Hay equipos empatados en todo y eso cambia quién juega la promoción. Decidí el orden y armá los partidos a mano.' };
+    }
+    const temporada = await Temporada.findById(fase.temporada).populate('competencia', 'modalidad categoria').lean();
+    const pf = new Map();
+    for (const equipo of enJuego) {
+      const participacionTemporada = datos.inscripcionDe.get(equipo);
+      pf.set(equipo, (await ParticipacionFase.findOneAndUpdate(
+        { fase: promocion._id, participacionTemporada }, { $setOnInsert: { fase: promocion._id, participacionTemporada } }, { upsert: true, new: true }).lean())._id);
+    }
+    const partidos = await guardarPartidos(resultado.promocion.map(({ arriba, abajo }) => ({
+      competencia: temporada.competencia._id, temporada: temporada._id, fase: promocion._id, estado: 'programado', creadoPor: uid,
+      modalidad: temporada.competencia.modalidad, categoria: temporada.competencia.categoria,
+      fecha: promocion.fechaInicio ?? new Date(), fechaConfirmada: false,
+      equipoLocal: arriba, equipoVisitante: abajo, participacionFaseLocal: pf.get(arriba), participacionFaseVisitante: pf.get(abajo),
+    })), { uid });
+    return { partidos: partidos.length, aviso: null };
+  });
+}
+
+const listaDe = (v, que) => {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v) || v.length > 128) throw new ReglasError(400, `La lista de ${que} no es válida.`);
+  return v;
+};
+
+/**
+ * La organización confirma el cambio. Con otro torneo en la temporada, arma sus divisiones; si no,
+ * queda guardado para la edición siguiente. Se puede repetir mientras lo que sigue no tenga partidos.
+ * @param {{ bajas?: string[], ubicaciones?: { equipo: string, division: string }[] }} p.body
+ *   `ubicaciones`: lo que la organización corrige a mano, y lo que quedó a definir.
+ */
+export async function confirmarMovimientos({ faseId, body = {}, uid }) {
+  const fase = await buscarFase(faseId);
+  if (!fase.configuracion?.movimientos) throw new ReglasError(409, 'Primero elegí las reglas de ascenso y descenso de este torneo.', 'SIN_REGLAS');
+  if (fase.estado !== 'finalizada') throw new ReglasError(409, 'Primero cerrá la tabla de este torneo.', 'TABLA_ABIERTA');
+
+  const bajas = listaDe(body.bajas, 'bajas').map(String);
+  const aMano = new Map(listaDe(body.ubicaciones, 'ubicaciones').map((u) => [String(u?.equipo), u?.division]));
+  const { datos, resultado } = await calcular(fase, bajas);
+  const divisiones = resultado.divisiones.map((d) => d.nombre);
+  for (const [equipo, division] of aMano) {
+    if (!datos.inscripcionDe.has(equipo)) throw new ReglasError(400, 'Hay un equipo que no está inscripto.');
+    if (!divisiones.includes(division)) throw new ReglasError(400, 'Hay una división que no existe en este torneo.');
+  }
+
+  const equipos = resultado.equipos.map(({ equipo, de, a, motivo, cambio }) =>
+    (aMano.has(equipo) && aMano.get(equipo) !== a ? { equipo, de, a: aMano.get(equipo), motivo: 'Ubicado por la organización', cambio: null } : { equipo, de, a, motivo, cambio }));
+  for (const [equipo, division] of aMano) {
+    if (!equipos.some((e) => e.equipo === equipo)) equipos.push({ equipo, de: null, a: division, motivo: 'Ubicado por la organización', cambio: null });
+  }
+  const sinDefinir = equipos.filter((e) => e.cambio === 'a_definir').map((e) => e.equipo);
+  if (sinDefinir.length) throw Object.assign(new ReglasError(409, 'Hay equipos sin división: falta la promoción o elegir dónde van.', 'A_DEFINIR'), { afectados: sinDefinir });
+  // Un empate que cambia el destino lo resuelve la organización, no el orden en que salió la tabla.
+  const empatados = resultado.empates.flatMap((e) => e.equipos).filter((e) => !aMano.has(e));
+  if (empatados.length) throw Object.assign(new ReglasError(409, 'Hay equipos empatados en todo: elegí a qué división va cada uno.', 'EMPATE'), { afectados: empatados });
+
+  const siguen = equipos.filter((e) => e.a);
+  const { proximo } = datos;
+  const cambio = { por: uid, en: new Date(), equipos: equipos.map(({ equipo, de, a, motivo }) => ({ equipo, de, a, motivo })) };
+  await enFila(String(proximo?._id ?? faseId), async () => {
+    const session = await mongoose.startSession();
+    try {
+      await session.withTransaction(async () => {
+        if (proximo) {
+          if (await Partido.exists({ fase: proximo._id, estado: { $ne: 'cancelado' } }).session(session)) {
+            throw new ReglasError(409, `${proximo.nombre} ya tiene partidos armados, así que no cambiamos sus divisiones.`, 'YA_TIENE_PARTIDOS');
+          }
+          const inscriptos = siguen.map((e) => ({ id: datos.inscripcionDe.get(e.equipo), division: e.a }));
+          await ParticipacionFase.deleteMany({ fase: proximo._id, participacionTemporada: { $nin: inscriptos.map((i) => i.id) } }, { session });
+          await ParticipacionFase.bulkWrite(inscriptos.map(({ id, division }) => ({
+            updateOne: { filter: { fase: proximo._id, participacionTemporada: id }, update: { $set: { division } }, upsert: true },
+          })), { session });
+        }
+        await Fase.updateOne({ _id: faseId }, { $set: { cambioDivisiones: cambio } }, { session });
+      });
+    } finally {
+      await session.endSession();
+    }
+  });
+  return { proximo: proximo && { _id: proximo._id, nombre: proximo.nombre }, equipos: cambio.equipos, lugaresSinCubrir: resultado.lugaresSinCubrir };
+}
+
+/**
+ * Con qué división arranca cada equipo la edición siguiente: lo confirmado o, si no, lo que da la tabla.
+ * null: ese torneo no tiene reglas cargadas.
+ */
+export async function divisionesParaLaSiguiente(faseId) {
+  const { reglas, resultado, confirmado, tablaCerrada, partidosPendientes } = await verMovimientos(faseId);
+  if (!reglas) return null;
+  const antes = new Map(resultado.divisiones.map((d, i) => [d.nombre, i]));
+  const equipos = (confirmado?.equipos ?? resultado.equipos).map((e) => {
+    const salto = e.a && e.de ? antes.get(e.a) - antes.get(e.de) : 0;
+    const aDefinir = !confirmado && e.cambio === 'a_definir';
+    return {
+      equipo: String(e.equipo), noSigue: !e.a && !aDefinir, aDefinir, motivo: e.motivo,
+      zona: e.a ?? e.de, cambio: salto < 0 ? 'asciende' : salto > 0 ? 'desciende' : null,
+    };
+  });
+  return { equipos, confirmado: !!confirmado, tablaCerrada, partidosPendientes };
 }
 
 const destinoEnTexto = (e) => e?.a ?? (e?.cambio === 'a_definir' ? 'promoción' : null);

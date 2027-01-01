@@ -17,7 +17,7 @@ import { recalcularFase } from '../../services/participacionFaseService.js';
 import { requireCompetenciaPermission } from '../../middleware/requireCompetenciaPermission.js';
 import { getCompetenciaIdFromTemporada } from '../../services/competenciaPermissionService.js';
 import { borrarFase } from '../../services/proteccionCompetencias.js';
-import { guardarReglas, verMovimientos } from '../../services/movimientosService.js';
+import { armarPromocion, confirmarMovimientos, guardarReglas, verMovimientos } from '../../services/movimientosService.js';
 
 const router = express.Router();
 
@@ -366,9 +366,28 @@ const responderReglas = (fn) => async (req, res) => {
  *       400: { description: Regla inválida o no alcanzan los equipos }
  *       409: { description: El torneo ya empezó, falta confirmar }
  */
-router.get('/:id/movimientos', validarObjectId, responderReglas((req) => verMovimientos(req.params.id)));
+router.get('/:id/movimientos', validarObjectId, responderReglas((req) => verMovimientos(req.params.id, {
+  bajas: typeof req.query.bajas === 'string' ? req.query.bajas.split(',').filter(Boolean) : [],
+})));
 router.put('/:id/movimientos', validarObjectId, verificarToken, cargarRolDesdeBD, esAdminDeEntidad(Fase, 'fase'),
   responderReglas((req) => guardarReglas({ faseId: req.params.id, body: req.body, uid: req.user.uid })));
+
+/**
+ * @swagger
+ * /api/fases/{id}/movimientos/confirmar:
+ *   post:
+ *     summary: Confirma el cambio de divisiones. Arma el próximo torneo de la temporada o lo deja guardado para la edición siguiente
+ *     description: "Body opcional { bajas: [equipo], ubicaciones: [{ equipo, division }] }. Se puede repetir mientras el próximo torneo no tenga partidos"
+ *     tags: [Fases]
+ *     security: [{ bearerAuth: [] }]
+ *     parameters:
+ *       - { in: path, name: id, required: true, schema: { type: string } }
+ *     responses:
+ *       200: { description: Confirmado }
+ *       409: { description: "SIN_REGLAS, TABLA_ABIERTA, A_DEFINIR, EMPATE o YA_TIENE_PARTIDOS" }
+ */
+router.post('/:id/movimientos/confirmar', validarObjectId, verificarToken, cargarRolDesdeBD, esAdminDeEntidad(Fase, 'fase'),
+  responderReglas((req) => confirmarMovimientos({ faseId: req.params.id, body: req.body, uid: req.user.uid })));
 
 // Crear fase (usuario autenticado)
 /**
@@ -406,7 +425,7 @@ router.post(
   async (req, res) => {
     try {
       const nuevaFase = new Fase({
-        ...sinCamposProtegidos(req.body, ['pasaron', 'cambiosDeReglas']),
+        ...sinCamposProtegidos(req.body, ['pasaron', 'cambiosDeReglas', 'cambioDivisiones']),
         creadoPor: req.user.uid,
         administradores: [req.user.uid],
       });
@@ -462,7 +481,7 @@ router.put(
     try {
       // `req.fase` trae sólo los campos del permiso.
       const antes = await Fase.findById(req.fase._id).select('estado tipo temporada configuracion.movimientos').lean();
-      const cambios = sinCamposProtegidos(req.body, ['temporada', 'pasaron', 'cambiosDeReglas']);
+      const cambios = sinCamposProtegidos(req.body, ['temporada', 'pasaron', 'cambiosDeReglas', 'cambioDivisiones']);
       // Las reglas de ascenso tienen su propia ruta, que avisa si el torneo ya empezó.
       for (const campo of Object.keys(cambios)) if (campo.startsWith('configuracion.')) delete cambios[campo];
       if (cambios.configuracion) cambios.configuracion = { ...cambios.configuracion, movimientos: antes.configuracion?.movimientos ?? null };
@@ -470,6 +489,8 @@ router.put(
       const actualizada = await req.fase.save();
       if (antes.estado === 'finalizada' && ['programada', 'en_curso'].includes(req.body?.estado)) {
         await descoronarPorTabla(antes);
+        // La tabla puede cambiar: el cambio de divisiones se vuelve a confirmar.
+        await Fase.updateOne({ _id: antes._id }, { $set: { cambioDivisiones: null } });
         await recordarClasificados(antes._id);
       }
       res.json(actualizada);
@@ -539,6 +560,11 @@ router.post(
         return res.status(409).json({ error: pendientes === 1 ? 'Falta jugar 1 partido de esta fase' : `Faltan jugar ${pendientes} partidos de esta fase`, pendientes });
       }
       const resultados = await StandingsService.processProgression(req.params.id, req.user.uid);
+      // La tabla ya quedó bien cerrada: un problema con la promoción no puede hacerlo fallar.
+      resultados.promocion = await armarPromocion({ faseId: req.params.id, uid: req.user.uid }).catch((error) => {
+        console.error('[promocion] no se pudo armar', req.params.id, error.message);
+        return { partidos: 0, aviso: 'No pudimos armar los partidos de promoción. Cargalos desde esa fase.' };
+      });
       res.json({ 
         mensaje: 'Fase finalizada y equipos promovidos con éxito',
         detalles: resultados 
