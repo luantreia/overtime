@@ -226,6 +226,27 @@ export async function divisionesParaLaSiguiente(faseId) {
   return { equipos, confirmado: !!confirmado, tablaCerrada, partidosPendientes };
 }
 
+/**
+ * ¿Un equipo nuevo tiene que esperar para entrar a este torneo? null: puede entrar. Sólo en torneos con
+ * reglas de ascenso. La organización puede sumarlo igual: quien llama decide si pregunta o lo deja afuera.
+ */
+export async function tieneQueEsperar({ faseId, participacionTemporada, session = null }) {
+  const fase = await Fase.findById(faseId).select('nombre tipo temporada configuracion.movimientos').session(session).lean();
+  const reglas = fase?.tipo === 'liga' ? fase.configuracion?.movimientos : null;
+  if (!reglas) return null;
+  const empezo = async (fases) => !!(await Partido.exists({ fase: { $in: fases }, estado: { $in: ['en_juego', 'finalizado'] } }).session(session));
+  const soloAlInicio = reglas.entranNuevos === 'inicio_de_anio';
+  if (await empezo([fase._id])) {
+    const { proximo } = await loQueSigue(fase);
+    return `${fase.nombre} ya empezó. Los equipos nuevos entran en ${soloAlInicio || !proximo ? 'la próxima edición' : proximo.nombre}.`;
+  }
+  if (!soloAlInicio) return null;
+  // Uno que ya jugó otro torneo de este año no es nuevo.
+  const otras = (await Fase.find({ temporada: fase.temporada, tipo: 'liga', _id: { $ne: fase._id } }).select('_id').session(session).lean()).map((f) => f._id);
+  if (await ParticipacionFase.exists({ participacionTemporada, fase: { $in: otras } }).session(session)) return null;
+  return (await empezo(otras)) ? 'El año ya empezó y, según las reglas, los equipos nuevos entran sólo al principio: les toca la próxima edición.' : null;
+}
+
 const destinoEnTexto = (e) => e?.a ?? (e?.cambio === 'a_definir' ? 'promoción' : null);
 
 /** Avisa a quienes administran cada equipo que sigue en el torneo: qué cambió y, si le toca, a dónde va ahora. */

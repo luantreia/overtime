@@ -12,7 +12,7 @@ import { aprobadoresDe, idsDeLaBandeja } from '../services/bandejaSolicitudes.js
 import { agregarContexto } from '../services/contextoSolicitudes.js';
 import { explicarAprobacion } from '../utils/explicarAprobacion.js';
 import { construirJugadorDesdeSolicitud, hayDuplicadoPendiente } from '../utils/vinculoJugadorCreacion.js';
-import { avisarSinBloquear, crear as crearAviso, avisoDeInvitacion } from '../services/notificacionService.js';
+import { adminsDelEquipo, avisarSinBloquear, crear as crearAviso, avisoDeInvitacion } from '../services/notificacionService.js';
 import { appParaSolicitud, destinatariosPorApp, textoFichaTransferida, textoSolicitudPendiente, textoSolicitudResuelta } from '../utils/avisosPuros.js';
 import { seleccionLote, seleccionCamposContrato, seleccionSegunAlcance } from '../utils/seleccionAprobacion.js';
 import { apagarPorAdminPropio, avisarTraspaso } from '../services/gestionEquiposService.js';
@@ -1335,6 +1335,7 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
       // Qué se incorporó y qué se descartó, si se aprobó sólo una parte.
       let resumenParcial = null;
       let traspasoDeEquipo = null;
+      let tieneQueEsperar = null;
       // Ficha que cambió de dueño, para avisarle al anterior.
       let fichaTransferida = null;
 
@@ -1743,7 +1744,9 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
             const laPidioElEquipo = grupos.equipo?.includes(String(solicitud.creadoPor));
             await reconocerEquipos({ equipos: [equipoId], por: laPidioElEquipo ? uid : solicitud.creadoPor, temporada: temporadaId, session });
             // El alta guiada manda la fase que abre la temporada: el equipo entra también a la tabla.
-            if (dp.faseId) await sumarAFaseInicial({ participacion: nuevaPT, faseId: dp.faseId, zona: dp.zona, session });
+            // Si el torneo ya empezó, queda inscripto en la temporada y espera al siguiente.
+            const espera = dp.faseId ? await sumarAFaseInicial({ participacion: nuevaPT, faseId: dp.faseId, zona: dp.zona, session }) : null;
+            tieneQueEsperar = espera ? { equipoId, mensaje: espera } : null;
           } else if (solicitud.tipo === 'jugador-temporada-crear') {
             if (Array.isArray(solicitud.datosPropuestos?.jugadorEquipoIds)) {
               await aplicarLista({ datosPropuestos: solicitud.datosPropuestos, uid: solicitud.creadoPor, session });
@@ -1927,6 +1930,13 @@ router.put('/:id', verificarToken, cargarRolDesdeBD, validarObjectId, async (req
       }
 
       avisarTraspaso(traspasoDeEquipo);
+      if (tieneQueEsperar) {
+        const { equipoId, mensaje } = tieneQueEsperar;
+        avisarSinBloquear(async () => crearAviso(await adminsDelEquipo(equipoId), {
+          tipo: 'solicitud-resuelta', titulo: 'Tu equipo está inscripto, pero todavía no juega', mensaje,
+          link: '/dashboard', app: 'dt', entidad: 'equipo', entidadId: equipoId,
+        }));
+      }
 
       // Fuera de la transacción, ya con las filas visibles.
       for (const jugadorPartidoId of jugadorPartidosARecalcular) {

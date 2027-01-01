@@ -12,6 +12,7 @@ import mongoose from 'mongoose';
 import { sincronizarParticipacionesFaseFaltantes } from '../../utils/sincronizarParticipacionesFaseFaltantes.js';
 
 import Fase from '../../models/Competencia/Fase.js'; // asegúrate de importar
+import { tieneQueEsperar } from '../../services/movimientosService.js';
 import ParticipacionTemporada from '../../models/Equipo/ParticipacionTemporada.js';
 
 const router = express.Router();
@@ -387,6 +388,10 @@ router.post(
       if (existe) {
         return res.status(400).json({ error: 'El equipo ya está registrado en esta fase' });
       }
+
+      // Con el torneo empezado, un equipo nuevo espera al siguiente. No se prohíbe: hay que confirmarlo.
+      const espera = req.body.confirmar === true ? null : await tieneQueEsperar({ faseId: fase, participacionTemporada });
+      if (espera) return res.status(409).json({ error: espera, codigo: 'CONFIRMAR' });
 
       // Crear nueva participación
       const nuevaParticipacion = new ParticipacionFase({

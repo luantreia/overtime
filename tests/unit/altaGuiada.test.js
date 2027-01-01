@@ -146,6 +146,23 @@ describe('repetir la temporada', () => {
     expect((await M.PF.findOne({ participacionTemporada: pt._id })).division).toBe('B');
   });
 
+  it('si acepta con el torneo empezado queda inscripto pero espera al siguiente, y se le avisa', async () => {
+    const nuevo = ids(4, 5)[0];
+    const r = await alta(repetir({ equipos: [...conocidos(), { equipo: nuevo, zona: 'B' }] }));
+    const apertura = await M.Fase.findOne({ temporada: r.body.temporadaId, nombre: 'Apertura' });
+    await M.Fase.updateOne({ _id: apertura._id }, { 'configuracion.movimientos': {} });
+    await M.Partido.collection.insertOne({ fase: apertura._id, estado: 'finalizado', equipoLocal: equipos[0]._id, equipoVisitante: equipos[1]._id, marcadorLocal: 1, marcadorVisitante: 0 });
+    const s = await M.Solicitud.findOne({ tipo: 'participacion-temporada-crear' });
+    expect((await pedir('put', `/solicitudes/${s._id}`, { estado: 'aceptado' }, 'dt5')).status).toBe(200);
+    const pt = await M.PT.findOne({ temporada: r.body.temporadaId, equipo: nuevo });
+    expect(pt.estado).toBe('activo');
+    expect(await M.PF.countDocuments({ participacionTemporada: pt._id })).toBe(0);
+    const aviso = await hasta(() => M.Aviso.findOne({ usuario: 'dt5', tipo: 'solicitud-resuelta' }).lean());
+    expect(aviso.mensaje).toBe('Apertura ya empezó. Los equipos nuevos entran en Clausura.');
+    const aLaOrg = await hasta(() => M.Aviso.findOne({ usuario: 'jefa', tipo: 'solicitud-resuelta' }).lean());
+    expect(aLaOrg.mensaje).toContain('entra en el siguiente');
+  });
+
   it('un doble clic no abre dos temporadas', async () => {
     const [a, b] = await Promise.all([alta(repetir({ equipos: conocidos() })), alta(repetir({ equipos: conocidos() }))]);
     expect([a.status, b.status].sort()).toEqual([201, 409]);

@@ -183,6 +183,7 @@ describe('rutas', () => {
     app.use(express.json());
     app.use('/fases', await cargar('routes/Competencias/fases.js'));
     app.use('/competencias', await cargar('routes/Competencias/competencias.js'));
+    app.use('/participaciones', await cargar('routes/Equipos/participacionFase.js'));
     M.Aviso = await cargar('models/Notificacion.js');
     M.EP = await cargar('models/Equipo/EquipoPartido.js');
     await Promise.all(Object.values(M).map((m) => m.createCollection()));
@@ -246,6 +247,40 @@ describe('rutas', () => {
     await guardar({ descienden: 0, promocion: 0, confirmar: true });
     await new Promise((r) => { setTimeout(r, 150); });
     expect(await avisos()).toHaveLength(6);
+  });
+
+  describe('equipos nuevos', () => {
+    const clausura = (movimientos) => M.Fase.create({ temporada: fase.temporada, nombre: 'Clausura', tipo: 'liga', orden: 2, creadoPor: 'jefa', configuracion: { movimientos } });
+    const jugar = () => M.Partido.collection.insertOne({ fase: fase._id, estado: 'finalizado', equipoLocal: equipos[0]._id, equipoVisitante: equipos[1]._id, marcadorLocal: 2, marcadorVisitante: 1 });
+    const nuevo = async () => M.PT.create({ equipo: (await M.Equipo.create({ nombre: 'Nuevo', creadoPor: 'x' }))._id, temporada: fase.temporada, creadoPor: 'jefa' });
+    const sumar = (pt, f, extra = {}) => request(app).post('/participaciones').set('Authorization', 'jefa').send({ participacionTemporada: pt._id, fase: f._id, division: 'B', ...extra });
+
+    it('empezado el torneo esperan al siguiente, salvo que la organización confirme', async () => {
+      await guardar({});
+      await clausura({});
+      await jugar();
+      const pt = await nuevo();
+      const r = await sumar(pt, fase);
+      expect([r.status, r.body]).toEqual([409, { codigo: 'CONFIRMAR', error: 'Apertura ya empezó. Los equipos nuevos entran en Clausura.' }]);
+      expect(await M.PF.countDocuments({ participacionTemporada: pt._id })).toBe(0);
+      expect((await sumar(pt, fase, { confirmar: true })).status).toBe(201);
+    });
+
+    it('antes de empezar, o sin reglas, entran sin preguntar', async () => {
+      await guardar({});
+      expect((await sumar(await nuevo(), fase)).status).toBe(201);
+      await jugar();
+      await M.Fase.updateOne({ _id: fase._id }, { 'configuracion.movimientos': null });
+      expect((await sumar(await nuevo(), fase)).status).toBe(201);
+    });
+
+    it('si sólo entran al empezar el año, tampoco entran al Clausura, pero el que ya jugó sí', async () => {
+      await guardar({ entranNuevos: 'inicio_de_anio' });
+      const c = await clausura({ entranNuevos: 'inicio_de_anio' });
+      await jugar();
+      expect((await sumar(await nuevo(), c)).body.error).toContain('la próxima edición');
+      expect((await sumar(await M.PT.findOne({ equipo: equipos[0]._id }), c)).status).toBe(201);
+    });
   });
 
   it('la tabla pública trae las reglas, las zonas y el cambio de reglas, sin decir quién lo hizo', async () => {

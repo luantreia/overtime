@@ -101,7 +101,7 @@ export async function usuariosDeJugadores(jugadorIds = []) {
  */
 export async function avisoDeInvitacion({ tipo, estado, creadoPor, datosPropuestos }) {
   if (tipo !== 'participacion-temporada-crear') return null;
-  const { equipoId, temporadaId } = datosPropuestos ?? {};
+  const { equipoId, temporadaId, faseId } = datosPropuestos ?? {};
   if (!equipoId || (await adminsDelEquipo(equipoId, 'team.*')).includes(String(creadoPor))) return null;
   const [equipo, temporada] = await Promise.all([
     Equipo.findById(equipoId).select('nombre').lean(),
@@ -109,9 +109,11 @@ export async function avisoDeInvitacion({ tipo, estado, creadoPor, datosPropuest
   ]);
   if (!equipo || !temporada?.competencia) return null;
   const acepto = estado === 'aceptado';
+  const pt = acepto && faseId ? await mongoose.model('ParticipacionTemporada').findOne({ equipo: equipoId, temporada: temporadaId }).select('_id').lean() : null;
+  const espera = !!pt && !(await mongoose.model('ParticipacionFase').exists({ participacionTemporada: pt._id }));
   return {
     titulo: `${equipo.nombre} ${acepto ? 'aceptó jugar' : 'no va a jugar'} ${temporada.competencia.nombre}`.slice(0, 160),
-    mensaje: acepto ? `Ya está en la temporada ${temporada.nombre}.` : `Rechazó la invitación a la temporada ${temporada.nombre}.`,
+    mensaje: acepto ? `Ya está en la temporada ${temporada.nombre}.${espera ? ' Como el torneo ya empezó, entra en el siguiente.' : ''}` : `Rechazó la invitación a la temporada ${temporada.nombre}.`,
     link: `/competencias/${temporada.competencia._id}`,
     app: 'organizaciones',
   };

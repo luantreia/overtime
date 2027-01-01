@@ -20,7 +20,7 @@ import { hasOrgPermission } from './orgPermissionService.js';
 import { hasCompetenciaPermission } from './competenciaPermissionService.js';
 import { StandingsService } from './StandingsService.js';
 import { crearFixture } from './fixtureService.js';
-import { divisionesParaLaSiguiente } from './movimientosService.js';
+import { divisionesParaLaSiguiente, tieneQueEsperar } from './movimientosService.js';
 import { sortearFase } from './designacionArbitralService.js';
 import { crear as crearAviso, avisarSinBloquear, adminsDelEquipo } from './notificacionService.js';
 import { textoSolicitudPendiente } from '../utils/avisosPuros.js';
@@ -334,12 +334,17 @@ const enCategoria = (etiqueta, fn) => {
   try { return fn(); } catch (error) { throw conCategoria(etiqueta, error); }
 };
 
-/** Al aceptar la invitación, suma el equipo a la fase con la que arranca la temporada. */
+/**
+ * Al aceptar la invitación, suma el equipo a la fase con la que arranca la temporada.
+ * @returns {Promise<string|undefined>} por qué no entró, si el torneo ya empezó y tiene que esperar
+ */
 export async function sumarAFaseInicial({ participacion, faseId, zona, session }) {
   if (!mongoose.isValidObjectId(faseId)) return;
   const fase = await Fase.findOne({ _id: faseId, temporada: participacion.temporada }).select('tipo estado').session(session).lean();
   // Si la fase se borró o ya terminó, queda inscripto en la temporada y la organización decide.
   if (!fase || fase.estado === 'finalizada') return;
+  const espera = await tieneQueEsperar({ faseId: fase._id, participacionTemporada: participacion._id, session });
+  if (espera) return espera;
   const valor = typeof zona === 'string' ? zona.trim().slice(0, 40) || null : null;
   await ParticipacionFase.create([{
     participacionTemporada: participacion._id,
