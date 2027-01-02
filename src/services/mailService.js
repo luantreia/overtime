@@ -145,13 +145,17 @@ export async function enviarMailOrganizacionAprobada({ to, nombre, organizacion 
 }
 
 /** Alguien quiere empezar a jugar. El teléfono no va en el mail: se ve sólo en Admin. */
-export async function enviarMailPedidoJugar({ to, nombre, zona, sede }) {
+export async function enviarMailPedidoJugar({ to, nombre, zona, sede, actividad }) {
   const base = (process.env.ADMIN_URL || 'https://admin.overtimedodgeball.com').replace(/\/+$/, '');
+  const [, mes, dia] = actividad?.dia.split('-') ?? [];
+  const cuando = actividad && `el ${dia}/${mes} a las ${actividad.horaInicio}`;
   return enviarMail({
     to,
-    subject: `${nombre} quiere jugar en ${zona}`,
+    subject: actividad ? `${nombre} quiere ir ${cuando}` : `${nombre} quiere jugar en ${zona}`,
     text:
-      `${nombre} (${zona}) quiere empezar a jugar.${sede ? `\nLo pidió desde la sede ${sede}.` : ''}\n\n` +
+      (actividad
+        ? `${nombre} quiere ir a ${actividad.nombre}${actividad.organiza ? ` (${actividad.organiza})` : ''} ${cuando}.${sede ? `\nEs en ${sede}.` : ''}\n\n`
+        : `${nombre} (${zona}) quiere empezar a jugar.${sede ? `\nLo pidió desde la sede ${sede}.` : ''}\n\n`) +
       `Escribile por WhatsApp desde acá:\n${base}/pedidos-jugar`,
   });
 }

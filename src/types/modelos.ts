@@ -1383,6 +1383,13 @@ export interface PedidoJugar {
   nombre: string;
   telefono: string;
   zona: string;
+  actividad: {
+    id: string;
+    nombre: string;
+    dia: string;
+    horaInicio: string;
+    organiza: string;
+    } | null;
   experiencia: PedidoJugarExperiencia;
   dias: string;
   sede: Ref<Sede> | null;
